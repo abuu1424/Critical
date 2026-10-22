@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html>
+<head>
+    
+    <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js"></script>
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css"/>
+    <link rel="stylesheet" href="https://netdna.bootstrapcdn.com/bootstrap/3.0.0/css/bootstrap-glyphicons.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.2.0/css/all.min.css"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css"/>
+    
+            <meta name="viewport" content="width=device-width,
+                initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+            <style>
+                #map_75aa0ff76d9355035f227ab263c9e043 {
+                    position: relative;
+                    width: 100.0%;
+                    height: 100.0%;
+                    left: 0.0%;
+                    top: 0.0%;
+                }
+                .leaflet-container { font-size: 1rem; }
+            </style>
+
+            <style>html, body {
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                padding: 0;
+            }
+            </style>
+
+            <style>#map {
+                position:absolute;
+                top:0;
+                bottom:0;
+                right:0;
+                left:0;
+                }
+            </style>
+
+            <script>
+                L_NO_TOUCH = false;
+                L_DISABLE_3D = false;
+            </script>
+
+        
+</head>
+<body>
+    
+    
+            <div class="folium-map" id="map_75aa0ff76d9355035f227ab263c9e043" ></div>
+        
+</body>
+<script>
+    
+    
+            var map_75aa0ff76d9355035f227ab263c9e043 = L.map(
+                "map_75aa0ff76d9355035f227ab263c9e043",
+                {
+                    center: [10.738, 106.702],
+                    crs: L.CRS.EPSG3857,
+                    ...{
+  "zoom": 14,
+  "zoomControl": true,
+  "preferCanvas": false,
+}
+
+                }
+            );
+
+            
+
+        
+    
+            var tile_layer_544f8269eab7cb5b77af2b490561c518 = L.tileLayer(
+                "https://mt1.google.com/vt/lyrs=m\u0026x={x}\u0026y={y}\u0026z={z}",
+                {
+  "minZoom": 0,
+  "maxZoom": 18,
+  "maxNativeZoom": 18,
+  "noWrap": false,
+  "attribution": "Google Maps",
+  "subdomains": "abc",
+  "detectRetina": false,
+  "tms": false,
+  "opacity": 1,
+}
+
+            );
+        
+    
+            tile_layer_544f8269eab7cb5b77af2b490561c518.addTo(map_75aa0ff76d9355035f227ab263c9e043);
+        
+    
+            var poly_line_c274a6347c1d57180bad8b067c94d3d0 = L.polyline(
+                [[10.742, 106.7012], [10.731, 106.7005], [10.7325, 106.6992]],
+                {"bubblingMouseEvents": true, "color": "#e74c3c", "dashArray": "8, 8", "dashOffset": null, "fill": false, "fillColor": "#e74c3c", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.8, "smoothFactor": 1.0, "stroke": true, "weight": 6}
+            ).addTo(map_75aa0ff76d9355035f227ab263c9e043);
+        
+    
+            poly_line_c274a6347c1d57180bad8b067c94d3d0.bindTooltip(
+                `<div>
+                     Tuyen ngan nhat (Rui ro cao)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_2efa9b1b7bbe333e81684fb974a9a833 = L.polyline(
+                [[10.742, 106.7012], [10.7425, 106.696], [10.728, 106.6955], [10.7295, 106.6945], [10.731, 106.7005], [10.7325, 106.6992]],
+                {"bubblingMouseEvents": true, "color": "#27ae60", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#27ae60", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.9, "smoothFactor": 1.0, "stroke": true, "weight": 7}
+            ).addTo(map_75aa0ff76d9355035f227ab263c9e043);
+        
+    
+            poly_line_2efa9b1b7bbe333e81684fb974a9a833.bindTooltip(
+                `<div>
+                     Tuyen tranh ngap (An toan)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var marker_22eb1465d547eda756e10e41d05d4d93 = L.marker(
+                [10.742, 106.7012],
+                {
+}
+            ).addTo(map_75aa0ff76d9355035f227ab263c9e043);
+        
+    
+            var icon_4ed06e00b516fcffaeb55b7055688aab = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "play",
+  "prefix": "glyphicon",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_b2fec49774937972fed0f8a9e5470f74 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_2f460c100de824cf414c74b0d8cc59cc = $(`<div id="html_2f460c100de824cf414c74b0d8cc59cc" style="width: 100.0%; height: 100.0%;"><b>Xuat phat: Lotte Mart Q7</b></div>`)[0];
+                popup_b2fec49774937972fed0f8a9e5470f74.setContent(html_2f460c100de824cf414c74b0d8cc59cc);
+            
+        
+
+        marker_22eb1465d547eda756e10e41d05d4d93.bindPopup(popup_b2fec49774937972fed0f8a9e5470f74)
+        ;
+
+        
+    
+    
+                marker_22eb1465d547eda756e10e41d05d4d93.setIcon(icon_4ed06e00b516fcffaeb55b7055688aab);
+            
+    
+            var marker_82c2107166f2daeb0ce13bc0847f0bed = L.marker(
+                [10.7325, 106.6992],
+                {
+}
+            ).addTo(map_75aa0ff76d9355035f227ab263c9e043);
+        
+    
+            var icon_fe9ec963eca8142f7c5f46f8dc697a55 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "green",
+  "iconColor": "white",
+  "icon": "flag",
+  "prefix": "glyphicon",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_04c35f24520b65d073774522d976e313 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_cb92f22ca5b206241e519fd6e4780e57 = $(`<div id="html_cb92f22ca5b206241e519fd6e4780e57" style="width: 100.0%; height: 100.0%;"><b>Dich den: ĐH Tôn Đức Thắng</b></div>`)[0];
+                popup_04c35f24520b65d073774522d976e313.setContent(html_cb92f22ca5b206241e519fd6e4780e57);
+            
+        
+
+        marker_82c2107166f2daeb0ce13bc0847f0bed.bindPopup(popup_04c35f24520b65d073774522d976e313)
+        ;
+
+        
+    
+    
+                marker_82c2107166f2daeb0ce13bc0847f0bed.setIcon(icon_fe9ec963eca8142f7c5f46f8dc697a55);
+            
+</script>
+</html>

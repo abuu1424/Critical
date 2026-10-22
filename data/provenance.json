@@ -1,0 +1,39 @@
+{
+  "project_name": "Flood-Aware Route Assistant (HCM Q7, Q8, Nha Be)",
+  "course": "CSC10014 - Computational Thinking (Tu duy tinh toan)",
+  "institution": "FIT - HCMUS",
+  "provenance_records": {
+    "dem_raster": {
+      "source_name": "Copernicus DEM GLO-30 / SRTM 30m",
+      "data_provider": "European Space Agency (ESA) / NASA OpenTopography",
+      "acquisition_date": "2026-10-18",
+      "resolution": "30 meters",
+      "coordinate_reference_system": "EPSG:4326 (WGS84)",
+      "file_path": "data/raw/dem_hcm_q7_q8_nhabe.tif",
+      "license": "Open Data / Public Domain",
+      "notes": "Used for generating 3D elevation profile along road edges."
+    },
+    "road_network": {
+      "source_name": "OpenStreetMap (OSM)",
+      "data_provider": "OpenStreetMap Contributors via OSMnx Python library",
+      "download_date": "2026-10-18",
+      "bounding_box": {
+        "north": 10.7600,
+        "south": 10.6500,
+        "east": 106.7700,
+        "west": 106.6600
+      },
+      "network_type": "drive",
+      "file_path": "data/processed/road_graph_q7_q8.graphml",
+      "license": "ODbL (Open Database License)"
+    },
+    "historical_flood_points": {
+      "source_name": "Danh sach diem ngap mua mua TP.HCM",
+      "data_provider": "Cong ty TNHH MTV Thoat nuoc do thi TP.HCM & Bao Tuoi Tre / Dan Tri",
+      "recorded_period": "2023 - 2025",
+      "file_path": "data/raw/historical_flood_points.geojson",
+      "license": "Public Government Open Data",
+      "notes": "Verified real-world flooding locations in District 7, District 8, and Nha Be."
+    }
+  }
+}

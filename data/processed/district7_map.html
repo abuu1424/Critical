@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html>
+<head>
+    
+    <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js"></script>
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css"/>
+    <link rel="stylesheet" href="https://netdna.bootstrapcdn.com/bootstrap/3.0.0/css/bootstrap-glyphicons.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.2.0/css/all.min.css"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css"/>
+    
+            <meta name="viewport" content="width=device-width,
+                initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+            <style>
+                #map_da532bf7aab5b7c7e42530cb1b87b62b {
+                    position: relative;
+                    width: 100.0%;
+                    height: 100.0%;
+                    left: 0.0%;
+                    top: 0.0%;
+                }
+                .leaflet-container { font-size: 1rem; }
+            </style>
+
+            <style>html, body {
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                padding: 0;
+            }
+            </style>
+
+            <style>#map {
+                position:absolute;
+                top:0;
+                bottom:0;
+                right:0;
+                left:0;
+                }
+            </style>
+
+            <script>
+                L_NO_TOUCH = false;
+                L_DISABLE_3D = false;
+            </script>
+
+        
+</head>
+<body>
+    
+    
+            <div class="folium-map" id="map_da532bf7aab5b7c7e42530cb1b87b62b" ></div>
+        
+</body>
+<script>
+    
+    
+            var map_da532bf7aab5b7c7e42530cb1b87b62b = L.map(
+                "map_da532bf7aab5b7c7e42530cb1b87b62b",
+                {
+                    center: [10.738, 106.705],
+                    crs: L.CRS.EPSG3857,
+                    ...{
+  "zoom": 14,
+  "zoomControl": true,
+  "preferCanvas": false,
+}
+
+                }
+            );
+
+            
+
+        
+    
+            var tile_layer_a97ec1bc5c4b0c1b9247f99ca2e7419e = L.tileLayer(
+                "https://mt1.google.com/vt/lyrs=m\u0026x={x}\u0026y={y}\u0026z={z}",
+                {
+  "minZoom": 0,
+  "maxZoom": 18,
+  "maxNativeZoom": 18,
+  "noWrap": false,
+  "attribution": "Google Maps",
+  "subdomains": "abc",
+  "detectRetina": false,
+  "tms": false,
+  "opacity": 1,
+}
+
+            );
+        
+    
+            tile_layer_a97ec1bc5c4b0c1b9247f99ca2e7419e.addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            var circle_marker_c3d765f31c960d6834ccbf34338d2fe6 = L.circleMarker(
+                [10.7485, 106.7018],
+                {"bubblingMouseEvents": true, "color": "#c0392b", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#e74c3c", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 1.0, "radius": 7, "stroke": true, "weight": 3}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+        var popup_c8bd1fabdd750ed3bb637e808acca746 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_7f195b2ffe3824734d1dd6133a2b3bcc = $(`<div id="html_7f195b2ffe3824734d1dd6133a2b3bcc" style="width: 100.0%; height: 100.0%;"><b>Chan Cau Kenh Te</b></div>`)[0];
+                popup_c8bd1fabdd750ed3bb637e808acca746.setContent(html_7f195b2ffe3824734d1dd6133a2b3bcc);
+            
+        
+
+        circle_marker_c3d765f31c960d6834ccbf34338d2fe6.bindPopup(popup_c8bd1fabdd750ed3bb637e808acca746)
+        ;
+
+        
+    
+    
+            var circle_marker_b95eed90d4275762b2e2fd14196f5a5d = L.circleMarker(
+                [10.7445, 106.7015],
+                {"bubblingMouseEvents": true, "color": "#c0392b", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#e74c3c", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 1.0, "radius": 7, "stroke": true, "weight": 3}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+        var popup_f7046c4e6ac02cf54640f4c1e9e55e17 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_dfd72aca64b3e392b93631c99cc35d1f = $(`<div id="html_dfd72aca64b3e392b93631c99cc35d1f" style="width: 100.0%; height: 100.0%;"><b>Nguyen Huu Tho x Duong D1</b></div>`)[0];
+                popup_f7046c4e6ac02cf54640f4c1e9e55e17.setContent(html_dfd72aca64b3e392b93631c99cc35d1f);
+            
+        
+
+        circle_marker_b95eed90d4275762b2e2fd14196f5a5d.bindPopup(popup_f7046c4e6ac02cf54640f4c1e9e55e17)
+        ;
+
+        
+    
+    
+            var circle_marker_8d43c69724e7d4f2855a2b20f6bbc5c1 = L.circleMarker(
+                [10.742, 106.7012],
+                {"bubblingMouseEvents": true, "color": "#c0392b", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#e74c3c", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 1.0, "radius": 7, "stroke": true, "weight": 3}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+        var popup_9c368427a1120959713880063fb1afe2 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_d8bbab19715f424cf385a1921cbfc23c = $(`<div id="html_d8bbab19715f424cf385a1921cbfc23c" style="width: 100.0%; height: 100.0%;"><b>Lotte Mart Q7 (Nguyen Huu Tho x Nguyen Thi Thap)</b></div>`)[0];
+                popup_9c368427a1120959713880063fb1afe2.setContent(html_d8bbab19715f424cf385a1921cbfc23c);
+            
+        
+
+        circle_marker_8d43c69724e7d4f2855a2b20f6bbc5c1.bindPopup(popup_9c368427a1120959713880063fb1afe2)
+        ;
+
+        
+    
+    
+            var circle_marker_64ae28dff41e3029881e750bff7c58a6 = L.circleMarker(
+                [10.7425, 106.696],
+                {"bubblingMouseEvents": true, "color": "#c0392b", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#e74c3c", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 1.0, "radius": 7, "stroke": true, "weight": 3}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+        var popup_8deadce4266773262d4e1c6c9fcc3357 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_adfd158574e598311ee1c58054af9996 = $(`<div id="html_adfd158574e598311ee1c58054af9996" style="width: 100.0%; height: 100.0%;"><b>Nguyen Thi Thap x Le Van Luong</b></div>`)[0];
+                popup_8deadce4266773262d4e1c6c9fcc3357.setContent(html_adfd158574e598311ee1c58054af9996);
+            
+        
+
+        circle_marker_64ae28dff41e3029881e750bff7c58a6.bindPopup(popup_8deadce4266773262d4e1c6c9fcc3357)
+        ;
+
+        
+    
+    
+            var circle_marker_0bc675b1e6367813312759e2f50aa0af = L.circleMarker(
+                [10.741, 106.712],
+                {"bubblingMouseEvents": true, "color": "#c0392b", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#e74c3c", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 1.0, "radius": 7, "stroke": true, "weight": 3}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+        var popup_3dcd38161923720d753bf23aaea087b1 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_ed3d7f2bfbe21e37c736771bc8b22881 = $(`<div id="html_ed3d7f2bfbe21e37c736771bc8b22881" style="width: 100.0%; height: 100.0%;"><b>Nguyen Thi Thap x Lam Van Ben</b></div>`)[0];
+                popup_3dcd38161923720d753bf23aaea087b1.setContent(html_ed3d7f2bfbe21e37c736771bc8b22881);
+            
+        
+
+        circle_marker_0bc675b1e6367813312759e2f50aa0af.bindPopup(popup_3dcd38161923720d753bf23aaea087b1)
+        ;
+
+        
+    
+    
+            var circle_marker_c882c7f8bfc6b37100d10525b2480496 = L.circleMarker(
+                [10.7325, 106.6992],
+                {"bubblingMouseEvents": true, "color": "#c0392b", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#e74c3c", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 1.0, "radius": 7, "stroke": true, "weight": 3}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+        var popup_27b7863a564717754872dd7f54f9f837 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_38b15d14847990d57fe53382a4b0dfc1 = $(`<div id="html_38b15d14847990d57fe53382a4b0dfc1" style="width: 100.0%; height: 100.0%;"><b>Cong DH Ton Duc Thang (Nguyen Huu Tho)</b></div>`)[0];
+                popup_27b7863a564717754872dd7f54f9f837.setContent(html_38b15d14847990d57fe53382a4b0dfc1);
+            
+        
+
+        circle_marker_c882c7f8bfc6b37100d10525b2480496.bindPopup(popup_27b7863a564717754872dd7f54f9f837)
+        ;
+
+        
+    
+    
+            var circle_marker_eab98bd53a59f24254ab6f269a213a2b = L.circleMarker(
+                [10.7295, 106.6945],
+                {"bubblingMouseEvents": true, "color": "#c0392b", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#e74c3c", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 1.0, "radius": 7, "stroke": true, "weight": 3}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+        var popup_cc10622a0ec83855ea2310fe306b33b8 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_ba1e5bc7160c98540792e5b0da94530f = $(`<div id="html_ba1e5bc7160c98540792e5b0da94530f" style="width: 100.0%; height: 100.0%;"><b>Cong DH RMIT (Nguyen Van Linh)</b></div>`)[0];
+                popup_cc10622a0ec83855ea2310fe306b33b8.setContent(html_ba1e5bc7160c98540792e5b0da94530f);
+            
+        
+
+        circle_marker_eab98bd53a59f24254ab6f269a213a2b.bindPopup(popup_cc10622a0ec83855ea2310fe306b33b8)
+        ;
+
+        
+    
+    
+            var circle_marker_5977296331fe174c9f3daa03487b6bca = L.circleMarker(
+                [10.731, 106.7005],
+                {"bubblingMouseEvents": true, "color": "#c0392b", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#e74c3c", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 1.0, "radius": 7, "stroke": true, "weight": 3}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+        var popup_55baed28d36aae1ca042c93730bd145f = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_8d1d4d8d257b50ed0c136608af77b51f = $(`<div id="html_8d1d4d8d257b50ed0c136608af77b51f" style="width: 100.0%; height: 100.0%;"><b>Nut giao Nguyen Van Linh x Nguyen Huu Tho</b></div>`)[0];
+                popup_55baed28d36aae1ca042c93730bd145f.setContent(html_8d1d4d8d257b50ed0c136608af77b51f);
+            
+        
+
+        circle_marker_5977296331fe174c9f3daa03487b6bca.bindPopup(popup_55baed28d36aae1ca042c93730bd145f)
+        ;
+
+        
+    
+    
+            var circle_marker_f7be5629ab917e0348dab7bd67f17c1a = L.circleMarker(
+                [10.728, 106.6955],
+                {"bubblingMouseEvents": true, "color": "#c0392b", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#e74c3c", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 1.0, "radius": 7, "stroke": true, "weight": 3}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+        var popup_57d9aeaee4e10e234ae222a8f171cd54 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_2494be29b1b57275b80426eaf3f2f3cc = $(`<div id="html_2494be29b1b57275b80426eaf3f2f3cc" style="width: 100.0%; height: 100.0%;"><b>Le Van Luong gan Cau Rach Dia</b></div>`)[0];
+                popup_57d9aeaee4e10e234ae222a8f171cd54.setContent(html_2494be29b1b57275b80426eaf3f2f3cc);
+            
+        
+
+        circle_marker_f7be5629ab917e0348dab7bd67f17c1a.bindPopup(popup_57d9aeaee4e10e234ae222a8f171cd54)
+        ;
+
+        
+    
+    
+            var circle_marker_36ebb1ce82850b7d9bd1e11e6fbd3137 = L.circleMarker(
+                [10.729, 106.7215],
+                {"bubblingMouseEvents": true, "color": "#c0392b", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "#e74c3c", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 1.0, "radius": 7, "stroke": true, "weight": 3}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+        var popup_ed5ebebcaab13b5e9ed5f4a1830430c1 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_07616b70b2be7779ebc7ab249762ee28 = $(`<div id="html_07616b70b2be7779ebc7ab249762ee28" style="width: 100.0%; height: 100.0%;"><b>Crescent Mall Phu My Hung</b></div>`)[0];
+                popup_ed5ebebcaab13b5e9ed5f4a1830430c1.setContent(html_07616b70b2be7779ebc7ab249762ee28);
+            
+        
+
+        circle_marker_36ebb1ce82850b7d9bd1e11e6fbd3137.bindPopup(popup_ed5ebebcaab13b5e9ed5f4a1830430c1)
+        ;
+
+        
+    
+    
+            var poly_line_e751bca53749c2b6f89e5a404f966078 = L.polyline(
+                [[10.7485, 106.7018], [10.7445, 106.7015]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_e751bca53749c2b6f89e5a404f966078.bindTooltip(
+                `<div>
+                     Duong Nguyen Huu Tho (450m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_71f57787212319cbe723076962e56bb6 = L.polyline(
+                [[10.7445, 106.7015], [10.7485, 106.7018]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_71f57787212319cbe723076962e56bb6.bindTooltip(
+                `<div>
+                     Duong Nguyen Huu Tho (450m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_056eeae98d6b35dd169cac368ecc10fa = L.polyline(
+                [[10.7445, 106.7015], [10.742, 106.7012]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_056eeae98d6b35dd169cac368ecc10fa.bindTooltip(
+                `<div>
+                     Duong Nguyen Huu Tho (Doan trung thap) (300m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_5871269359363a3ae4ad6ff8a6c43db4 = L.polyline(
+                [[10.7445, 106.7015], [10.7425, 106.696]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_5871269359363a3ae4ad6ff8a6c43db4.bindTooltip(
+                `<div>
+                     Duong D1 - KDC Him Lam (650m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_7edbdf3600499962a2fd75fcf7ff29fb = L.polyline(
+                [[10.742, 106.7012], [10.7445, 106.7015]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_7edbdf3600499962a2fd75fcf7ff29fb.bindTooltip(
+                `<div>
+                     Duong Nguyen Huu Tho (Doan trung thap) (300m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_04e28bc6b80d4ab16b87a78db7cda3c9 = L.polyline(
+                [[10.742, 106.7012], [10.731, 106.7005]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_04e28bc6b80d4ab16b87a78db7cda3c9.bindTooltip(
+                `<div>
+                     Duong Nguyen Huu Tho (Khu vuc de ngap) (1200m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_86ce24c299a103e520f1a30dadd0d1d0 = L.polyline(
+                [[10.742, 106.7012], [10.7425, 106.696]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_86ce24c299a103e520f1a30dadd0d1d0.bindTooltip(
+                `<div>
+                     Duong Nguyen Thi Thap (Cao rao) (580m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_e9d7ec11f662d6e7cac447d676753e47 = L.polyline(
+                [[10.742, 106.7012], [10.741, 106.712]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_e9d7ec11f662d6e7cac447d676753e47.bindTooltip(
+                `<div>
+                     Duong Nguyen Thi Thap (1100m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_99e7598e3556d78ef5f5b6938eb6002a = L.polyline(
+                [[10.7425, 106.696], [10.7445, 106.7015]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_99e7598e3556d78ef5f5b6938eb6002a.bindTooltip(
+                `<div>
+                     Duong D1 - KDC Him Lam (650m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_ea33bb54f8aad99bd0a32821aeab7328 = L.polyline(
+                [[10.7425, 106.696], [10.742, 106.7012]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_ea33bb54f8aad99bd0a32821aeab7328.bindTooltip(
+                `<div>
+                     Duong Nguyen Thi Thap (Cao rao) (580m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_a71235b4ea257802299b05bb27eb124a = L.polyline(
+                [[10.7425, 106.696], [10.728, 106.6955]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_a71235b4ea257802299b05bb27eb124a.bindTooltip(
+                `<div>
+                     Duong Le Van Luong (1600m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_1980368cbd0305b83008209d39b4a0bb = L.polyline(
+                [[10.741, 106.712], [10.742, 106.7012]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_1980368cbd0305b83008209d39b4a0bb.bindTooltip(
+                `<div>
+                     Duong Nguyen Thi Thap (1100m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_e5348ca8775f5fc8034d31471b70ceb2 = L.polyline(
+                [[10.7325, 106.6992], [10.731, 106.7005]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_e5348ca8775f5fc8034d31471b70ceb2.bindTooltip(
+                `<div>
+                     Duong Nguyen Huu Tho (350m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_e54f1463f8f291712c669be91ea10c46 = L.polyline(
+                [[10.7295, 106.6945], [10.728, 106.6955]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_e54f1463f8f291712c669be91ea10c46.bindTooltip(
+                `<div>
+                     Duong Nguyen Van Linh (400m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_9cfdb2e116b47d131cac52e9e4ffff42 = L.polyline(
+                [[10.7295, 106.6945], [10.731, 106.7005]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_9cfdb2e116b47d131cac52e9e4ffff42.bindTooltip(
+                `<div>
+                     Duong Nguyen Van Linh (Dai lo cao) (700m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_a1f01322027624baa01cbabd433f6612 = L.polyline(
+                [[10.731, 106.7005], [10.742, 106.7012]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_a1f01322027624baa01cbabd433f6612.bindTooltip(
+                `<div>
+                     Duong Nguyen Huu Tho (Khu vuc de ngap) (1200m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_53e372519b2274114b19364dd9c319c9 = L.polyline(
+                [[10.731, 106.7005], [10.7325, 106.6992]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_53e372519b2274114b19364dd9c319c9.bindTooltip(
+                `<div>
+                     Duong Nguyen Huu Tho (350m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_9b03280e36f14861b7f919e212b3db49 = L.polyline(
+                [[10.731, 106.7005], [10.7295, 106.6945]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_9b03280e36f14861b7f919e212b3db49.bindTooltip(
+                `<div>
+                     Duong Nguyen Van Linh (Dai lo cao) (700m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_1762cbd05671112f4258fc53c8343330 = L.polyline(
+                [[10.731, 106.7005], [10.729, 106.7215]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_1762cbd05671112f4258fc53c8343330.bindTooltip(
+                `<div>
+                     Duong Nguyen Van Linh (2300m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_97462a0ccedb8fa96be046c6b4415cd7 = L.polyline(
+                [[10.728, 106.6955], [10.7425, 106.696]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_97462a0ccedb8fa96be046c6b4415cd7.bindTooltip(
+                `<div>
+                     Duong Le Van Luong (1600m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_cd8c22514e27debd0046bc07925183e8 = L.polyline(
+                [[10.728, 106.6955], [10.7295, 106.6945]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_cd8c22514e27debd0046bc07925183e8.bindTooltip(
+                `<div>
+                     Duong Nguyen Van Linh (400m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var poly_line_14bd6aaf4408ed04be384a307bb451f5 = L.polyline(
+                [[10.729, 106.7215], [10.731, 106.7005]],
+                {"bubblingMouseEvents": true, "color": "#1565c0", "dashArray": null, "dashOffset": null, "fill": false, "fillColor": "#1565c0", "fillOpacity": 0.2, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 0.85, "smoothFactor": 1.0, "stroke": true, "weight": 5}
+            ).addTo(map_da532bf7aab5b7c7e42530cb1b87b62b);
+        
+    
+            poly_line_14bd6aaf4408ed04be384a307bb451f5.bindTooltip(
+                `<div>
+                     Duong Nguyen Van Linh (2300m)
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+</script>
+</html>
