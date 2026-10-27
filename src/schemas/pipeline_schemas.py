@@ -18,11 +18,12 @@ class RainLevel(str, Enum):
 
 
 class RouteBranch(str, Enum):
-    """4 nhanh re deterministic bat buoc (R5)."""
-    COMPUTE = "compute"   # Du dieu kien tinh toan
+    """5 nhanh re deterministic bat buoc (R5 + Cải tiến 6)."""
+    COMPUTE = "compute"   # Du dieu kien tinh toan tim duong
     CLARIFY = "clarify"   # Thieu thong tin -> Hoi lai
     WARN = "warn"         # Du lieu cu hoac mua rat lon -> Canh bao
     REFUSE = "refuse"     # Ngoai vung ho tro, doi cam ket 100%, injection
+    REPORT = "report"     # Vong lap phan hoi cong dong: bao cao diem ngap moi
 
 
 class UserRequest(BaseModel):
@@ -38,6 +39,9 @@ class ExtractedIntent(BaseModel):
     rain_level: RainLevel = Field(default=RainLevel.MEDIUM, description="Muc do mua")
     asks_absolute_guarantee: bool = Field(default=False, description="Doi cam ket 100% khong ngap")
     is_valid_traffic_query: bool = Field(default=True, description="Co phai cau hoi chi duong hop le")
+    is_community_report: bool = Field(default=False, description="Nguoi dung dang bao cao/phan hoi diem ngap")
+    report_location: Optional[str] = Field(None, description="Vi tri ngap duoc bao cao")
+    report_flood_status: Optional[str] = Field(None, description="'dry', 'shallow', 'deep'")
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     extraction_source: str = Field("llm", description="'llm' hoac 'rule_based_fallback'")
 
@@ -51,6 +55,8 @@ class RoutingDecision(BaseModel):
     warning_messages: List[str] = Field(default_factory=list)
     resolved_origin_coords: Optional[Tuple[float, float]] = None
     resolved_dest_coords: Optional[Tuple[float, float]] = None
+    report_ack_message: Optional[str] = None
+    report_data: Optional[Dict[str, Any]] = None
 
 
 class ElevationPoint(BaseModel):
