@@ -1,0 +1,11 @@
+# [loại]([phạm-vi]): <tiêu đề ngắn gọn mô tả việc đã làm dưới 50 ký tự>
+# Các loại: feat (tính năng), fix (sửa lỗi), docs (tài liệu), test (kiểm thử), refactor (tối ưu code)
+# Ví dụ: feat(engine): tach canh doan duong 50-100m bang shapely
+
+# --- TẠI SAO & NHƯ THẾ NÀO (Ghi rõ để đồng đội hiểu) ---
+# - Đã làm gì: 
+# - Thuật toán / Logic áp dụng: 
+# - Kết quả kiểm thử (pytest / demo): 
+
+# --- LƯU Ý KHI TÍCH HỢP (Nếu có) ---
+# - Cần cài thêm thư viện / tải data: 
