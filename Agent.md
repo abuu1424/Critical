@@ -17,6 +17,9 @@
 
 ## 3. Quy trình Git & Kiểm thử của Nhóm
 
-- Không commit/push trực tiếp vào nhánh `main`.
-- Mỗi tính năng/sửa lỗi làm trên nhánh riêng: `feat/<ten-module>`, `fix/<ten-loi>`, `docs/<ten-tai-lieu>`, `test/<ten-test>`.
-- Mỗi hàm tính toán trong `src/deterministic/` (cắt mặt cắt DEM, tính điểm rủi ro, Dijkstra/A*, routing 4 nhánh) phải có `unit test` đi kèm trong `tests/`.
+- Tuyệt đối không commit/push trực tiếp vào nhánh `main`.
+- Mỗi tính năng/sửa lỗi làm trên nhánh riêng: `feat/<ten-ban>-<tinh-nang>`, `fix/<ten-ban>-<loi>`, `docs/<ten-ban>-<tai-lieu>`, `test/<ten-ban>-<test>`.
+- **Cam kết Commit & PR minh bạch:** Mọi thành viên khi push code phải giải thích rõ ràng việc mình đã làm theo mẫu commit template (`git config commit.template .gitmessage`) và điền đầy đủ thông tin vào Pull Request theo [`.github/pull_request_template.md`](.github/pull_request_template.md).
+- **Nhật ký tiến độ:** Cập nhật công việc vào [`docs/WORKLOG.md`](docs/WORKLOG.md) mỗi khi hoàn thành tính năng hoặc trước khi mở PR.
+- **Tài liệu hướng dẫn:** Xem chi tiết cẩm nang hướng dẫn vai trò và quy trình tại [`docs/HUONG_DAN_THANH_VIEN.md`](docs/HUONG_DAN_THANH_VIEN.md).
+- Mỗi hàm tính toán trong `src/deterministic/` (cắt mặt cắt DEM, tính điểm rủi ro, Dijkstra/A*, routing 5 nhánh) bắt buộc phải có `unit test` đi kèm trong `tests/` và chạy pass 100% trước khi tạo PR.
