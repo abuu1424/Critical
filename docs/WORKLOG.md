@@ -17,6 +17,7 @@
 ## 📅 NHẬT KÝ TIẾN ĐỘ CHI TIẾT
 
 | Ngày | Thành viên | Nhiệm vụ hoàn thành | File tác động | Đã kiểm thử? (Ghi chú cho nhóm) |
+| 28/10 | `[HUY]` | Tích hợp Pipeline 7 bước, AI Fallback tĩnh, Demo tương tác CLI & Streamlit | `src/ai/`, `src/api_or_ui/`, `demo_full_pipeline.py`, `app.py`, `tests/test_pipeline_demo.py` | Pass 23/23 unit tests (pytest). Hỗ trợ nhập input trực tiếp trên CLI và Web Streamlit. |
 | 27/10 | `[HUY]` | Cài đặt Router 5 nhánh (thêm REPORT) & viết 12 test cases | `src/deterministic/router.py`, `tests/test_router.py` | Pass 12/12 unit tests (pytest). Đảm bảo 100% deterministic. |
 | 27/10 | `[HUY]` | Khởi tạo khung sườn chuẩn, Git workflow, PR template | `.github/`, `docs/`, `Agent.md` | Đã thiết lập xong quy chuẩn cộng tác cho cả 5 thành viên. |
 | ... | `[NHAT]` | Cắt cạnh đồ thị OSM 50-100m bằng Shapely | `src/deterministic/edge_splitter.py` | Đã test 10 cạnh mẫu, cạnh cắt đều đạt 50-100m. |
