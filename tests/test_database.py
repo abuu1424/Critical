@@ -255,3 +255,4 @@ def test_fast_query_performance(temp_db):
     rows, elapsed_ms = temp_db.load_graph_edges_fast()
     assert len(rows) == 500
     assert elapsed_ms < 100.0  # Hieu nang cuc nhanh, < 100ms
+

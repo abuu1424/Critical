@@ -296,3 +296,4 @@ class DatabaseManager:
                 "total_roads_in_master": total_roads,
                 "total_routing_sub_edges": total_segments
             }
+

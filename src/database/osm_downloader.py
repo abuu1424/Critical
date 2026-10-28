@@ -16,6 +16,11 @@ import argparse
 from typing import Tuple, Optional, Dict, Any
 import networkx as nx
 
+try:
+    import osmnx as ox
+except ImportError:
+    ox = None
+
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -79,13 +84,12 @@ class OSMNetworkDownloader:
             print(f"[OSMDownloader] Da tim thay file cache tai: {save_path}. Dang doc do thi tu file...")
             return nx.read_graphml(save_path)
 
-        # Import osmnx tre de tranh loi neu moi truong chua cai hoac chay unit test offline
-        try:
-            import osmnx as ox
-        except ImportError as e:
+        # Kiem tra thu vien osmnx
+        if ox is None:
             raise ImportError(
-                "Thu vien 'osmnx' chua duoc cai dat. Vui long cai bang: pip install osmnx"
-            ) from e
+                "Thu vien 'osmnx' chua duoc cai dat trong moi truong Python dang su dung. "
+                "Vui long chon Python Interpreter cua Anaconda hoac cai dat: pip install osmnx"
+            )
 
         bbox_tuple = self.get_bbox_tuple()
         print(f"[OSMDownloader] Dang tai mang luoi duong (network_type='{network_type}')")
