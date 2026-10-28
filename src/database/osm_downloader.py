@@ -27,16 +27,18 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-# Khung bounding box chuan cua khu vuc Quan 7 & Huyen Nha Be, TP.HCM
-DEFAULT_Q7_NHABE_BBOX: Dict[str, float] = {
+# Khung bounding box chuan cua khu vuc Quan 7, Quan 8 & Huyen Nha Be, TP.HCM
+DEFAULT_Q7_Q8_NHABE_BBOX: Dict[str, float] = {
     "min_lat": 10.6500,  # Nam Nha Be
-    "max_lat": 10.7600,  # Bac Quan 7 (Kenh Te)
-    "min_lon": 106.6600, # Tay (giap Quan 8 / Binh Chanh)
+    "max_lat": 10.7700,  # Bac Quan 8 & Quan 7 (Kenh Tau Hu / Kenh Te)
+    "min_lon": 106.6100, # Tay Quan 8 (giap Binh Chanh / Binh Tan)
     "max_lon": 106.7700  # Dong (Song Sai Gon / Nha Be)
 }
 
-DEFAULT_RAW_OUTPUT_PATH = "data/raw/osm_road_graph_q7_nhabe.graphml"
-DEFAULT_PROCESSED_OUTPUT_PATH = "data/processed/road_graph_q7.graphml"
+DEFAULT_Q7_NHABE_BBOX = DEFAULT_Q7_Q8_NHABE_BBOX
+
+DEFAULT_RAW_OUTPUT_PATH = "data/raw/osm_road_graph_q7_q8_nhabe.graphml"
+DEFAULT_PROCESSED_OUTPUT_PATH = "data/processed/road_graph_q7_q8.graphml"
 
 
 class OSMNetworkDownloader:
@@ -138,18 +140,26 @@ class OSMNetworkDownloader:
         G.graph["crs"] = "epsg:4326"
         G.graph["name"] = "Synthetic Road Graph District 7 & Nha Be"
 
-        # Cac nut giao thong thuc te (lat = y, lon = x)
+        # Cac nut giao thong thuc te (lat = y, lon = x) tai Q7, Q8 va Nha Be
         nodes = {
-            "n_kenhte": {"y": 10.7485, "x": 106.7018, "name": "Cau Kenh Te"},
+            # Quan 7
+            "n_kenhte": {"y": 10.7485, "x": 106.7018, "name": "Cau Kenh Te (Q7)"},
             "n_lotte": {"y": 10.7420, "x": 106.7012, "name": "Lotte Mart Q7"},
-            "n_himlam": {"y": 10.7445, "x": 106.6960, "name": "KDC Him Lam"},
+            "n_himlam": {"y": 10.7445, "x": 106.6960, "name": "KDC Him Lam (Q7)"},
             "n_nguyenthithap": {"y": 10.7425, "x": 106.6960, "name": "Nguyen Thi Thap - Le Van Luong"},
             "n_tdtu": {"y": 10.7325, "x": 106.6992, "name": "Dai hoc Ton Duc Thang"},
             "n_rmit": {"y": 10.7295, "x": 106.6945, "name": "Dai hoc RMIT"},
             "n_nguyenvanlinh": {"y": 10.7310, "x": 106.7005, "name": "Nguyen Huu Tho - Nguyen Van Linh"},
-            "n_rachdia": {"y": 10.7280, "x": 106.6955, "name": "Cau Rach Dia (Ranh gioi Q7 - Nha Be)"},
+            "n_rachdia": {"y": 10.7280, "x": 106.6955, "name": "Cau Rach Dia (Q7 - Nha Be)"},
             "n_phumyhung": {"y": 10.7290, "x": 106.7215, "name": "Crescent Mall Phu My Hung"},
-            "n_nhabe_center": {"y": 10.6950, "x": 106.7050, "name": "Trung tam Nha Be (Huynh Tan Phat)"}
+            # Nha Be
+            "n_nhabe_center": {"y": 10.6950, "x": 106.7050, "name": "Trung tam Nha Be (Huynh Tan Phat)"},
+            # Quan 8 (Ket noi truc tiep voi Quan 7 qua Duong Ba Trac va Nguyen Van Linh)
+            "n_cauchuy": {"y": 10.7510, "x": 106.6850, "name": "Cau Chu Y (Q8)"},
+            "n_duongbatrac": {"y": 10.7460, "x": 106.6890, "name": "Duong Ba Trac (Q8)"},
+            "n_phamthehien": {"y": 10.7420, "x": 106.6780, "name": "Pham The Hien (Q8)"},
+            "n_taquangbuu": {"y": 10.7380, "x": 106.6720, "name": "Ta Quang Buu (Q8)"},
+            "n_quoclo50": {"y": 10.7320, "x": 106.6630, "name": "Quoc Lo 50 (Q8)"}
         }
 
         for nid, attrs in nodes.items():
@@ -157,24 +167,31 @@ class OSMNetworkDownloader:
 
         # Cac doan duong lien ket hai chieu (u, v, length_m, highway_type, name, osmid, maxspeed)
         edges = [
-            # Nguyen Huu Tho
+            # Nguyen Huu Tho (Q7)
             ("n_kenhte", "n_lotte", 750.0, "primary", "Nguyen Huu Tho", "osm_nht_1", 60),
             ("n_lotte", "n_nguyenvanlinh", 1250.0, "primary", "Nguyen Huu Tho", "osm_nht_2", 60),
             ("n_nguyenvanlinh", "n_tdtu", 450.0, "primary", "Nguyen Huu Tho", "osm_nht_3", 60),
             ("n_tdtu", "n_rachdia", 600.0, "primary", "Nguyen Huu Tho", "osm_nht_4", 60),
-            # Nguyen Thi Thap
+            # Nguyen Thi Thap (Q7)
             ("n_lotte", "n_nguyenthithap", 600.0, "secondary", "Nguyen Thi Thap", "osm_ntt_1", 50),
             ("n_himlam", "n_nguyenthithap", 350.0, "secondary", "Nguyen Thi Thap", "osm_ntt_2", 50),
-            # Le Van Luong
+            # Le Van Luong (Q7)
             ("n_himlam", "n_kenhte", 650.0, "tertiary", "Le Van Luong", "osm_lvl_1", 40),
             ("n_nguyenthithap", "n_rmit", 1450.0, "tertiary", "Le Van Luong", "osm_lvl_2", 40),
             ("n_rmit", "n_rachdia", 350.0, "tertiary", "Le Van Luong", "osm_lvl_3", 40),
-            # Nguyen Van Linh
+            # Nguyen Van Linh (Truc dai lo xuyen Q7 - Q8)
             ("n_rmit", "n_nguyenvanlinh", 700.0, "trunk", "Nguyen Van Linh", "osm_nvl_1", 70),
             ("n_nguyenvanlinh", "n_phumyhung", 2200.0, "trunk", "Nguyen Van Linh", "osm_nvl_2", 70),
+            ("n_quoclo50", "n_rmit", 2800.0, "trunk", "Nguyen Van Linh", "osm_nvl_q8", 70),
             # Huynh Tan Phat xuong Nha Be
             ("n_phumyhung", "n_nhabe_center", 4000.0, "primary", "Huynh Tan Phat", "osm_htp_1", 50),
-            ("n_rachdia", "n_nhabe_center", 3800.0, "secondary", "Le Van Luong Nha Be", "osm_lvl_nb_1", 40)
+            ("n_rachdia", "n_nhabe_center", 3800.0, "secondary", "Le Van Luong Nha Be", "osm_lvl_nb_1", 40),
+            # Quan 8: Duong Ba Trac - Pham The Hien - Ta Quang Buu - Quoc Lo 50
+            ("n_cauchuy", "n_duongbatrac", 800.0, "primary", "Duong Ba Trac", "osm_dbt_1", 50),
+            ("n_duongbatrac", "n_himlam", 700.0, "secondary", "Duong Ba Trac", "osm_dbt_q7", 50),
+            ("n_duongbatrac", "n_phamthehien", 1100.0, "secondary", "Pham The Hien", "osm_pth_1", 40),
+            ("n_phamthehien", "n_taquangbuu", 950.0, "secondary", "Ta Quang Buu", "osm_tqb_1", 40),
+            ("n_taquangbuu", "n_quoclo50", 1200.0, "primary", "Quoc Lo 50", "osm_ql50_1", 60)
         ]
 
         for u, v, length, htype, name, osmid, speed in edges:

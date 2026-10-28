@@ -6,29 +6,29 @@
 
 ---
 
-## 📌 TỔNG HỢP TIẾN ĐỘ THỰC HIỆN
+## 📌 TỔNG HỢP TIẾN ĐỘ THỰC HIỆN (QUẬN 7, QUẬN 8 & NHÀ BÈ)
 
 | Ngày | Nhiệm vụ phân công | Module / File | Trạng thái | Kết quả kiểm chứng |
 | :--- | :--- | :--- | :---: | :--- |
-| **Thứ Hai** | Dùng `osmnx` tải toàn bộ mạng lưới đường ô tô/xe máy Quận 7 & Nhà Bè | `src/database/osm_downloader.py` | ✅ **Hoàn thành** | Tải thành công **8,366 nút** và **19,881 cạnh** thực tế, lưu tại `data/raw/osm_road_graph_q7_nhabe.graphml`. |
-| **Thứ Ba** | Lọc sạch thuộc tính đồ thị OSM, khởi tạo bảng `road_master(road_id, osmid, name, type)` | `src/database/osm_cleaner.py`<br>`src/database/db_manager.py` | ✅ **Hoàn thành** | Nạp **5,829 tuyến đường sạch** vào SQLite, xử lý 100% list tags, missing name, maxspeed. |
-| **Thứ Tư** | Thiết kế bảng SQLite `routing_edges` lưu các đoạn cắt, độ dài, cao độ và chỉ mục `parent_road_id` | `src/database/db_manager.py`<br>`src/database/pipeline_data_builder.py` | ✅ **Hoàn thành** | Thiết kế quan hệ 1-N chuẩn hóa, nạp **11,660 sub-edges 50-100m**, đo truy vấn RAM đạt **37.05 ms** (<100ms). |
+| **Thứ Hai** | Dùng `osmnx` tải toàn bộ mạng lưới đường ô tô/xe máy Quận 7, Quận 8 & Nhà Bè | `src/database/osm_downloader.py`<br>`src/database/visualizer.py` | ✅ **Hoàn thành** | Tải thành công **12,325 nút** và **29,631 cạnh** thực tế, lưu tại `data/raw/osm_road_graph_q7_q8_nhabe.graphml`. Xuất ảnh bản đồ đồ họa độ nét cao. |
+| **Thứ Ba** | Lọc sạch thuộc tính đồ thị OSM, khởi tạo bảng `road_master(road_id, osmid, name, type)` | `src/database/osm_cleaner.py`<br>`src/database/db_manager.py` | ✅ **Hoàn thành** | Nạp **8,620 tuyến đường sạch** vào SQLite, xử lý 100% list tags, missing name, maxspeed. |
+| **Thứ Tư** | Thiết kế bảng SQLite `routing_edges` lưu các đoạn cắt, độ dài, cao độ và chỉ mục `parent_road_id` | `src/database/db_manager.py`<br>`src/database/pipeline_data_builder.py` | ✅ **Hoàn thành** | Thiết kế quan hệ 1-N chuẩn hóa, nạp **16,625 sub-edges 50-100m**, đo truy vấn RAM đạt **51.87 ms** (<100ms). |
 
 ---
 
 ## 🛠️ CHI TIẾT KỸ THUẬT THEO TỪNG NGÀY
 
-### 1. NGÀY THỨ HAI: TẢI DỮ LIỆU ĐỒ THỊ OSM (QUẬN 7 & NHÀ BÈ)
+### 1. NGÀY THỨ HAI: TẢI DỮ LIỆU ĐỒ THỊ OSM (QUẬN 7, QUẬN 8 & NHÀ BÈ)
 - **Module:** `src/database/osm_downloader.py`
 - **Phương thức & Thuật toán:**
   - Sử dụng thư viện `osmnx` (phiên bản 2.1.1+) tương thích chuẩn bbox `(left, bottom, right, top)` = `(min_lon, min_lat, max_lon, max_lat)`.
-  - Khung bao địa lý thử nghiệm (Bounding Box):
-    - Phía Tây: $106.6600^\circ\text{E}$ (giáp ranh Quận 8, Bình Chánh)
+  - Khung bao địa lý mở rộng bao gồm trọn vẹn cả 3 địa bàn:
+    - Phía Tây: $106.6100^\circ\text{E}$ (bao trọn Quận 8, giáp Bình Chánh & Bình Tân)
     - Phía Nam: $10.6500^\circ\text{N}$ (khu vực Nhà Bè)
     - Phía Đông: $106.7700^\circ\text{E}$ (sông Sài Gòn / Nhà Bè)
-    - Phía Bắc: $10.7600^\circ\text{N}$ (kênh Tẻ, ranh giới Quận 4)
+    - Phía Bắc: $10.7700^\circ\text{N}$ (Kênh Tàu Hủ, Kênh Đôi, Kênh Tẻ giáp Quận 5, Quận 1, Quận 4)
   - Chế độ đường bộ: `network_type='drive'` đảm bảo bao phủ toàn bộ các tuyến đường cho phép ô tô và xe máy lưu thông (`motorway`, `trunk`, `primary`, `secondary`, `tertiary`, `unclassified`, `residential`, `living_street`).
-  - **Cơ chế dự phòng (Resilience & Hard Constraint):** Hỗ trợ cơ chế đọc cache từ tệp nội bộ khi đã tải và hàm `create_synthetic_q7_graph()` sinh đồ thị chuẩn để chạy kiểm thử unit test tự động mà không phụ thuộc đường truyền internet.
+  - **Trực quan hóa:** Module `src/database/visualizer.py` vẽ bản đồ mạng lưới đường phân cấp theo màu sắc chuẩn GIS và xuất file PNG 200 DPI lưu tại `data/processed/osm_road_network_q7_q8_nhabe.png`.
 
 ---
 
@@ -58,7 +58,7 @@
   CREATE INDEX IF NOT EXISTS idx_road_master_name ON road_master(name);
   CREATE INDEX IF NOT EXISTS idx_road_master_type ON road_master(type);
   ```
-- **Kết quả nạp CSDL:** Đã deduplicate và nạp **5,829 tuyến đường độc nhất** vào `road_master`.
+- **Kết quả nạp CSDL:** Đã deduplicate và nạp **8,620 tuyến đường độc nhất** vào `road_master`.
 
 ---
 
@@ -95,11 +95,11 @@
   ```
 - **Phân tách cạnh và nạp dữ liệu:**
   - Tích hợp module `EdgeSplitter` của Hoàng Nhật: Cắt các cạnh dài $> 100m$ thành các đoạn con $50m - 100m$.
-  - Đã nạp thành công **11,660 đoạn con** vào bảng `routing_edges`.
+  - Đã nạp thành công **16,625 đoạn con** vào bảng `routing_edges`.
 - **Hỗ trợ Reverse Mapping cho Gia Huy (Thứ Năm):**
   - Cài đặt hàm `reverse_lookup_road(sub_edge_id)` thực hiện câu lệnh `SQL JOIN` tức thời từ `sub_edge_id` vô tri sang tên đường thực tế (`road_name`), loại đường (`highway_type`), độ dài và cao độ.
 - **Kiểm thử hiệu năng:**
-  - Thời gian truy vấn SQL toàn bộ 11,660 cạnh từ SQLite nạp vào RAM: **37.05 ms** (Đạt chuẩn $< 100ms$).
+  - Thời gian truy vấn SQL toàn bộ 16,625 cạnh từ SQLite nạp vào RAM: **51.87 ms** (Đạt chuẩn $< 100ms$).
 
 ---
 
@@ -137,19 +137,5 @@ tests/test_router.py::test_warn_heavy_rain PASSED                        [ 92%]
 tests/test_router.py::test_warn_stale_flood_data PASSED                  [ 96%]
 tests/test_router.py::test_compute_ready_for_dijkstra PASSED             [100%]
 
-============================= 28 passed in 0.80s ==============================
+============================= 28 passed in 2.96s ==============================
 ```
-
----
-
-## 📁 DANH SÁCH FILE ĐÃ ĐƯỢC TẠO VÀ CẬP NHẬT
-
-1. [`src/database/osm_downloader.py`](file:///c:/Users/Admin/source/repos/abuu1424/Critical/src/database/osm_downloader.py): Script tải mạng lưới đường OSMnx Quận 7 & Nhà Bè.
-2. [`src/database/osm_cleaner.py`](file:///c:/Users/Admin/source/repos/abuu1424/Critical/src/database/osm_cleaner.py): Bộ lọc sạch thuộc tính đồ thị OSM.
-3. [`src/database/db_manager.py`](file:///c:/Users/Admin/source/repos/abuu1424/Critical/src/database/db_manager.py): Module CSDL SQLite 1-N (`road_master`, `routing_edges`, chỉ mục `parent_road_id`).
-4. [`src/database/pipeline_data_builder.py`](file:///c:/Users/Admin/source/repos/abuu1424/Critical/src/database/pipeline_data_builder.py): Pipeline tích hợp toàn diện quy trình Thứ Hai -> Thứ Tư.
-5. [`src/database/__init__.py`](file:///c:/Users/Admin/source/repos/abuu1424/Critical/src/database/__init__.py): Xuất các class và hằng số chính của database package.
-6. [`tests/test_database.py`](file:///c:/Users/Admin/source/repos/abuu1424/Critical/tests/test_database.py): 11 ca kiểm thử unit test tự động.
-7. [`docs/WORKLOG.md`](file:///c:/Users/Admin/source/repos/abuu1424/Critical/docs/WORKLOG.md): Cập nhật nhật ký tiến độ nhóm.
-8. `data/raw/osm_road_graph_q7_nhabe.graphml`: Dữ liệu thô 8,366 nodes và 19,881 edges.
-9. `data/processed/flood_route.db`: CSDL SQLite 1-N chuẩn hóa với 5,829 road_master và 11,660 routing_edges.

@@ -29,8 +29,8 @@ def test_downloader_bbox_format():
     min_lon, min_lat, max_lon, max_lat = bbox_tuple
     assert min_lon < max_lon
     assert min_lat < max_lat
-    assert min_lat == 10.6500
-    assert max_lat == 10.7600
+    assert min_lat <= 10.6500
+    assert max_lat >= 10.7600
 
 
 def test_synthetic_q7_graph_structure():
