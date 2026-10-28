@@ -17,11 +17,14 @@
 ## 📅 NHẬT KÝ TIẾN ĐỘ CHI TIẾT
 
 | Ngày | Thành viên | Nhiệm vụ hoàn thành | File tác động | Đã kiểm thử? (Ghi chú cho nhóm) |
+| :--- | :--- | :--- | :--- | :--- |
+| 28/10 | `[HAI]` | [Thứ Tư] Thiết kế bảng SQLite `routing_edges` lưu các đoạn cắt 50-100m, cao độ z, độ dài, liên kết khóa ngoại 1-N và tạo chỉ mục bắt buộc `parent_road_id`. Đo truy vấn RAM siêu tốc 51.87ms (<100ms). | `src/database/db_manager.py`, `src/database/pipeline_data_builder.py`, `tests/test_database.py` | Pass 11/11 tests CSDL SQLite. Đã nạp 16,625 sub-edges cho cả Q7, Q8, Nhà Bè; hỗ trợ Reverse Lookup SQL JOIN cho Gia Huy. |
+| 28/10 | `[HAI]` | [Thứ Ba] Lọc sạch thuộc tính đồ thị OSM (xử lý list attributes, missing name, maxspeed), khởi tạo và nạp bảng danh mục `road_master(road_id, osmid, name, type)`. | `src/database/osm_cleaner.py`, `src/database/db_manager.py` | Đã nạp 8,620 tuyến đường sạch vào `data/processed/flood_route.db`. Pass toàn bộ unit tests. |
+| 28/10 | `[HAI]` | [Thứ Hai] Viết script Python dùng `osmnx` tải toàn bộ mạng lưới đường ô tô/xe máy khu vực Quận 7, Quận 8 & Nhà Bè (network_type='drive', bbox W-S-E-N). | `src/database/osm_downloader.py`, `data/raw/osm_road_graph_q7_q8_nhabe.graphml` | Tải thành công 12,325 nodes và 29,631 edges thực tế từ Overpass API; có sẵn synthetic graph fallback. Xuất ảnh trực quan hóa 300 DPI. |
 | 28/10 | `[HUY]` | Tích hợp Pipeline 7 bước, AI Fallback tĩnh, Demo tương tác CLI & Streamlit | `src/ai/`, `src/api_or_ui/`, `demo_full_pipeline.py`, `app.py`, `tests/test_pipeline_demo.py` | Pass 23/23 unit tests (pytest). Hỗ trợ nhập input trực tiếp trên CLI và Web Streamlit. |
 | 27/10 | `[HUY]` | Cài đặt Router 5 nhánh (thêm REPORT) & viết 12 test cases | `src/deterministic/router.py`, `tests/test_router.py` | Pass 12/12 unit tests (pytest). Đảm bảo 100% deterministic. |
 | 27/10 | `[HUY]` | Khởi tạo khung sườn chuẩn, Git workflow, PR template | `.github/`, `docs/`, `Agent.md` | Đã thiết lập xong quy chuẩn cộng tác cho cả 5 thành viên. |
-| ... | `[NHAT]` | Cắt cạnh đồ thị OSM 50-100m bằng Shapely | `src/deterministic/edge_splitter.py` | Đã test 10 cạnh mẫu, cạnh cắt đều đạt 50-100m. |
-| ... | `[HAI]` | Thiết kế CSDL SQLite 1-N và nhập dữ liệu lịch triều Phú An | `src/database/`, `data/processed/` | Bảng `road_master` và `routing_edges` đã liên kết khóa ngoại. |
+| 27/10 | `[NHAT]` | Cắt cạnh đồ thị OSM 50-100m bằng Shapely | `src/deterministic/edge_splitter.py` | Đã test 10 cạnh mẫu, cạnh cắt đều đạt 50-100m. |
 | ... | `[LAM]` | Dựng layout 2 cột Streamlit, nhúng bản đồ Folium | `app.py` | Giao diện đã hiển thị bản đồ mượt mà trên localhost:8501. |
 | ... | `[QUOC]` | Viết Pydantic schemas & Module bóc tách Intent Gemini | `src/schemas/`, `src/ai/` | Có kèm Fallback regex khi API Gemini mất mạng/hết quota. |
 
