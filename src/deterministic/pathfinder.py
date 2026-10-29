@@ -17,28 +17,18 @@ from src.schemas.pipeline_schemas import (
     ElevationPoint
 )
 from src.deterministic.spatial_utils import SpatialService
-from src.deterministic.edge_splitter import EdgeSplitter
 
 
 class FloodAwarePathfinder:
-    """Bo tim duong Dijkstra tren do thi OpenStreetMap (co tich hop cat canh 50-100m)."""
+    """Bo tim duong Dijkstra tren do thi OpenStreetMap."""
 
-    def __init__(
-        self,
-        graph_path: str = "data/processed/road_graph_q7.graphml",
-        enable_edge_splitting: bool = True
-    ):
+    def __init__(self, graph_path: str = "data/processed/road_graph_q7.graphml"):
         if not os.path.exists(graph_path):
             raise FileNotFoundError(f"Khong tim thay file do thi: {graph_path}")
         
         # Load do thi thuc te vao bo nho
-        raw_graph = nx.read_graphml(graph_path)
-        self.graph = raw_graph
+        self.graph = nx.read_graphml(graph_path)
         self._assign_default_flood_risks()
-
-        if enable_edge_splitting:
-            splitter = EdgeSplitter(max_length_m=100.0, target_sub_length_m=75.0)
-            self.graph = splitter.subdivide_graph(self.graph)
 
     def _assign_default_flood_risks(self):
         """
@@ -53,8 +43,8 @@ class FloodAwarePathfinder:
                 data["risk_score"] = 0.85
                 data["sink_depth_m"] = 1.2
             elif "le van luong" in name:
-                data["risk_score"] = 0.20
-                data["sink_depth_m"] = 0.35
+                data["risk_score"] = 0.35
+                data["sink_depth_m"] = 0.4
             else:
                 data["risk_score"] = 0.05
                 data["sink_depth_m"] = 0.1
@@ -73,10 +63,10 @@ class FloodAwarePathfinder:
 
         return str(nearest_node)
 
-    def _compute_edge_weight(self, u: str, v: str, edge_data: dict, rain_level: RainLevel, beta: float = 4.5) -> float:
+    def _compute_edge_weight(self, u: str, v: str, edge_data: dict, rain_level: RainLevel, beta: float = 3.0) -> float:
         """
         Cong thuc tinh trong so canh cua do an:
-        W_e = L_e * (1 + min(4.0, beta * gamma_rain * R_e))
+        W_e = L_e * (1 + beta * gamma_rain * R_e)
         """
         length = float(edge_data.get("length_m", 100.0))
         risk = float(edge_data.get("risk_score", 0.0))
@@ -88,8 +78,7 @@ class FloodAwarePathfinder:
             RainLevel.HEAVY: 2.0
         }
         gamma = gamma_map.get(rain_level, 1.0)
-        penalty = gamma * min(4.0, beta * risk)
-        return length * (1.0 + penalty)
+        return length * (1.0 + beta * gamma * risk)
 
     def compute_routes(
         self,

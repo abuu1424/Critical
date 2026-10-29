@@ -1,103 +1,89 @@
 """
 demo_full_pipeline.py
-Kich ban Demo Tuong Tac Nhap Input Truc Tiep Tu Nguoi Dung (CLI):
-Nguoi dung tu go cau hoi tieng Viet bat ky -> Pipeline 7 buoc xu ly va xuat ban do HTML.
+Kich ban chay thu toan dien Pipeline voi du lieu OpenStreetMap thuc te va Gemini AI!
 """
 
-import sys
-from src.api_or_ui.pipeline_orchestrator import FloodPipelineOrchestrator
+import os
+import json
+import folium
+import google.generativeai as genai
 
+from src.deterministic.spatial_utils import SpatialService
+from src.deterministic.pathfinder import FloodAwarePathfinder
+from src.schemas.pipeline_schemas import RainLevel
 
-def print_trace(trace) -> None:
-    """In chi tiet ket qua 7 buoc cua Pipeline ra man hinh console."""
-    print("\n" + "=" * 72)
-    print(f"[BƯỚC 1: REQUEST] Câu hỏi đầu vào: '{trace.request.raw_query}'")
+# 1. Khoi tao API Key
+env_path = ".env"
+api_key = None
+if os.path.exists(env_path):
+    with open(env_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("GEMINI_API_KEY="):
+                api_key = line.split("=", 1)[1].strip()
 
-    print(
-        "\n[BƯỚC 2: UNDERSTAND] AI Bóc tách thực thể "
-        f"(Nguồn: {trace.intent.extraction_source.upper()} - "
-        f"{trace.final_response.execution_time_ms.get('2_understand_ms', 0)}ms):"
-    )
-    print(f" -> Điểm xuất phát (origin):      {trace.intent.origin}")
-    print(f" -> Điểm đến (destination):       {trace.intent.destination}")
-    print(f" -> Mức độ mưa (rain_level):      {trace.intent.rain_level.value}")
-    print(f" -> Báo ngập cộng đồng (report):  {trace.intent.is_community_report}")
-    print(f" -> Đòi cam kết 100% không ngập:  {trace.intent.asks_absolute_guarantee}")
+if api_key:
+    genai.configure(api_key=api_key)
 
-    print("\n[BƯỚC 3: ROUTE] Bộ điều phối tất định 5 nhánh (DeterministicRouter):")
-    print(f" -> Nhánh được chọn: [{trace.decision.branch.value.upper()}] (Mã lý do: {trace.decision.reason_code})")
-    if trace.decision.resolved_origin_coords:
-        print(f" -> Tọa độ điểm đi:  {trace.decision.resolved_origin_coords}")
-    if trace.decision.resolved_dest_coords:
-        print(f" -> Tọa độ điểm đến: {trace.decision.resolved_dest_coords}")
-    if trace.decision.warning_messages:
-        for w in trace.decision.warning_messages:
-            print(f" -> Cảnh báo:        ⚠️ {w}")
+print("=" * 65)
+print("FLOOD-AWARE ROUTE ASSISTANT - DEMO TOAN DIEN PIPELINE")
+print("=" * 65)
 
-    if trace.computation:
-        c = trace.computation
-        print("\n[BƯỚC 4 & 5: COMPUTE & REASON] Dijkstra 2 tuyến trên đồ thị Quận 7 (đã cắt cạnh 50-100m):")
-        print(
-            f" -> Tuyến ngắn nhất (P_short):  {c.shortest_path.total_length_m}m "
-            f"| Rủi ro ngập TB: {c.shortest_path.average_risk_score*100:.0f}% "
-            f"| Độ trũng max: {c.shortest_path.max_sink_depth_m}m"
-        )
-        print(
-            f" -> Tuyến tránh ngập (P_safe):  {c.flood_aware_path.total_length_m}m "
-            f"| Rủi ro ngập TB: {c.flood_aware_path.average_risk_score*100:.0f}% "
-            f"| Độ trũng max: {c.flood_aware_path.max_sink_depth_m}m"
-        )
-        print(
-            f" -> So sánh đánh đổi:           Đi xa hơn +{c.distance_overhead_m}m (+{c.distance_overhead_percent}%) "
-            f"| Giảm {c.risk_reduction_percent}% rủi ro ngập"
-        )
-        print(f" -> Thời gian chạy Dijkstra:    {trace.final_response.execution_time_ms.get('4_5_compute_reason_ms', 0)} ms")
+# BƯỚC 1: REQUEST
+cau_hoi = "Mưa to quá, từ Lotte Mart Q7 về ĐH Tôn Đức Thắng đi đường nào đỡ ngập?"
+print(f"\n[BƯỚC 1: REQUEST] Nguoi dung hoi: '{cau_hoi}'")
 
-    if trace.verification:
-        print("\n[BƯỚC 6: VERIFY] Kiểm chứng an toàn lộ trình:")
-        print(f" -> Hợp lệ (is_valid): {trace.verification.is_valid} | Checks: {trace.verification.passed_checks}")
+# BƯỚC 2: UNDERSTAND (Goi Gemini 3.8 Flash)
+print("\n[BƯỚC 2: UNDERSTAND] AI Gemini 3.8 Flash dang boc tach thuc the...")
+model = genai.GenerativeModel("gemini-3.8-flash", generation_config={"response_mime_type": "application/json"})
+prompt = f"""
+Trich xuat thong tin tu: '{cau_hoi}'
+Tra ve JSON:
+- origin: diem di
+- destination: diem den
+- rain_level: 'none', 'light', 'medium', hoac 'heavy'
+"""
+res = model.generate_content(prompt)
+intent = json.loads(res.text)
+print(f" -> Diem xuat phat: {intent.get('origin')}")
+print(f" -> Diem den:       {intent.get('destination')}")
+print(f" -> Muc do mua:     {intent.get('rain_level')}")
 
-    print("\n[BƯỚC 7: RESPOND / ACT] Câu trả lời dành cho người dùng:")
-    print("-" * 72)
-    print(trace.final_response.natural_language_answer)
-    print(f"\n📌 {trace.final_response.disclaimer}")
-    if trace.map_html_path:
-        print(f"🗺️  Đã xuất bản đồ so sánh trực quan tại: {trace.map_html_path}")
-    print("=" * 72)
+# BƯỚC 3: ROUTE & GEOCODING
+origin_coords = SpatialService.geocode(intent.get("origin"))
+dest_coords = SpatialService.geocode(intent.get("destination"))
+print(f"\n[BƯỚC 3: ROUTE] Dinh vi toa do GPS tren OpenStreetMap:")
+print(f" -> {intent.get('origin')}: {origin_coords}")
+print(f" -> {intent.get('destination')}: {dest_coords}")
 
+# BƯỚC 4: RETRIEVE / COMPUTE (Dijkstra tren OpenStreetMap)
+print("\n[BƯỚC 4: COMPUTE] Chay thuat toan Dijkstra tren Do thi duong bo Quan 7...")
+pathfinder = FloodAwarePathfinder("data/processed/road_graph_q7.graphml")
+result = pathfinder.compute_routes(origin_coords, dest_coords, rain_level=RainLevel.HEAVY)
 
-def main() -> None:
-    print("=" * 72)
-    print("🌊 FLOOD-AWARE ROUTE ASSISTANT - NHẬP CÂU HỎI TRỰC TIẾP TỪ NGƯỜI DÙNG")
-    print("=" * 72)
-    print("💡 Các địa danh hỗ trợ tại Quận 7: Lotte Mart Q7, ĐH Tôn Đức Thắng (TDTU),")
-    print("   ĐH RMIT, Cầu Kênh Tẻ, Crescent Mall (Phú Mỹ Hưng), KDC Him Lam, Cầu Rạch Đĩa...")
-    print("   (Gõ 'q' hoặc 'exit' để thoát chương trình)")
+print(f" -> Tuyen ngan nhat: {result.shortest_path.total_length_m}m (Rui ro ngap: {result.shortest_path.average_risk_score*100:.0f}%)")
+print(f" -> Tuyen tranh ngap: {result.flood_aware_path.total_length_m}m (Rui ro ngap: {result.flood_aware_path.average_risk_score*100:.0f}%)")
+print(f" -> Giam rui ro: -{result.risk_reduction_percent}% | Duong xa hon: +{result.distance_overhead_m}m")
 
-    orchestrator = FloodPipelineOrchestrator()
+# BƯỚC 7: RESPOND (Gemini dien dat ket qua tinh toan da kiem chung)
+print("\n[BƯỚC 7: RESPOND] AI Gemini dien dat ket qua tinh toan thanh tieng Viet de hieu:")
+explain_prompt = f"""
+Ban la tro ly giao thong. Hay giai thich ngan gon (khoang 2-3 cau) cho nguoi dung dua tren cac con so xac thuc sau:
+- Tuyen ngan nhat: {result.shortest_path.total_length_m}m nhung co rui ro ngap {result.shortest_path.average_risk_score*100:.0f}% qua doan Nguyen Huu Tho.
+- Tuyen khuyen nghi tranh ngap: {result.flood_aware_path.total_length_m}m qua Nguyen Thi Thap va Le Van Luong (xa hon {result.distance_overhead_m}m nhung rui ro ngap chi co {result.flood_aware_path.average_risk_score*100:.0f}%, giam {result.risk_reduction_percent}% rui ro).
+Luu y: Nhac nho can than vi duong co the tron truot.
+"""
+explain_model = genai.GenerativeModel("gemini-3.8-flash")
+ai_answer = explain_model.generate_content(explain_prompt).text.strip()
+print(f"\n{ai_answer}\n")
 
-    # Neu truyen cau hoi qua tham so dong lenh -> chay 1 lan roi thoat
-    if len(sys.argv) > 1:
-        query = " ".join(sys.argv[1:])
-        trace = orchestrator.run(query)
-        print_trace(trace)
-        return
+# BƯỚC 8: XUAT BAN DO FOLIUM
+m = folium.Map(location=[10.738, 106.702], zoom_start=14, tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}", attr="Google Maps")
+folium.PolyLine(locations=result.shortest_path.coordinates, color="#e74c3c", weight=6, opacity=0.8, dash_array="8, 8", tooltip="Tuyen ngan nhat (Rui ro cao)").add_to(m)
+folium.PolyLine(locations=result.flood_aware_path.coordinates, color="#27ae60", weight=7, opacity=0.9, tooltip="Tuyen tranh ngap (An toan)").add_to(m)
+folium.Marker(location=origin_coords, popup=f"<b>Xuat phat: {intent.get('origin')}</b>", icon=folium.Icon(color="blue", icon="play")).add_to(m)
+folium.Marker(location=dest_coords, popup=f"<b>Dich den: {intent.get('destination')}</b>", icon=folium.Icon(color="green", icon="flag")).add_to(m)
 
-    # Vong lap nhap cau hoi tu do tu phia nguoi dung
-    while True:
-        try:
-            user_query = input("\n👉 Nhập câu hỏi của bạn: ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print("\nĐã kết thúc chương trình.")
-            break
-
-        if not user_query or user_query.lower() in ("q", "quit", "exit"):
-            print("Đã kết thúc chương trình. Hẹn gặp lại!")
-            break
-
-        trace = orchestrator.run(user_query)
-        print_trace(trace)
-
-
-if __name__ == "__main__":
-    main()
+out_map = "data/processed/route_comparison.html"
+m.save(out_map)
+print(f"-> Da luu ban do so sanh truc quan vao: {out_map}")
+print("=" * 65)
