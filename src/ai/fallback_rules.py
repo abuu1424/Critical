@@ -94,6 +94,15 @@ class StaticFallbackExtractor:
             else:
                 report_status = "shallow"
 
+            # Trich xuat vi tri ngap tu tu dien dia danh
+            from src.deterministic.spatial_utils import strip_vietnamese_accents
+            norm_q = strip_vietnamese_accents(lower_query)
+            for loc in cls.KNOWN_LOCATIONS:
+                if loc.lower() in lower_query or strip_vietnamese_accents(loc) in norm_q:
+                    report_loc = loc
+                    break
+
+
         # 4. Boc tach luong mua (RainLevel)
         rain_level = RainLevel.MEDIUM
         if any(w in lower_query for w in ["mưa rất to", "mưa to", "mưa lớn", "mưa như trút", "bão"]):
@@ -191,3 +200,66 @@ class StaticFallbackExtractor:
                 origin = found_locs[0]
 
         return origin, dest
+
+
+# Alias backward-compatible cho pipeline_orchestrator va test_pipeline_demo
+extract_intent_fallback = StaticFallbackExtractor.extract
+
+
+def generate_response_fallback(
+    decision,
+    computation=None,
+    origin_name: Optional[str] = None,
+    dest_name: Optional[str] = None,
+) -> str:
+    """
+    Tao cau tra loi tieng Viet tu nhien bang template tinh (khong can LLM)
+    cho ca 5 nhanh cua DeterministicRouter.
+    """
+    from src.schemas.pipeline_schemas import RouteBranch
+
+    if decision.branch == RouteBranch.REFUSE:
+        return f"⛔ [TỪ CHỐI YÊU CẦU] {decision.refusal_reason}"
+
+    if decision.branch == RouteBranch.REPORT:
+        loc = (decision.report_data or {}).get("location_name", "khu vực bạn báo")
+        status = (decision.report_data or {}).get("flood_status", "shallow")
+        status_vn = "ngập sâu (nguy cơ chết máy)" if status == "deep" else "ngập nhẹ"
+        return (
+            f"✅ [GHI NHẬN BÁO NGẬP] {decision.report_ack_message} "
+            f"(Vị trí: {loc} - Mức độ: {status_vn})."
+        )
+
+    if decision.branch == RouteBranch.CLARIFY:
+        return f"❓ [CẦN LÀM RÕ] {decision.clarification_prompt}"
+
+    # Nhanh COMPUTE hoac WARN
+    if not computation:
+        return "⚠️ Không thể tính toán lộ trình cho yêu cầu này."
+
+    warn_prefix = ""
+    if decision.branch == RouteBranch.WARN and decision.warning_messages:
+        warn_prefix = "⚠️ [CẢNH BÁO RỦI RO CAO] " + " ".join(decision.warning_messages) + "\n\n"
+
+    short_len = computation.shortest_path.total_length_m
+    short_risk = computation.shortest_path.average_risk_score * 100
+    safe_len = computation.flood_aware_path.total_length_m
+    safe_risk = computation.flood_aware_path.average_risk_score * 100
+
+    orig_label = origin_name or "điểm xuất phát"
+    dest_label = dest_name or "điểm đến"
+
+    if computation.distance_overhead_m <= 1.0 and abs(short_risk - safe_risk) < 1.0:
+        body = (
+            f"🛵 Lộ trình từ **{orig_label}** đến **{dest_label}** hiện có tuyến tối ưu trùng với tuyến ngắn nhất "
+            f"dài **{short_len:.0f}m** (ước lượng rủi ro ngập trung bình: **{short_risk:.0f}%**)."
+        )
+    else:
+        body = (
+            f"🛵 Để di chuyển từ **{orig_label}** đến **{dest_label}**:\n"
+            f"- **Tuyến ngắn nhất ($P_{{short}}$):** dài **{short_len:.0f}m** nhưng đi qua vùng trũng có rủi ro ngập trung bình **{short_risk:.0f}%** (độ trũng cực đại {computation.shortest_path.max_sink_depth_m}m).\n"
+            f"- **Tuyến khuyến nghị tránh ngập ($P_{{safe}}$):** dài **{safe_len:.0f}m** (đi vòng thêm **+{computation.distance_overhead_m:.0f}m**, tương đương **+{computation.distance_overhead_percent:.1f}%** quãng đường) nhưng kéo rủi ro ngập xuống còn **{safe_risk:.0f}%** (giảm **{computation.risk_reduction_percent:.1f}%** nguy cơ ngập)."
+        )
+
+    return warn_prefix + body
+

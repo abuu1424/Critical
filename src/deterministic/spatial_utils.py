@@ -19,10 +19,11 @@ def strip_vietnamese_accents(text: str) -> str:
 
 # Danh muc dia danh thuc te tai Quan 7, Quan 8, Nha Be (Khong dau de tim kiem)
 POI_COORDINATES: Dict[str, Tuple[float, float]] = {
-    # Quan 7
+    # Quan 7, Quan 8, Nha Be (Trong vung ho tro Bounding Box)
     "lotte mart q7": (10.7420, 106.7012),
     "lotte mart": (10.7420, 106.7012),
     "lotte quan 7": (10.7420, 106.7012),
+    "lotte": (10.7420, 106.7012),
     "dai hoc ton duc thang": (10.7325, 106.6992),
     "dh ton duc thang": (10.7325, 106.6992),
     "ton duc thang": (10.7325, 106.6992),
@@ -32,14 +33,31 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "rmit": (10.7295, 106.6945),
     "cau kenh te": (10.7485, 106.7018),
     "chan cau kenh te": (10.7485, 106.7018),
+    "kenh te": (10.7485, 106.7018),
     "crescent mall": (10.7290, 106.7215),
     "phu my hung": (10.7290, 106.7215),
     "nguyen thi thap": (10.7425, 106.6960),
     "le van luong": (10.7350, 106.6958),
     "nguyen huu tho": (10.7380, 106.7010),
     "nguyen van linh": (10.7310, 106.7005),
+    "huynh tan phat": (10.7395, 106.7280),
+    "tran xuan soan": (10.7510, 106.7015),
     "kdc him lam": (10.7445, 106.7015),
-    "cau rach dia": (10.7280, 106.6955)
+    "him lam": (10.7445, 106.7015),
+    "cau rach dia": (10.7280, 106.6955),
+    "rach dia": (10.7280, 106.6955),
+    "vivo city": (10.7298, 106.7032),
+    "sc vivocity": (10.7298, 106.7032),
+    # Dia danh ngoai vung ho tro (dung de kiem thu nhanh REFUSE Out-of-Bounds)
+    "ho guom": (21.0285, 105.8542),
+    "ha noi": (21.0285, 105.8542),
+    "cho ben thanh": (10.7725, 106.6980),
+    "ben thanh": (10.7725, 106.6980),
+    "quan 1": (10.7756, 106.7019),
+    "pho di bo nguyen hue": (10.7744, 106.7035),
+    "san bay tan son nhat": (10.8185, 106.6588),
+    "tan son nhat": (10.8185, 106.6588),
+    "thu duc": (10.8494, 106.7537),
 }
 
 

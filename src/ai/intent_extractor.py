@@ -140,3 +140,14 @@ Luu y:
         except Exception as e:
             logger.warning(f"[AI] Lỗi khi gọi Gemini AI ({type(e).__name__}: {e}). Đang tự động chuyển sang Fallback tĩnh...")
             return StaticFallbackExtractor.extract(raw_query)
+
+    def extract(self, raw_query: str, force_fallback: bool = False, timeout: float = 3.0) -> ExtractedIntent:
+        """Alias tương thích cho Pipeline Orchestrator."""
+        if force_fallback:
+            return StaticFallbackExtractor.extract(raw_query)
+        return self.extract_intent(raw_query, timeout=timeout)
+
+
+# Alias backward-compatible cho pipeline_orchestrator
+IntentExtractor = GeminiIntentExtractor
+
