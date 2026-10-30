@@ -1,0 +1,7 @@
+[server]
+runOnSave = true
+headless = false
+
+[browser]
+gatherUsageStats = false
+

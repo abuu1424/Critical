@@ -23,7 +23,7 @@ class ResponseGenerator:
     """
 
     def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None):
-        load_dotenv()
+        load_dotenv(override=True)
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
         self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
         self._genai = None
@@ -73,7 +73,7 @@ Lưu ý bắt buộc: Nhắc người dùng đây là ước lượng rủi ro t
 """
         try:
             model = self._genai.GenerativeModel(self.model_name)
-            res = model.generate_content(prompt, request_options={"timeout": 6.0})
+            res = model.generate_content(prompt, request_options={"timeout": 15.0})
             text = res.text.strip()
             if text:
                 return text

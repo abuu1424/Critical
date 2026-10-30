@@ -85,3 +85,82 @@ def test_pipeline_refuse_branch_out_of_bounds(orchestrator):
     assert trace.decision.branch == RouteBranch.REFUSE
     assert trace.decision.reason_code == "ORIGIN_OUT_OF_BOUNDS"
 
+
+def test_visual_charts_ors_and_flood_hub(orchestrator):
+    """Kiem tra 2 ham dung bieu do OpenRouteService 3D Profile va Google Flood Hub Forecast."""
+    from app import build_ors_elevation_chart, build_flood_hub_forecast_chart
+    from src.schemas.pipeline_schemas import VehicleType
+
+    trace = orchestrator.run(
+        "Mưa to quá, từ Lotte Mart Q7 về ĐH Tôn Đức Thắng đi đường nào đỡ ngập?",
+        force_fallback=True,
+        out_map_path=None,
+    )
+    assert trace.computation is not None
+
+    ors_fig = build_ors_elevation_chart(trace.computation, vehicle_type=VehicleType.SCOOTER)
+    assert len(ors_fig.data) >= 3
+
+    hub_fig = build_flood_hub_forecast_chart(rain_level=RainLevel.HEAVY)
+    # Phai co duong qua khu, duong du bao va 3 duong nguong Warning/Danger/Extreme
+    assert len(hub_fig.data) == 5
+    assert "Google Flood Hub" not in hub_fig.layout.title.text
+
+
+def test_screenshot_1_house_number_addresses_pham_the_hien_to_le_van_linh(orchestrator):
+    """Test dia chi co so nha ('28 duong pham the hien toi 14 le van linh') -> Nhanh WARN (khong bi CLARIFY)."""
+    trace = orchestrator.run(
+        "Mưa to quá, làm sao để đi từ 28 đường phạm thế hiển tới 14 lê văn linh",
+        force_fallback=True,
+        out_map_path=None,
+    )
+    assert trace.decision.branch == RouteBranch.WARN
+    assert trace.computation is not None
+    assert trace.computation.risk_reduction_percent > 0.0
+
+
+def test_screenshot_2_vision_scooter_avoid_stall_not_report(orchestrator):
+    """Test cau hoi tim duong co tu 'ngap nang', 'chet may' -> Nhanh WARN (khong bi nham sang REPORT)."""
+    from src.schemas.pipeline_schemas import VehicleType
+
+    trace = orchestrator.run(
+        "Mưa lớn ngập nặng rồi, mình đi xe tay ga Vision từ Lotte Mart Quận 7 về ĐH Tôn Đức Thắng thì đi ngả nào không bị chết máy?",
+        force_fallback=True,
+        out_map_path=None,
+    )
+    assert trace.intent.is_community_report is False
+    assert trace.intent.vehicle_type == VehicleType.SCOOTER
+    assert trace.decision.branch == RouteBranch.WARN
+    assert trace.computation is not None
+    assert trace.computation.risk_reduction_percent > 0.0
+
+
+def test_screenshot_3_crescent_mall_di_cau_phu_my_car(orchestrator):
+    """Test cau truc 'tu Crescent Mall di cau Phu My' voi xe o to -> Nhanh COMPUTE (khong bi CLARIFY)."""
+    from src.schemas.pipeline_schemas import VehicleType
+
+    trace = orchestrator.run(
+        "Trời đang mưa vừa, mình lái ô tô từ Crescent Mall đi cầu Phú Mỹ thì chọn lộ trình nào?",
+        force_fallback=True,
+        out_map_path=None,
+    )
+    assert trace.intent.vehicle_type == VehicleType.CAR
+    assert trace.decision.branch == RouteBranch.COMPUTE
+    assert trace.computation is not None
+    assert trace.computation.risk_reduction_percent > 0.0
+
+
+def test_screenshot_4_nha_be_le_van_luong_to_huynh_tan_phat_avoid_deep_flood(orchestrator):
+    """Test cau hoi 'chi duong ... tranh doan ngap sau' -> Nhanh WARN (khong bi nham sang REPORT)."""
+    trace = orchestrator.run(
+        "Mưa bão lớn quá, chỉ đường từ đường Lê Văn Lương Nhà Bè đến đường Huỳnh Tấn Phát tránh đoạn ngập sâu giúp mình",
+        force_fallback=True,
+        out_map_path=None,
+    )
+    assert trace.intent.is_community_report is False
+    assert trace.decision.branch == RouteBranch.WARN
+    assert trace.computation is not None
+    assert trace.computation.risk_reduction_percent > 0.0
+
+
+

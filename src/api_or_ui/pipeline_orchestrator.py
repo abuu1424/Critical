@@ -1,8 +1,8 @@
 """
 src/api_or_ui/pipeline_orchestrator.py
-Bo dieu phoi trung tam ket noi khep kin 7 buoc cua Pipeline:
+Bộ điều phối trung tâm kết nối khép kín 7 bước của Pipeline:
 1. REQUEST -> 2. UNDERSTAND -> 3. ROUTE -> 4. COMPUTE -> 5. REASON -> 6. VERIFY -> 7. RESPOND/ACT.
-Phu trach boi: Phan Gia Huy (Team Leader & Backend/Pipeline).
+Phụ trách bởi: Phan Gia Huy (Team Leader & Backend/Pipeline).
 """
 
 import time
@@ -11,14 +11,15 @@ from typing import Optional
 import folium
 
 from src.schemas.pipeline_schemas import (
-    UserRequest,
-    ExtractedIntent,
-    RoutingDecision,
-    RouteBranch,
     ComputationResult,
-    VerificationResult,
+    ExtractedIntent,
     FinalSystemResponse,
     RainLevel,
+    RouteBranch,
+    RoutingDecision,
+    UserRequest,
+    VehicleType,
+    VerificationResult,
 )
 from src.ai.intent_extractor import IntentExtractor
 from src.ai.response_generator import ResponseGenerator
@@ -29,7 +30,8 @@ from src.deterministic.pathfinder import FloodAwarePathfinder
 
 @dataclass
 class PipelineExecutionTrace:
-    """Luu vet day du 7 buoc cua Pipeline de hien thi truc quan tren CLI hoac Web UI."""
+    """Lưu vết đầy đủ 7 bước của Pipeline để hiển thị trực quan trên CLI hoặc Web UI."""
+
     request: UserRequest
     intent: ExtractedIntent
     decision: RoutingDecision
@@ -41,7 +43,7 @@ class PipelineExecutionTrace:
 
 class FloodPipelineOrchestrator:
     """
-    Bo dieu phoi Pipeline 7 buoc tuan thu nghiem ngat Agent.md.
+    Bộ điều phối Pipeline 7 bước tuân thủ nghiêm ngặt kiến trúc Agent.md.
     """
 
     def __init__(
@@ -61,27 +63,30 @@ class FloodPipelineOrchestrator:
         self,
         raw_query: str,
         override_rain_level: Optional[RainLevel] = None,
+        override_vehicle_type: Optional[VehicleType] = None,
         force_fallback: bool = False,
         out_map_path: Optional[str] = "data/processed/route_comparison.html",
     ) -> PipelineExecutionTrace:
         """
-        Thuc thi toan bo 7 buoc Pipeline tu cau hoi tieng Viet cua nguoi dung.
+        Thực thi toàn bộ 7 bước Pipeline từ câu hỏi tiếng Việt của người dùng.
         """
         timings = {}
 
-        # [BUOC 1: REQUEST]
+        # [BƯỚC 1: REQUEST]
         t0 = time.perf_counter()
         user_req = UserRequest(raw_query=raw_query.strip())
         timings["1_request_ms"] = round((time.perf_counter() - t0) * 1000, 2)
 
-        # [BUOC 2: UNDERSTAND]
+        # [BƯỚC 2: UNDERSTAND]
         t1 = time.perf_counter()
         intent = self.intent_extractor.extract(user_req.raw_query, force_fallback=force_fallback)
         if override_rain_level is not None:
             intent.rain_level = override_rain_level
+        if override_vehicle_type is not None:
+            intent.vehicle_type = override_vehicle_type
         timings["2_understand_ms"] = round((time.perf_counter() - t1) * 1000, 2)
 
-        # [BUOC 3: ROUTE & GEOCODING]
+        # [BƯỚC 3: ROUTE & GEOCODING]
         t2 = time.perf_counter()
         origin_coords = SpatialService.geocode(intent.origin)
         dest_coords = SpatialService.geocode(intent.destination)
@@ -96,19 +101,21 @@ class FloodPipelineOrchestrator:
         verification: Optional[VerificationResult] = None
         saved_map: Optional[str] = None
 
-        # [BUOC 4 & 5: COMPUTE & REASON] (Chi chay khi nhanh la COMPUTE hoac WARN)
+        # [BƯỚC 4 & 5: COMPUTE & REASON] (Chỉ chạy khi nhánh là COMPUTE hoặc WARN)
         if decision.branch in (RouteBranch.COMPUTE, RouteBranch.WARN):
             t3 = time.perf_counter()
             computation = self.pathfinder.compute_routes(
                 origin_coords=decision.resolved_origin_coords,
                 dest_coords=decision.resolved_dest_coords,
                 rain_level=intent.rain_level,
+                vehicle_type=intent.vehicle_type,
+                tide_level=intent.tide_level,
             )
             timings["4_5_compute_reason_ms"] = round((time.perf_counter() - t3) * 1000, 2)
 
-            # [BUOC 6: VERIFY] Kiem chung an toan lo trinh (Deontic Reasoning)
+            # [BƯỚC 6: VERIFY] Kiểm chứng an toàn lộ trình (Deontic Reasoning)
             t4 = time.perf_counter()
-            passed = ["CONNECTIVITY_OK", "DETERMINISTIC_WEIGHTS_OK"]
+            passed = ["CONNECTIVITY_OK", "DETERMINISTIC_WEIGHTS_OK", "VEHICLE_CLEARANCE_CHECKED"]
             failed = []
 
             if computation.distance_overhead_percent > 50.0:
@@ -139,7 +146,7 @@ class FloodPipelineOrchestrator:
                     out_path=out_map_path,
                 )
 
-        # [BUOC 7: RESPOND / ACT]
+        # [BƯỚC 7: RESPOND / ACT]
         t5 = time.perf_counter()
         answer_text = self.response_generator.generate(
             decision=decision,
@@ -176,7 +183,7 @@ class FloodPipelineOrchestrator:
         dest_coords: tuple,
         out_path: str = "data/processed/route_comparison.html",
     ) -> str:
-        """Ve va luu ban do Folium 2D so sanh 2 tuyen P_short va P_safe."""
+        """Vẽ và lưu bản đồ Folium 2D so sánh 2 tuyến P_short và P_safe."""
         center_lat = (origin_coords[0] + dest_coords[0]) / 2.0
         center_lon = (origin_coords[1] + dest_coords[1]) / 2.0
         m = folium.Map(

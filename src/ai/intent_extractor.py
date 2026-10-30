@@ -64,9 +64,10 @@ Luu y:
 - Khong them bat ky loi dan, giai thich nao ngoai JSON.
 """
 
-    def __init__(self, api_key: Optional[str] = None, model_name: str = "gemini-3.8-flash"):
+    def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None):
+        load_dotenv(override=True)
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
-        self.model_name = model_name
+        self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
         self.model = None
         self._init_gemini()
 
@@ -89,9 +90,9 @@ Luu y:
             logger.warning(f"[AI] Khong the khoi tao Gemini SDK: {e}. Se su dung Fallback Rules.")
             self.model = None
 
-    def extract_intent(self, raw_query: str, timeout: float = 3.0) -> ExtractedIntent:
+    def extract_intent(self, raw_query: str, timeout: float = 15.0) -> ExtractedIntent:
         """
-        Boc tach cau hoi. Uu tien Gemini AI, neu loi hoac vuot qua timeout 3.0s thi tu dong Fallback ve Regex.
+        Boc tach cau hoi. Uu tien Gemini AI, neu loi hoac vuot qua timeout thi tu dong Fallback ve Regex.
         """
         if not raw_query or not raw_query.strip():
             return StaticFallbackExtractor.extract(raw_query)
@@ -121,16 +122,26 @@ Luu y:
             if vehicle_str in [v.value for v in VehicleType]:
                 vehicle_val = VehicleType(vehicle_str)
 
+            fallback_intent = StaticFallbackExtractor.extract(raw_query)
+            origin = data.get("origin") or fallback_intent.origin
+            destination = data.get("destination") or fallback_intent.destination
+            is_report = bool(data.get("is_community_report", False))
+
+            # Nếu người dùng đã cung cấp cả Điểm đi và Điểm đến hoặc hỏi đường thì luôn ưu tiên tìm đường
+            if (origin and destination) or not fallback_intent.is_community_report:
+                if origin and destination:
+                    is_report = False
+
             return ExtractedIntent(
-                origin=data.get("origin"),
-                destination=data.get("destination"),
+                origin=origin,
+                destination=destination,
                 rain_level=rain_val,
                 vehicle_type=vehicle_val,
                 tide_level=data.get("tide_level"),
                 departure_time=data.get("departure_time"),
                 asks_absolute_guarantee=bool(data.get("asks_absolute_guarantee", False)),
                 is_valid_traffic_query=bool(data.get("is_valid_traffic_query", True)),
-                is_community_report=bool(data.get("is_community_report", False)),
+                is_community_report=is_report,
                 report_location=data.get("report_location"),
                 report_flood_status=data.get("report_flood_status"),
                 confidence=0.95,
@@ -141,7 +152,7 @@ Luu y:
             logger.warning(f"[AI] Lỗi khi gọi Gemini AI ({type(e).__name__}: {e}). Đang tự động chuyển sang Fallback tĩnh...")
             return StaticFallbackExtractor.extract(raw_query)
 
-    def extract(self, raw_query: str, force_fallback: bool = False, timeout: float = 3.0) -> ExtractedIntent:
+    def extract(self, raw_query: str, force_fallback: bool = False, timeout: float = 15.0) -> ExtractedIntent:
         """Alias tương thích cho Pipeline Orchestrator."""
         if force_fallback:
             return StaticFallbackExtractor.extract(raw_query)

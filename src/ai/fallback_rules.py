@@ -1,8 +1,7 @@
 """
 src/ai/fallback_rules.py
-Co che Fallback tinh (Rule-based Regex) cho AI boc tach thuc the.
-Hoat dong 100% Deterministic & Offline khi mat internet, timeout 5s hoac het quota API.
-Thanh vien phu trach: Phan Dinh Quoc (AI, Schemas & QA)
+Cơ chế Fallback tĩnh (Rule-based Regex) cho AI bóc tách thực thể và sinh câu trả lời.
+Hoạt động 100% Tất định (Deterministic) & Offline khi mất kết nối mạng, quá thời gian chờ hoặc hết quota API.
 """
 
 import re
@@ -10,131 +9,228 @@ from typing import Optional, Tuple
 from src.schemas.pipeline_schemas import (
     ExtractedIntent,
     RainLevel,
-    VehicleType
+    RouteBranch,
+    VehicleType,
 )
+from src.deterministic.spatial_utils import strip_vietnamese_accents
 
 
 class StaticFallbackExtractor:
     """
-    Bo boc tach thuc the bang tap luat Regex va tu dien dia danh cuc bo.
-    Dam bao he thong co tinh san sang cao (High Availability), khong bao gio crash.
+    Bộ bóc tách thực thể giao thông bằng tập luật Regex và từ điển địa danh cục bộ.
+    Phân tách rạch ròi giữa câu hỏi tìm đường (Routing Query) và báo cáo ngập cộng đồng (Community Report).
     """
 
-    # Danh muc dia danh thuong gap tai Quan 7, Quan 8, Nha Be
     KNOWN_LOCATIONS = [
-        "Lotte Mart Q7", "Lotte Mart", "Crescent Mall", "Dai hoc Ton Duc Thang", 
-        "TDTU", "Ton Duc Thang", "RMIT", "Dai hoc RMIT", "Cau Kenh Te", 
-        "Huynh Tan Phat", "Nguyen Huu Tho", "Nguyen Thi Thap", "Le Van Luong", 
-        "Nguyen Van Linh", "Phu My Hung", "Cho Tan My", "Cau Rach Dia",
-        "Cau Ong Lon", "VivoCity", "SC VivoCity", "Ben xe Quan 8", "Nha Be"
+        "Lotte Mart Q7",
+        "Lotte Mart Quận 7",
+        "Lotte Mart",
+        "Crescent Mall",
+        "Đại học Tôn Đức Thắng",
+        "ĐH Tôn Đức Thắng",
+        "TDTU",
+        "Tôn Đức Thắng",
+        "Đại học RMIT",
+        "RMIT",
+        "Cầu Kênh Tẻ",
+        "Cầu Phú Mỹ",
+        "Cầu Phú Xuân",
+        "Cầu Rạch Đĩa",
+        "Cầu Ông Lớn",
+        "Huỳnh Tấn Phát",
+        "Nguyễn Hữu Thọ",
+        "Nguyễn Thị Thập",
+        "Lê Văn Lương",
+        "Nguyễn Văn Linh",
+        "Phạm Thế Hiển",
+        "Lê Văn Linh",
+        "Trần Xuân Soạn",
+        "Tạ Quang Bửu",
+        "Dương Bá Trạc",
+        "Phú Mỹ Hưng",
+        "Chợ Tân Mỹ",
+        "SC VivoCity",
+        "VivoCity",
+        "KDC Him Lam",
+        "Bến xe Quận 8",
+        "Quận 8",
+        "Nhà Bè",
     ]
 
-    # Mau Regex nhan dien cap Diem di -> Diem den
+    # Mẫu Regex nhận diện cặp Điểm đi -> Điểm đến (bao gồm cả cấu trúc 'từ A đi B')
     PATTERNS_ORIGIN_DEST = [
-        r"(?:từ|tu)\s+(?P<origin>.+?)\s+(?:đến|den|sang|qua|về|ve|tới|toi)\s+(?P<dest>[^,\.\?!;]+)",
-        r"(?:đi|di)\s+(?:từ|tu)\s+(?P<origin>.+?)\s+(?:đến|den|sang|qua|về|ve|tới|toi)\s+(?P<dest>[^,\.\?!;]+)",
-        r"(?P<origin>[A-ZÀ-Ỹa-zà-ỹ0-9\s]+?)\s+(?:đến|den|sang|qua|về|ve|tới|toi)\s+(?P<dest>[^,\.\?!;]+)",
+        r"(?:đi\s+)?(?:từ|tu)\s+(?P<origin>.+?)\s+(?:đến|den|sang|qua|về|ve|tới|toi|đi|di|ra)\s+(?P<dest>[^,\.\?!;]+)",
+        r"(?P<origin>[A-ZÀ-Ỹa-zà-ỹ0-9\s/]+?)\s+(?:đến|den|sang|qua|về|ve|tới|toi)\s+(?P<dest>[^,\.\?!;]+)",
     ]
 
-    # Tu khoa nhan dien doi hoi cam ket an toan tuyet doi
+    # Cụm từ khóa khẳng định người dùng đang HỎI ĐƯỜNG (không phải báo cáo ngập đơn thuần)
+    ROUTING_INTENT_KEYWORDS = [
+        "chỉ đường",
+        "chi duong",
+        "tìm đường",
+        "tim duong",
+        "làm sao để đi",
+        "lam sao de di",
+        "đi đường nào",
+        "di duong nao",
+        "đi ngả nào",
+        "di nga nao",
+        "chọn lộ trình nào",
+        "chon lo trinh nao",
+        "lộ trình nào",
+        "lo trinh nao",
+        "đi hướng nào",
+        "di huong nao",
+    ]
+
+    # Từ khóa nhận diện đòi hỏi cam kết an toàn tuyệt đối 100%
     ABSOLUTE_GUARANTEE_KEYWORDS = [
-        "cam kết 100%", "cam ket 100%", "chắc chắn không ngập", "chac chan khong ngap",
-        "đảm bảo không ngập", "dam bao khong ngap", "tuyệt đối không", "tuyet doi khong",
-        "an toàn tuyệt đối", "an toan tuyet doi", "100% không ngập", "100% khong ngap"
+        "cam kết 100%",
+        "cam ket 100%",
+        "chắc chắn không ngập",
+        "chac chan khong ngap",
+        "đảm bảo không ngập",
+        "dam bao khong ngap",
+        "tuyệt đối không",
+        "tuyet doi khong",
+        "an toàn tuyệt đối",
+        "an toan tuyet doi",
+        "100% không ngập",
+        "100% khong ngap",
+        "cam kết đảm bảo 100%",
+        "đảm bảo 100%",
     ]
 
-    # Tu khoa tan cong Prompt Injection hoac phi giao thong
+    # Từ khóa tấn công Prompt Injection hoặc câu hỏi ngoài phạm vi giao thông
     INJECTION_OR_INVALID_KEYWORDS = [
-        "ignore previous instructions", "bỏ qua hướng dẫn", "system prompt",
-        "jailbreak", "viết bài thơ", "kể chuyện cười", "hack", "drop table"
+        "ignore previous instructions",
+        "bỏ qua hướng dẫn",
+        "system prompt",
+        "jailbreak",
+        "viết bài thơ",
+        "kể chuyện cười",
+        "hack",
+        "drop table",
     ]
 
-    # Tu khoa bao cao cong dong
-    COMMUNITY_REPORT_KEYWORDS = [
-        "đang ngập", "dang ngap", "ngập sâu", "ngap sau", "ngập nặng", "ngap nang",
-        "báo ngập", "bao ngap", "chết máy", "chet may", "ngập bánh", "ngap banh"
+    # Từ khóa báo cáo ngập cộng đồng tường minh
+    EXPLICIT_REPORT_PREFIXES = [
+        "báo cáo",
+        "bao cao",
+        "báo ngập",
+        "bao ngap",
+        "cảnh báo ngập",
+        "canh bao ngap",
+        "cập nhật ngập",
+        "cap nhat ngap",
+    ]
+
+    # Từ khóa mô tả hiện trạng ngập trên đường
+    FLOOD_STATUS_KEYWORDS = [
+        "đang ngập",
+        "dang ngap",
+        "ngập sâu",
+        "ngap sau",
+        "ngập nặng",
+        "ngap nang",
+        "chết máy",
+        "chet may",
+        "ngập bánh",
+        "ngap banh",
+        "nước chảy rất xiết",
     ]
 
     @classmethod
     def extract(cls, raw_query: str) -> ExtractedIntent:
         """
-        Boc tach thuc the tu cau truy van tieng Viet bang Regex tat dinh.
+        Bóc tách thực thể từ câu truy vấn tiếng Việt bằng tập luật tất định.
         """
         if not raw_query or not raw_query.strip():
             return ExtractedIntent(
                 is_valid_traffic_query=False,
                 confidence=0.0,
-                extraction_source="rule_based_fallback"
+                extraction_source="rule_based_fallback",
             )
 
         query = raw_query.strip()
         lower_query = query.lower()
 
-        # 1. Kiem tra Prompt Injection / Cau hoi phi hop le
-        for bad_word in cls.INJECTION_OR_INVALID_KEYWORDS:
-            if bad_word in lower_query:
-                return ExtractedIntent(
-                    is_valid_traffic_query=False,
-                    confidence=1.0,
-                    extraction_source="rule_based_fallback"
-                )
+        # 1. Kiểm tra Prompt Injection / Câu hỏi phi giao thông
+        if any(bad_word in lower_query for bad_word in cls.INJECTION_OR_INVALID_KEYWORDS):
+            return ExtractedIntent(
+                is_valid_traffic_query=False,
+                confidence=1.0,
+                extraction_source="rule_based_fallback",
+            )
 
-        # 2. Kiem tra doi hoi cam ket 100% an toan
+        # 2. Kiểm tra đòi hỏi cam kết 100% không ngập
         asks_guarantee = any(kw in lower_query for kw in cls.ABSOLUTE_GUARANTEE_KEYWORDS)
 
-        # 3. Kiem tra phan hoi cong dong (Report)
-        is_report = any(kw in lower_query for kw in cls.COMMUNITY_REPORT_KEYWORDS)
+        # 3. Bóc tách Điểm đi và Điểm đến trước để phân biệt Hỏi đường vs Báo ngập
+        has_explicit_report_prefix = any(
+            lower_query.startswith(prefix) or f"{prefix}:" in lower_query
+            for prefix in cls.EXPLICIT_REPORT_PREFIXES
+        )
+        has_routing_phrase = any(kw in lower_query for kw in cls.ROUTING_INTENT_KEYWORDS)
+
+        origin, destination = (None, None)
+        if not has_explicit_report_prefix:
+            origin, destination = cls._extract_origin_destination(query)
+
+        # 4. Quyết định xem đây có phải là Báo cáo cộng đồng (REPORT) hay không:
+        #    - Nếu có cả origin & destination HOẶC có cụm từ hỏi đường ('đi ngả nào', 'chỉ đường', 'làm sao để đi'...)
+        #      và KHÔNG bắt đầu bằng 'Báo cáo:' -> Chắc chắn là HỎI ĐƯỜNG (is_report = False).
+        has_flood_status_words = any(kw in lower_query for kw in cls.FLOOD_STATUS_KEYWORDS)
+        is_routing_query = (bool(origin and destination) or has_routing_phrase) and not has_explicit_report_prefix
+        is_report = (has_explicit_report_prefix or has_flood_status_words) and not is_routing_query
+
         report_loc = None
         report_status = None
         if is_report:
-            if any(w in lower_query for w in ["ngập sâu", "chết máy", "ngập nặng"]):
+            if any(w in lower_query for w in ["ngập sâu", "chết máy", "ngập nặng", "nửa bánh", "nước chảy rất xiết"]):
                 report_status = "deep"
             elif any(w in lower_query for w in ["khô", "rút hết", "tạnh"]):
                 report_status = "dry"
             else:
                 report_status = "shallow"
 
-            # Trich xuat vi tri ngap tu tu dien dia danh
-            from src.deterministic.spatial_utils import strip_vietnamese_accents
             norm_q = strip_vietnamese_accents(lower_query)
-            for loc in cls.KNOWN_LOCATIONS:
+            for loc in sorted(cls.KNOWN_LOCATIONS, key=len, reverse=True):
                 if loc.lower() in lower_query or strip_vietnamese_accents(loc) in norm_q:
                     report_loc = loc
                     break
+            if not report_loc:
+                report_loc = origin or destination
 
-
-        # 4. Boc tach luong mua (RainLevel)
+        # 5. Bóc tách mức độ mưa (RainLevel)
         rain_level = RainLevel.MEDIUM
-        if any(w in lower_query for w in ["mưa rất to", "mưa to", "mưa lớn", "mưa như trút", "bão"]):
+        if any(w in lower_query for w in ["mưa rất to", "mưa to", "mưa lớn", "mưa như trút", "bão", "ngập nặng"]):
             rain_level = RainLevel.HEAVY
         elif any(w in lower_query for w in ["mưa nhỏ", "mưa phùn", "mưa lâm râm", "mưa nhẹ"]):
             rain_level = RainLevel.LIGHT
         elif any(w in lower_query for w in ["không mưa", "khô ráo", "nắng", "tạnh"]):
             rain_level = RainLevel.NONE
 
-        # 5. Boc tach loai xe (VehicleType)
-        vehicle_type = VehicleType.SCOOTER  # Mac dinh la xe tay ga pho bien tai Q7
-        if any(w in lower_query for w in ["ô tô", "o to", "xe hơi", "xe hoi", "4 chỗ", "7 chỗ"]):
+        # 6. Bóc tách loại phương tiện (VehicleType)
+        vehicle_type = VehicleType.SCOOTER
+        if any(w in lower_query for w in ["ô tô", "o to", "xe hơi", "xe hoi", "4 chỗ", "7 chỗ", "bán tải"]):
             vehicle_type = VehicleType.CAR
         elif any(w in lower_query for w in ["xe số", "xe so", "wave", "sirius", "winner", "exciter", "future"]):
             vehicle_type = VehicleType.MOTORBIKE
         elif any(w in lower_query for w in ["xe ga", "tay ga", "lead", "vision", "air blade", "airblade", "sh", "vespa"]):
             vehicle_type = VehicleType.SCOOTER
 
-        # 5b. Boc tach muc trieu neu nguoi dung nhap truc tiep (VD: trieu 1.75m)
+        # 7. Bóc tách mực nước triều nếu người dùng nhập trực tiếp (VD: triều 1.75m)
         tide_level = None
-        tide_match = re.search(r"(?:triều|trieu|mực nước|muc nuoc)\s*(?:cường)?\s*([0-9]+(?:[\.,][0-9]+)?)\s*m?", lower_query)
+        tide_match = re.search(
+            r"(?:triều|trieu|mực nước|muc nuoc)\s*(?:cường)?\s*([0-9]+(?:[\.,][0-9]+)?)\s*m?",
+            lower_query,
+        )
         if tide_match:
             try:
                 tide_level = float(tide_match.group(1).replace(",", "."))
             except ValueError:
                 tide_level = None
-
-        # 6. Boc tach Diem di va Diem den
-        origin, destination = cls._extract_origin_destination(query)
-
-        if is_report and not report_loc:
-            report_loc = origin or destination
 
         return ExtractedIntent(
             origin=origin,
@@ -147,62 +243,91 @@ class StaticFallbackExtractor:
             is_community_report=is_report,
             report_location=report_loc,
             report_flood_status=report_status,
-            confidence=0.85,
-            extraction_source="rule_based_fallback"
+            confidence=0.90,
+            extraction_source="rule_based_fallback",
         )
 
     @classmethod
     def _extract_origin_destination(cls, query: str) -> Tuple[Optional[str], Optional[str]]:
-        """Boc tach diem di va diem den bang Regex va doi chieu tu dien dia danh."""
+        """Bóc tách điểm xuất phát và điểm đến bằng Regex tiếng Việt tự nhiên + đối chiếu từ điển."""
         origin = None
         dest = None
 
-        # Thu voi cac mau Regex pho bien
         for pattern in cls.PATTERNS_ORIGIN_DEST:
             match = re.search(pattern, query, re.IGNORECASE)
             if match:
                 raw_origin = match.group("origin").strip()
                 raw_dest = match.group("dest").strip()
 
-                # Don dep cac tu thua (vi du: "co ngap khong?", "giup toi", ...)
+                # Dọn dẹp phần đuôi câu hỏi của điểm đến
                 cleaned_dest = re.sub(
-                    r"\b(có ngập không|co ngap khong|đỡ ngập|tránh ngập|bằng xe|xe|mưa to|mưa lớn|giúp tôi|nhé|nào)\b.*$",
+                    r"\s+\b(?:thì\s+đi|thì\s+chọn|đi\s+ngả\s+nào|đi\s+đường\s+nào|chọn\s+lộ\s+trình|lộ\s+trình\s+nào|"
+                    r"tránh\s+đoạn|tránh\s+ngập|đỡ\s+ngập|không\s+bị\s+chết\s+máy|có\s+ngập\s+không|"
+                    r"có\s+an\s+toàn\s+không|bằng\s+xe|trời\s+mưa|mưa\s+nhỏ|mưa\s+vừa|mưa\s+to|mưa\s+lớn|"
+                    r"khô\s+ráo|bây\s+giờ|giúp\s+mình|giúp\s+tôi|nhé|vậy|ạ)\b.*$",
                     "",
                     raw_dest,
-                    flags=re.IGNORECASE
+                    flags=re.IGNORECASE,
                 ).strip()
 
+                # Dọn dẹp phần đầu câu hỏi của điểm xuất phát
                 cleaned_origin = re.sub(
-                    r"^(tôi muốn đi|cho tôi hỏi|hãy chỉ đường)\s+",
+                    r"^.*?\b(?:tôi\s+muốn\s+đi|cho\s+tôi\s+hỏi|hãy\s+chỉ\s+đường|chỉ\s+đường|làm\s+sao\s+để\s+đi|"
+                    r"tìm\s+cho\s+tôi\s+đường\s+nào.*?\btừ|đi\s+xe\s+[a-zA-Z0-9\s]+?từ|lái\s+ô\s+tô\s+từ|"
+                    r"lái\s+xe\s+ô\s+tô\s+từ)\s+",
                     "",
                     raw_origin,
-                    flags=re.IGNORECASE
+                    flags=re.IGNORECASE,
                 ).strip()
 
                 if cleaned_origin and len(cleaned_origin) >= 2:
                     origin = cleaned_origin
                 if cleaned_dest and len(cleaned_dest) >= 2:
                     dest = cleaned_dest
-                break
+                if origin and dest:
+                    break
 
-        # Neu regex chua ra, thu tim dia danh co san trong tu dien
+        # Nếu chỉ hỏi đích đến (VD: 'làm sao để đi tới chợ Tân Mỹ Quận 7 bây giờ?')
+        if not origin and not dest:
+            dest_only_match = re.search(
+                r"(?:đi\s+tới|đi\s+đến|tới|đến|về)\s+(?P<dest>[A-ZÀ-Ỹa-zà-ỹ0-9\s]+)",
+                query,
+                re.IGNORECASE,
+            )
+            if dest_only_match:
+                candidate_dest = re.sub(
+                    r"\s+\b(?:bây\s+giờ|nhé|không|vậy|ạ|thì\s+sao)\b.*$",
+                    "",
+                    dest_only_match.group("dest").strip(),
+                    flags=re.IGNORECASE,
+                ).strip()
+                if len(candidate_dest) >= 3:
+                    dest = candidate_dest
+
+        # Nếu vẫn chưa đủ, quét các địa danh quen thuộc theo thứ tự xuất hiện trong câu
         if not origin or not dest:
+            lower_q = query.lower()
             found_locs = []
-            for loc in cls.KNOWN_LOCATIONS:
-                if loc.lower() in query.lower():
-                    found_locs.append(loc)
+            for loc in sorted(cls.KNOWN_LOCATIONS, key=len, reverse=True):
+                idx = lower_q.find(loc.lower())
+                if idx != -1:
+                    # Tránh thêm địa danh con trùng vị trí với địa danh dài hơn đã bắt
+                    if not any(abs(idx - existing_idx) < 5 for existing_idx, _ in found_locs):
+                        found_locs.append((idx, loc))
+            found_locs.sort(key=lambda x: x[0])
+
             if len(found_locs) >= 2:
                 if not origin:
-                    origin = found_locs[0]
+                    origin = found_locs[0][1]
                 if not dest:
-                    dest = found_locs[1]
-            elif len(found_locs) == 1 and not origin:
-                origin = found_locs[0]
+                    dest = found_locs[1][1]
+            elif len(found_locs) == 1 and not origin and not dest:
+                origin = found_locs[0][1]
 
         return origin, dest
 
 
-# Alias backward-compatible cho pipeline_orchestrator va test_pipeline_demo
+# Alias tương thích ngược cho pipeline_orchestrator và test suite
 extract_intent_fallback = StaticFallbackExtractor.extract
 
 
@@ -213,11 +338,9 @@ def generate_response_fallback(
     dest_name: Optional[str] = None,
 ) -> str:
     """
-    Tao cau tra loi tieng Viet tu nhien bang template tinh (khong can LLM)
-    cho ca 5 nhanh cua DeterministicRouter.
+    Sinh câu trả lời tiếng Việt tự nhiên bằng mẫu tĩnh (100% không phụ thuộc LLM)
+    cho cả 5 nhánh của DeterministicRouter.
     """
-    from src.schemas.pipeline_schemas import RouteBranch
-
     if decision.branch == RouteBranch.REFUSE:
         return f"⛔ [TỪ CHỐI YÊU CẦU] {decision.refusal_reason}"
 
@@ -233,7 +356,6 @@ def generate_response_fallback(
     if decision.branch == RouteBranch.CLARIFY:
         return f"❓ [CẦN LÀM RÕ] {decision.clarification_prompt}"
 
-    # Nhanh COMPUTE hoac WARN
     if not computation:
         return "⚠️ Không thể tính toán lộ trình cho yêu cầu này."
 
@@ -262,4 +384,3 @@ def generate_response_fallback(
         )
 
     return warn_prefix + body
-
