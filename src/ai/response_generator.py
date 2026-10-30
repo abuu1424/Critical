@@ -4,6 +4,7 @@ Buoc 7 (RESPOND): Dien dat ket qua tinh toan da kiem chung thanh cau tra loi tie
 Tuyet doi khong tu bịa so lieu, va luon kem thong diep uoc luong rui ro (Agent.md).
 """
 
+import logging
 import os
 from typing import Optional
 from dotenv import load_dotenv
@@ -14,6 +15,8 @@ from src.schemas.pipeline_schemas import (
     ComputationResult,
 )
 from src.ai.fallback_rules import generate_response_fallback
+
+logger = logging.getLogger(__name__)
 
 
 class ResponseGenerator:
@@ -36,7 +39,11 @@ class ResponseGenerator:
                     import google.generativeai as genai
                 genai.configure(api_key=self.api_key)
                 self._genai = genai
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "[AI] Could not initialize Gemini response generation (%s); using static fallback.",
+                    type(exc).__name__,
+                )
                 self._genai = None
 
     def generate(
@@ -77,7 +84,13 @@ Lưu ý bắt buộc: Nhắc người dùng đây là ước lượng rủi ro t
             text = res.text.strip()
             if text:
                 return text
-        except Exception:
-            pass
+            logger.warning(
+                "[AI] Gemini returned an empty response; using static fallback."
+            )
+        except Exception as exc:
+            logger.warning(
+                "[AI] Gemini response generation failed (%s); using static fallback.",
+                type(exc).__name__,
+            )
 
         return generate_response_fallback(decision, computation, origin_name, dest_name)
