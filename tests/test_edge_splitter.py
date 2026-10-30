@@ -9,6 +9,7 @@ import networkx as nx
 from src.deterministic.edge_splitter import (
     haversine_distance,
     interpolate_segment_points,
+    compute_relative_sink_depth,
     EdgeSplitter,
     SubEdgeInfo
 )
@@ -184,6 +185,43 @@ class TestEdgeSplitter(unittest.TestCase):
         # 2 cạnh song song mỗi cạnh chia thành 3 đoạn -> tổng cộng 6 cạnh con
         self.assertEqual(sub_mg.number_of_edges(), 6)
         self.assertTrue(nx.has_path(sub_mg, "1", "2"))
+
+    def test_compute_relative_sink_depth_thursday_task(self):
+        """[Nhiệm vụ Thứ Năm] Kiểm tra tính độ trũng tương đối Delta h = h_giao_lo - h_doan_con."""
+        # Giao lộ đầu 2.5m, giao lộ cuối 2.5m, đoạn giữa võng xuống 1.3m -> Delta h = 1.2m
+        sink_m, risk = compute_relative_sink_depth(
+            junction_start_elev_m=2.50,
+            junction_end_elev_m=2.50,
+            segment_elev_m=1.30,
+            fraction=0.5
+        )
+        self.assertAlmostEqual(sink_m, 1.20, places=2)
+        self.assertAlmostEqual(risk, 0.80, places=2)
+
+        # Đoạn đường gồ cao hơn giao lộ (2.8m > 2.5m) -> Không đọng nước (Delta h = 0.0m, risk = 0.05)
+        sink_high, risk_high = compute_relative_sink_depth(2.50, 2.50, 2.80, 0.5)
+        self.assertAlmostEqual(sink_high, 0.0, places=2)
+        self.assertAlmostEqual(risk_high, 0.05, places=2)
+
+    def test_update_adjacent_relative_sink_depths(self):
+        """[Nhiệm vụ Thứ Năm] Kiểm tra cập nhật độ trũng dọc theo các đoạn cắt liền kề."""
+        edge_data = {
+            "length_m": 225.0,
+            "osmid": "road_sink_profile",
+            "u_elev_m": 2.40,
+            "v_elev_m": 2.40,
+            "segment_elevations_m": [2.25, 1.20, 2.10],  # Khúc giữa (seg 1) là rốn ngập sâu nhất
+        }
+        segments = self.splitter.split_single_edge(
+            u="J1", v="J2",
+            u_coords=(10.740, 106.700), v_coords=(10.742, 106.700),
+            edge_data=edge_data
+        )
+        self.assertEqual(len(segments), 3)
+        # Đoạn giữa (index 1) có cao độ 1.20m so với giao lộ 2.40m -> sink_depth = 1.20m
+        self.assertAlmostEqual(segments[1].sink_depth_m, 1.20, places=2)
+        self.assertGreater(segments[1].risk_score, segments[0].risk_score)
+        self.assertGreater(segments[1].risk_score, segments[2].risk_score)
 
 
 if __name__ == "__main__":

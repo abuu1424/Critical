@@ -4,13 +4,14 @@ Thuật toán tìm đường Dijkstra đa mục tiêu trên đồ thị giao th�
 Tìm song song 2 tuyến đường:
 1. Tuyến ngắn nhất truyền thống (P_short): tối ưu thuần túy theo chiều dài vật lý L_e.
 2. Tuyến tránh ngập an toàn (P_safe): tối ưu theo hàm trọng số vật lý kết hợp:
+   - Công thức phạt ngập chuẩn (Thứ Sáu): W_e = L_e * (1 + min(4, beta * R_e))
    - Điểm rủi ro ngập địa hình (R_e) & Độ trũng lòng chảo (sink_depth_m),
    - Hệ số khuếch đại lượng mưa (gamma_rain) & Đỉnh triều cường (tide_level),
    - Ngưỡng gầm xe / chiều cao ống pô an toàn (VehicleType.safe_clearance_m).
 """
 
 import os
-from typing import List, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 import networkx as nx
 
 from src.schemas.pipeline_schemas import (
@@ -22,6 +23,31 @@ from src.schemas.pipeline_schemas import (
 )
 from src.deterministic.spatial_utils import SpatialService
 from src.deterministic.edge_splitter import EdgeSplitter
+
+
+def compute_flood_penalty_weight(
+    length_m: float,
+    risk_score: float,
+    beta: float = 4.5,
+    gamma_rain: float = 1.0,
+    vehicle_factor: float = 1.0,
+) -> float:
+    """
+    [Nhiệm vụ Thứ Sáu] Hàm tính trọng số phạt ngập cho một đoạn đường e:
+        W_e = L_e * (1 + gamma_rain * min(4.0, beta * R_e) * vehicle_factor)
+    Ở điều kiện chuẩn (gamma_rain = 1.0, vehicle_factor = 1.0):
+        W_e = L_e * (1 + min(4.0, beta * R_e))
+    Chốt chặn min(4.0, beta * R_e) đảm bảo chi phí phạt địa hình không vượt quá 400%,
+    giúp lộ trình an toàn không bị vòng quá xa bất hợp lý.
+    """
+    L_e = max(0.0, float(length_m))
+    R_e = max(0.0, float(risk_score))
+    if gamma_rain <= 0.0 or R_e <= 0.0:
+        return L_e
+
+    capped_risk_penalty = min(4.0, float(beta) * R_e)
+    total_penalty = float(gamma_rain) * capped_risk_penalty * max(1.0, float(vehicle_factor))
+    return L_e * (1.0 + total_penalty)
 
 
 class FloodAwarePathfinder:
@@ -38,18 +64,69 @@ class FloodAwarePathfinder:
         self,
         graph_path: str = "data/processed/road_graph_q7.graphml",
         enable_edge_splitting: bool = True,
+        graph: Optional[nx.Graph] = None,
     ):
-        if not os.path.exists(graph_path):
+        if graph is not None:
+            self.graph = graph.copy()
+            self._assign_default_flood_risks(preserve_existing=True)
+        elif os.path.exists(graph_path):
+            raw_graph = nx.read_graphml(graph_path)
+            self.graph = raw_graph
+            self._enrich_interconnected_corridors()
+            self._assign_default_flood_risks(preserve_existing=True)
+        elif graph_path == "data/processed/road_graph_q7.graphml":
+            # Khởi tạo đồ thị chuẩn Quận 7 - Quận 8 - Nhà Bè khi file .graphml bị gitignore
+            self.graph = self._build_default_q7_corridor_graph()
+            self._enrich_interconnected_corridors()
+            self._assign_default_flood_risks(preserve_existing=True)
+        else:
             raise FileNotFoundError(f"Không tìm thấy file đồ thị: {graph_path}")
-
-        raw_graph = nx.read_graphml(graph_path)
-        self.graph = raw_graph
-        self._enrich_interconnected_corridors()
-        self._assign_default_flood_risks()
 
         if enable_edge_splitting:
             splitter = EdgeSplitter(max_length_m=100.0, target_sub_length_m=75.0)
             self.graph = splitter.subdivide_graph(self.graph)
+
+    @staticmethod
+    def _build_default_q7_corridor_graph() -> nx.DiGraph:
+        """
+        Khởi tạo đồ thị lõi Quận 7 (Lotte Mart, Cầu Kênh Tẻ, Him Lam, Nguyễn Thị Thập,
+        Lê Văn Lương, TDTU, RMIT, Crescent Mall) phục vụ chạy độc lập khi chưa có file cache.
+        """
+        g = nx.DiGraph()
+        core_nodes = {
+            "KENH_TE_FOOT": {"y": 10.7485, "x": 106.7018, "name": "Chan Cau Kenh Te"},
+            "LOTTE_MART_Q7": {"y": 10.7420, "x": 106.7012, "name": "Lotte Mart Quan 7"},
+            "HIM_LAM_D1": {"y": 10.7445, "x": 106.6985, "name": "KDC Him Lam"},
+            "NGUYEN_THI_THAP_LE_VAN_LUONG": {"y": 10.7425, "x": 106.6960, "name": "Nguyen Thi Thap - Le Van Luong"},
+            "NGUYEN_THI_THAP_LAM_VAN_BEN": {"y": 10.7430, "x": 106.7160, "name": "Nguyen Thi Thap - Lam Van Ben"},
+            "TDTU_GATE": {"y": 10.7325, "x": 106.6992, "name": "Dai hoc Ton Duc Thang"},
+            "RMIT_GATE": {"y": 10.7295, "x": 106.6945, "name": "Dai hoc RMIT"},
+            "LE_VAN_LUONG_RACH_DIA": {"y": 10.7280, "x": 106.6955, "name": "Cau Rach Dia - Le Van Luong"},
+            "CRESCENT_MALL": {"y": 10.7290, "x": 106.7215, "name": "Crescent Mall Phu My Hung"},
+        }
+        for nid, attrs in core_nodes.items():
+            g.add_node(nid, **attrs)
+
+        core_edges = [
+            # Tuyến ngắn nhưng trũng ngập: Nguyễn Hữu Thọ (Lotte Mart <-> TDTU)
+            ("KENH_TE_FOOT", "LOTTE_MART_Q7", 750.0, "Duong Nguyen Huu Tho"),
+            ("LOTTE_MART_Q7", "TDTU_GATE", 1100.0, "Duong Nguyen Huu Tho (Ron ngap)"),
+            ("TDTU_GATE", "RMIT_GATE", 650.0, "Dai lo Nguyen Van Linh"),
+            ("TDTU_GATE", "CRESCENT_MALL", 2400.0, "Dai lo Nguyen Van Linh"),
+            # Tuyến vòng cao ráo: Nguyễn Thị Thập -> Lê Văn Lương -> TDTU / RMIT
+            ("KENH_TE_FOOT", "HIM_LAM_D1", 550.0, "Duong D1 Him Lam (Cao rao)"),
+            ("LOTTE_MART_Q7", "NGUYEN_THI_THAP_LE_VAN_LUONG", 580.0, "Duong Nguyen Thi Thap (Cao rao)"),
+            ("HIM_LAM_D1", "NGUYEN_THI_THAP_LE_VAN_LUONG", 350.0, "Duong D1 - Nguyen Thi Thap (Cao rao)"),
+            ("NGUYEN_THI_THAP_LE_VAN_LUONG", "TDTU_GATE", 980.0, "Duong Le Van Luong - Cau Ong Lon (Cao rao)"),
+            ("NGUYEN_THI_THAP_LE_VAN_LUONG", "RMIT_GATE", 1350.0, "Duong Le Van Luong"),
+            ("RMIT_GATE", "LE_VAN_LUONG_RACH_DIA", 350.0, "Duong Le Van Luong"),
+            ("LOTTE_MART_Q7", "NGUYEN_THI_THAP_LAM_VAN_BEN", 1600.0, "Duong Nguyen Thi Thap (Cao rao)"),
+        ]
+        for u, v, length_m, name in core_edges:
+            g.add_edge(u, v, length_m=length_m, name=name, oneway=False)
+            g.add_edge(v, u, length_m=length_m, name=name, oneway=False)
+
+        return g
 
     def _enrich_interconnected_corridors(self) -> None:
         """
@@ -92,7 +169,7 @@ class FloodAwarePathfinder:
             if not self.graph.has_edge(v, u):
                 self.graph.add_edge(v, u, length_m=length_m, name=road_name, oneway=False)
 
-    def _assign_default_flood_risks(self) -> None:
+    def _assign_default_flood_risks(self, preserve_existing: bool = True) -> None:
         """
         Gán điểm rủi ro ngập R_e và độ trũng sink_depth_m dựa trên đặc điểm địa hình thực tế:
         - Nguyễn Hữu Thọ, Huỳnh Tấn Phát, Trần Xuân Soạn (Rốn ngập): R_e = 0.85, sink_depth = 1.20m
@@ -100,11 +177,16 @@ class FloodAwarePathfinder:
         - Nguyễn Thị Thập, Nguyễn Văn Linh, Nguyễn Lương Bằng, Tạ Quang Bửu (Cao ráo): R_e = 0.05, sink_depth = 0.10m
         """
         for _, _, data in self.graph.edges(data=True):
+            if preserve_existing and "risk_score" in data and float(data["risk_score"]) > 0.0:
+                if "sink_depth_m" not in data:
+                    data["sink_depth_m"] = round(float(data["risk_score"]) * 1.2, 2)
+                continue
+
             name = str(data.get("name", "")).lower()
             if any(k in name for k in ["nguyen huu tho", "huynh tan phat", "tran xuan soan"]):
                 data["risk_score"] = 0.85
                 data["sink_depth_m"] = 1.20
-            elif "le van luong" in name:
+            elif "le van luong" in name and "cao rao" not in name:
                 data["risk_score"] = 0.20
                 data["sink_depth_m"] = 0.35
             else:
@@ -142,13 +224,13 @@ class FloodAwarePathfinder:
     ) -> float:
         """
         Công thức tính trọng số cạnh vật lý đa biến:
-          W_safe(e) = L_e * (1 + penalty)
+          W_safe(e) = L_e * (1 + gamma_rain * min(4.0, beta * R_e) * vehicle_factor)
         Trong đó penalty kết hợp:
-          - Mức độ mưa (gamma_rain) & Rủi ro địa hình (R_e)
+          - Mức độ mưa (gamma_rain) & Rủi ro địa hình (R_e) có chốt chặn min(4.0, beta * R_e)
           - Độ sâu ngập ước lượng so với chiều cao gầm xe an toàn (vehicle_type.safe_clearance_m)
           - Mực nước đỉnh triều (tide_level) nếu có
         """
-        length = float(edge_data.get("length_m", 100.0))
+        length = float(edge_data.get("length_m", edge_data.get("length", 100.0)))
         risk = float(edge_data.get("risk_score", 0.0))
         sink_depth = float(edge_data.get("sink_depth_m", 0.0))
 
@@ -168,8 +250,14 @@ class FloodAwarePathfinder:
         else:
             vehicle_factor = 1.0
 
-        penalty = gamma * min(4.0, beta * risk) * vehicle_factor
-        return length * (1.0 + penalty)
+        eff_gamma = max(gamma, 0.5) if (tide_level and tide_level >= 1.40) else gamma
+        return compute_flood_penalty_weight(
+            length_m=length,
+            risk_score=risk,
+            beta=beta,
+            gamma_rain=eff_gamma,
+            vehicle_factor=vehicle_factor,
+        )
 
     def compute_routes(
         self,
@@ -192,9 +280,21 @@ class FloodAwarePathfinder:
             end_node = self.find_nearest_node(dest_coords, exclude_node=start_node)
 
         def shortest_weight(u, v, d):
-            return float(d.get("length_m", 100.0))
+            if self.graph.is_multigraph() and d and isinstance(next(iter(d.values())), dict):
+                return min(float(attr.get("length_m", attr.get("length", 100.0))) for attr in d.values())
+            return float(d.get("length_m", d.get("length", 100.0)))
 
         def flood_weight(u, v, d):
+            if self.graph.is_multigraph() and d and isinstance(next(iter(d.values())), dict):
+                return min(
+                    self._compute_edge_weight(
+                        edge_data=attr,
+                        rain_level=rain_level,
+                        vehicle_type=vehicle_type,
+                        tide_level=tide_level,
+                    )
+                    for attr in d.values()
+                )
             return self._compute_edge_weight(
                 edge_data=d,
                 rain_level=rain_level,
@@ -256,8 +356,13 @@ class FloodAwarePathfinder:
 
             if i > 0:
                 prev_node = node_ids[i - 1]
-                edge_data = self.graph.get_edge_data(prev_node, node_id) or {}
-                edge_len = float(edge_data.get("length_m", 100.0))
+                raw_edge_data = self.graph.get_edge_data(prev_node, node_id) or {}
+                if self.graph.is_multigraph() and raw_edge_data and isinstance(next(iter(raw_edge_data.values())), dict):
+                    edge_data: Dict[str, Any] = next(iter(raw_edge_data.values()))
+                else:
+                    edge_data = raw_edge_data
+
+                edge_len = float(edge_data.get("length_m", edge_data.get("length", 100.0)))
                 edge_risk = float(edge_data.get("risk_score", 0.0))
                 edge_sink = float(edge_data.get("sink_depth_m", 0.0))
 

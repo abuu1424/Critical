@@ -83,6 +83,35 @@ def parse_edge_linestring(
     return LineString([(lon1, lat1), (lon2, lat2)])
 
 
+def compute_relative_sink_depth(
+    junction_start_elev_m: float,
+    junction_end_elev_m: float,
+    segment_elev_m: float,
+    fraction: float = 0.5,
+    max_reference_depth_m: float = 1.50
+) -> Tuple[float, float]:
+    """
+    [Nhiệm vụ Thứ Năm] Tính độ trũng tương đối (Delta h) giữa giao lộ và đoạn đường con:
+        Delta_h = max(0.0, h_giao_lo - h_doan_con)
+    trong đó h_giao_lo được nội suy tuyến tính giữa cao độ đầu đường (h_u) và cuối đường (h_v)
+    tại vị trí tương đối fraction in [0, 1].
+    Trả về: (sink_depth_m, risk_score).
+    """
+    frac = max(0.0, min(1.0, float(fraction)))
+    h_u = float(junction_start_elev_m)
+    h_v = float(junction_end_elev_m)
+    h_giao_lo = h_u + (h_v - h_u) * frac
+
+    delta_h = max(0.0, round(h_giao_lo - float(segment_elev_m), 3))
+    if delta_h <= 0.0:
+        risk_score = 0.05
+    else:
+        ref_depth = max(0.10, float(max_reference_depth_m))
+        risk_score = min(1.0, max(0.05, round(delta_h / ref_depth, 2)))
+
+    return (delta_h, risk_score)
+
+
 @dataclass
 class SubEdgeInfo:
     """
@@ -358,6 +387,46 @@ class EdgeSplitter:
             current_u = next_v
             current_u_coord = next_v_coord
             current_virtual_u = next_virtual_v
+
+        if "u_elev_m" in edge_data and "v_elev_m" in edge_data and "segment_elevations_m" in edge_data:
+            self.update_adjacent_relative_sink_depths(
+                sub_edges=sub_edges,
+                junction_start_elev_m=float(edge_data["u_elev_m"]),
+                junction_end_elev_m=float(edge_data["v_elev_m"]),
+                segment_elevations_m=list(edge_data["segment_elevations_m"])
+            )
+
+        return sub_edges
+
+    @staticmethod
+    def update_adjacent_relative_sink_depths(
+        sub_edges: List[SubEdgeInfo],
+        junction_start_elev_m: float,
+        junction_end_elev_m: float,
+        segment_elevations_m: List[float]
+    ) -> List[SubEdgeInfo]:
+        """
+        [Nhiệm vụ Thứ Năm] Cập nhật độ trũng tương đối (Delta h = h_giao_lo - h_doan_con)
+        và điểm rủi ro R_e cho danh sách các đoạn đường liền kề dọc theo tuyến đường.
+        """
+        n = len(sub_edges)
+        if n == 0 or not segment_elevations_m:
+            return sub_edges
+
+        for idx, seg in enumerate(sub_edges):
+            seg_elev = float(segment_elevations_m[min(idx, len(segment_elevations_m) - 1)])
+            mid_fraction = (idx + 0.5) / n
+            sink_m, risk = compute_relative_sink_depth(
+                junction_start_elev_m=junction_start_elev_m,
+                junction_end_elev_m=junction_end_elev_m,
+                segment_elev_m=seg_elev,
+                fraction=mid_fraction
+            )
+            seg.sink_depth_m = sink_m
+            seg.risk_score = risk
+            seg.attributes["sink_depth_m"] = sink_m
+            seg.attributes["risk_score"] = risk
+            seg.attributes["elevation_m"] = round(seg_elev, 3)
 
         return sub_edges
 
