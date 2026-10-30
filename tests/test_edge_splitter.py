@@ -100,6 +100,91 @@ class TestEdgeSplitter(unittest.TestCase):
         self.assertGreater(sub_g.number_of_nodes(), g.number_of_nodes())
         self.assertGreater(sub_g.number_of_edges(), g.number_of_edges())
 
+    def test_unique_sub_edge_id_same_osmid_no_collision(self):
+        """Kiểm tra 2 cạnh ngược chiều hoặc khác nút có chung osmid không bị đè sub_edge_id."""
+        edge_data = {"length_m": 160.0, "osmid": "10101"}
+        segs_forward = self.splitter.split_single_edge(
+            u="NodeA", v="NodeB",
+            u_coords=(10.730, 106.700), v_coords=(10.730, 106.702),
+            edge_data=edge_data
+        )
+        segs_backward = self.splitter.split_single_edge(
+            u="NodeB", v="NodeA",
+            u_coords=(10.730, 106.702), v_coords=(10.730, 106.700),
+            edge_data=edge_data
+        )
+        all_ids = [s.sub_edge_id for s in segs_forward + segs_backward]
+        # Không có bất kỳ sub_edge_id nào bị trùng nhau
+        self.assertEqual(len(all_ids), len(set(all_ids)))
+        # Kiểm tra thuộc tính unique_id chuẩn (u, v, key, seg_idx)
+        self.assertEqual(segs_forward[0].unique_id[3], 0)
+        self.assertEqual(segs_backward[0].unique_id[3], 0)
+        self.assertNotEqual(segs_forward[0].unique_id, segs_backward[0].unique_id)
+
+    def test_negative_virtual_node_ids(self):
+        """Kiểm tra đánh chỉ mục ID nút giả bằng số nguyên âm (-1, -2, ...)."""
+        neg_splitter = EdgeSplitter(
+            max_length_m=100.0,
+            target_sub_length_m=75.0,
+            use_negative_virtual_ids=True
+        )
+        edge_data = {"length_m": 225.0, "osmid": "88888"}
+        segments = neg_splitter.split_single_edge(
+            u="100", v="200",
+            u_coords=(10.730, 106.700), v_coords=(10.730, 106.703),
+            edge_data=edge_data
+        )
+        self.assertEqual(len(segments), 3)
+        self.assertEqual(segments[0].v, "-1")
+        self.assertEqual(segments[0].virtual_v_id, -1)
+        self.assertEqual(segments[1].u, "-1")
+        self.assertEqual(segments[1].v, "-2")
+        self.assertEqual(segments[1].virtual_v_id, -2)
+        self.assertEqual(segments[2].u, "-2")
+        self.assertEqual(segments[2].v, "200")
+
+    def test_shapely_curved_linestring_splitting(self):
+        """Kiểm tra cắt cạnh bám sát đường cong WKT LINESTRING bằng Shapely."""
+        # Đường cong đi vòng qua điểm (lon=106.705, lat=10.740) thay vì đi thẳng (lat=10.730)
+        curved_wkt = "LINESTRING (106.700 10.730, 106.705 10.740, 106.710 10.730)"
+        edge_data = {"length_m": 180.0, "osmid": "curve_1", "geometry": curved_wkt}
+        segments = self.splitter.split_single_edge(
+            u="U1", v="V1",
+            u_coords=(10.730, 106.700), v_coords=(10.730, 106.710),
+            edge_data=edge_data
+        )
+        self.assertEqual(len(segments), 3)
+        # Điểm cắt nội suy trên đường cong phải có vĩ độ > 10.730 (khác với đường thẳng nối 2 đầu mút)
+        self.assertGreater(segments[0].end_coord[0], 10.731)
+        self.assertTrue(segments[0].geom_wkt.startswith("LINESTRING"))
+
+    def test_osmnx_length_attribute_fallback(self):
+        """Kiểm tra đọc đúng chiều dài từ khóa 'length' mặc định của đồ thị OSMnx."""
+        edge_data = {"length": "240.0", "osmid": "osm_len_test"}
+        segments = self.splitter.split_single_edge(
+            u="U", v="V",
+            u_coords=(10.730, 106.700), v_coords=(10.7301, 106.7001),
+            edge_data=edge_data
+        )
+        self.assertEqual(len(segments), 4)
+        self.assertAlmostEqual(sum(s.length_m for s in segments), 240.0, places=1)
+
+    def test_subdivide_multidigraph_and_int_node_ids(self):
+        """Kiểm tra chia nhỏ MultiDiGraph có nút kiểu int và 2 cạnh song song không bị chập đỉnh."""
+        mg = nx.MultiDiGraph()
+        mg.add_node(1, y=10.730, x=106.700)
+        mg.add_node(2, y=10.730, x=106.702)
+        mg.add_edge(1, 2, key=0, length=180.0, osmid="parallel_road")
+        mg.add_edge(1, 2, key=1, length=180.0, osmid="parallel_road")
+
+        sub_mg = self.splitter.subdivide_graph(mg)
+        # Không bị nhân đôi nút int(1) và str("1")
+        self.assertIn("1", sub_mg.nodes)
+        self.assertNotIn(1, sub_mg.nodes)
+        # 2 cạnh song song mỗi cạnh chia thành 3 đoạn -> tổng cộng 6 cạnh con
+        self.assertEqual(sub_mg.number_of_edges(), 6)
+        self.assertTrue(nx.has_path(sub_mg, "1", "2"))
+
 
 if __name__ == "__main__":
     unittest.main()

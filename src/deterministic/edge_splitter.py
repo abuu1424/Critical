@@ -11,8 +11,11 @@ Mục đích:
 
 import math
 from dataclasses import dataclass, field
-from typing import List, Tuple, Dict, Any, Optional
+from typing import List, Tuple, Dict, Any, Optional, Set, Union
 import networkx as nx
+from shapely.geometry import LineString
+from shapely.ops import substring
+from shapely import wkt as shapely_wkt
 
 
 def haversine_distance(coord1: Tuple[float, float], coord2: Tuple[float, float]) -> float:
@@ -36,23 +39,55 @@ def haversine_distance(coord1: Tuple[float, float], coord2: Tuple[float, float])
 def interpolate_segment_points(
     start_coord: Tuple[float, float],
     end_coord: Tuple[float, float],
-    fraction: float
+    fraction: float,
+    line_geom: Optional[LineString] = None
 ) -> Tuple[float, float]:
     """
-    Nội suy tuyến tính tọa độ GPS giữa 2 điểm theo tỉ lệ fraction in [0, 1].
+    Nội suy tọa độ GPS giữa 2 điểm theo tỉ lệ fraction in [0, 1] bằng Shapely LineString.
+    Nếu có line_geom (đường cong WKT từ OSM), nội suy dọc theo đường cong thực tế.
     Trả về: (lat, lon).
     """
+    fraction = max(0.0, min(1.0, float(fraction)))
+    if line_geom is not None and not line_geom.is_empty:
+        pt = line_geom.interpolate(fraction, normalized=True)
+        return (float(pt.y), float(pt.x))
+
     lat1, lon1 = start_coord
     lat2, lon2 = end_coord
-    interp_lat = lat1 + (lat2 - lat1) * fraction
-    interp_lon = lon1 + (lon2 - lon1) * fraction
-    return (interp_lat, interp_lon)
+    line = LineString([(lon1, lat1), (lon2, lat2)])
+    pt = line.interpolate(fraction, normalized=True)
+    return (float(pt.y), float(pt.x))
+
+
+def parse_edge_linestring(
+    u_coords: Tuple[float, float],
+    v_coords: Tuple[float, float],
+    edge_data: Dict[str, Any]
+) -> LineString:
+    """
+    Trích xuất đối tượng Shapely LineString (lon, lat) từ thuộc tính 'geometry' hoặc 'geom'
+    của cạnh OSM; nếu không có thì khởi tạo đoạn thẳng nối u_coords -> v_coords.
+    """
+    raw_geom = edge_data.get("geometry") or edge_data.get("geom")
+    if isinstance(raw_geom, LineString) and not raw_geom.is_empty:
+        return raw_geom
+    if isinstance(raw_geom, str) and "LINESTRING" in raw_geom.upper():
+        try:
+            parsed = shapely_wkt.loads(raw_geom)
+            if isinstance(parsed, LineString) and not parsed.is_empty:
+                return parsed
+        except Exception:
+            pass
+    lat1, lon1 = u_coords
+    lat2, lon2 = v_coords
+    return LineString([(lon1, lat1), (lon2, lat2)])
 
 
 @dataclass
 class SubEdgeInfo:
     """
     Lưu trữ thông tin của một phân đoạn đường con (Sub-edge) sau khi chia nhỏ.
+    Bộ định danh duy nhất: unique_id = (u, v, key, seg_index).
     """
     sub_edge_id: str
     parent_edge_id: str
@@ -64,24 +99,109 @@ class SubEdgeInfo:
     end_coord: Tuple[float, float]
     sink_depth_m: float = 0.0
     risk_score: float = 0.0
+    key: int = 0
+    virtual_u_id: Optional[int] = None
+    virtual_v_id: Optional[int] = None
+    geom_wkt: Optional[str] = None
     attributes: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def unique_id(self) -> Tuple[str, str, int, int]:
+        """Bộ định danh duy nhất (u, v, key, seg_idx) cho từng đoạn cắt."""
+        return (str(self.u), str(self.v), int(self.key), int(self.seg_index))
 
 
 class EdgeSplitter:
     """
-    Bộ chia nhỏ cạnh đồ thị giao thông dựa trên ngưỡng chiều dài tối đa.
+    Bộ chia nhỏ cạnh đồ thị giao thông dựa trên ngưỡng chiều dài tối đa (Shapely LineString).
     """
 
-    def __init__(self, max_length_m: float = 100.0, target_sub_length_m: float = 75.0):
+    def __init__(
+        self,
+        max_length_m: float = 100.0,
+        target_sub_length_m: float = 75.0,
+        use_negative_virtual_ids: bool = False
+    ):
         """
         Khởi tạo EdgeSplitter.
         :param max_length_m: Chiều dài tối đa của 1 cạnh trước khi bị chia nhỏ (mặc định 100.0 m theo yêu cầu).
         :param target_sub_length_m: Độ dài kỳ vọng của phân đoạn con (khoảng 50m - 100m, mặc định 75.0 m).
+        :param use_negative_virtual_ids: Nếu True, đặt tên đỉnh giả trực tiếp là '-1', '-2',...
         """
         if max_length_m <= 0 or target_sub_length_m <= 0:
             raise ValueError("Độ dài ngưỡng phải lớn hơn 0.")
         self.max_length_m = max_length_m
         self.target_sub_length_m = target_sub_length_m
+        self.use_negative_virtual_ids = use_negative_virtual_ids
+        self._next_virtual_node_id: int = -1
+        self._used_sub_edge_ids: Set[str] = set()
+
+    def reset_state(self) -> None:
+        """Đặt lại bộ đếm ID nút giả âm (-1, -2,...) và tập khóa sub_edge_id."""
+        self._next_virtual_node_id = -1
+        self._used_sub_edge_ids.clear()
+
+    def _allocate_virtual_node_id(self) -> int:
+        """Cấp phát ID số nguyên âm (-1, -2, -3,...) cho nút giả trung gian."""
+        vid = self._next_virtual_node_id
+        self._next_virtual_node_id -= 1
+        return vid
+
+    def _make_unique_sub_edge_id(
+        self,
+        parent_id: str,
+        u: str,
+        v: str,
+        key: int,
+        seg_index: int,
+        include_uv_in_id: bool = False
+    ) -> str:
+        """
+        Tạo mã định danh sub_edge_id duy nhất, tránh ghi đè khi nhiều cạnh OSM
+        cùng chia sẻ chung một osmid (hoặc cạnh 2 chiều u->v và v->u).
+        """
+        base_id = (
+            f"{parent_id}_{u}_{v}_{key}_seg{seg_index}"
+            if include_uv_in_id
+            else f"{parent_id}_seg{seg_index}"
+        )
+        if base_id not in self._used_sub_edge_ids:
+            self._used_sub_edge_ids.add(base_id)
+            return base_id
+
+        # Nếu base_id đã tồn tại (do nhiều cạnh có cùng osmid), gắn thêm (u, v, key)
+        disambiguated_id = f"{parent_id}_{u}_{v}_{key}_seg{seg_index}"
+        if disambiguated_id not in self._used_sub_edge_ids:
+            self._used_sub_edge_ids.add(disambiguated_id)
+            return disambiguated_id
+
+        counter = 1
+        while f"{disambiguated_id}_{counter}" in self._used_sub_edge_ids:
+            counter += 1
+        final_id = f"{disambiguated_id}_{counter}"
+        self._used_sub_edge_ids.add(final_id)
+        return final_id
+
+    @staticmethod
+    def _extract_edge_length_m(
+        u_coords: Tuple[float, float],
+        v_coords: Tuple[float, float],
+        edge_data: Dict[str, Any]
+    ) -> float:
+        """
+        Đọc chiều dài cạnh (m) từ 'length_m' hoặc 'length' (chuẩn OSMnx).
+        Nếu không có hoặc không hợp lệ thì tính bằng khoảng cách Haversine.
+        """
+        for attr_key in ("length_m", "length"):
+            raw_val = edge_data.get(attr_key)
+            if raw_val is not None:
+                try:
+                    val = float(raw_val)
+                    if val > 0:
+                        return val
+                except (ValueError, TypeError):
+                    continue
+        return haversine_distance(u_coords, v_coords)
 
     def calculate_num_segments(self, length_m: float) -> int:
         """
@@ -100,56 +220,119 @@ class EdgeSplitter:
         v: str,
         u_coords: Tuple[float, float],
         v_coords: Tuple[float, float],
-        edge_data: Dict[str, Any]
+        edge_data: Dict[str, Any],
+        key: int = 0,
+        include_uv_in_id: bool = False
     ) -> List[SubEdgeInfo]:
         """
         Chia nhỏ một cạnh đơn lẻ u -> v thành danh sách các SubEdgeInfo nếu cạnh dài hơn max_length_m.
+        Sử dụng shapely.ops.substring và interpolate trên LineString để bám sát hình học đường cong.
         """
-        length_m = float(edge_data.get("length_m", haversine_distance(u_coords, v_coords)))
-        parent_id = str(edge_data.get("osmid", f"{u}_{v}"))
+        u_str, v_str = str(u), str(v)
+        key_int = int(key) if str(key).lstrip("-").isdigit() else 0
+        length_m = self._extract_edge_length_m(u_coords, v_coords, edge_data)
+        raw_osmid = edge_data.get("osmid")
+        if isinstance(raw_osmid, (list, tuple)) and raw_osmid:
+            parent_id = str(raw_osmid[0])
+        elif raw_osmid is not None and str(raw_osmid).strip() != "":
+            parent_id = str(raw_osmid)
+        else:
+            parent_id = f"{u_str}_{v_str}"
 
+        line_geom = parse_edge_linestring(u_coords, v_coords, edge_data)
         num_segments = self.calculate_num_segments(length_m)
+
         if num_segments == 1:
-            sub_id = f"{parent_id}_seg0"
+            sub_id = self._make_unique_sub_edge_id(
+                parent_id=parent_id,
+                u=u_str,
+                v=v_str,
+                key=key_int,
+                seg_index=0,
+                include_uv_in_id=include_uv_in_id
+            )
+            single_attrs = dict(edge_data)
+            single_attrs.pop("key", None)
+            single_attrs.update({
+                "parent_edge_id": parent_id,
+                "sub_edge_id": sub_id,
+                "is_subsegment": False,
+                "seg_index": 0,
+                "key_id": key_int,
+                "unique_id": f"({u_str}, {v_str}, {key_int}, 0)",
+                "length_m": round(length_m, 2),
+                "geometry": line_geom.wkt
+            })
             return [
                 SubEdgeInfo(
                     sub_edge_id=sub_id,
                     parent_edge_id=parent_id,
-                    u=u,
-                    v=v,
+                    u=u_str,
+                    v=v_str,
                     seg_index=0,
                     length_m=round(length_m, 2),
                     start_coord=u_coords,
                     end_coord=v_coords,
                     sink_depth_m=float(edge_data.get("sink_depth_m", 0.0)),
                     risk_score=float(edge_data.get("risk_score", 0.0)),
-                    attributes=dict(edge_data)
+                    key=key_int,
+                    virtual_u_id=None,
+                    virtual_v_id=None,
+                    geom_wkt=line_geom.wkt,
+                    attributes=single_attrs
                 )
             ]
 
-        # Cạnh dài > max_length_m: Chia thành num_segments đoạn con
+        # Cạnh dài > max_length_m: Chia thành num_segments đoạn con bằng shapely.ops.substring
         sub_edges: List[SubEdgeInfo] = []
         sub_len = length_m / num_segments
-        current_u = u
+        current_u = u_str
         current_u_coord = u_coords
+        current_virtual_u: Optional[int] = None
 
         for i in range(num_segments):
+            frac_start = i / num_segments
             frac_next = (i + 1) / num_segments
-            if i == num_segments - 1:
-                next_v = v
-                next_v_coord = v_coords
-            else:
-                next_v = f"{u}_{v}_sub_{i+1}"
-                next_v_coord = interpolate_segment_points(u_coords, v_coords, frac_next)
+            sub_line = substring(line_geom, frac_start, frac_next, normalized=True)
 
-            sub_id = f"{parent_id}_seg{i}"
+            if i == num_segments - 1:
+                next_v = v_str
+                next_v_coord = v_coords
+                next_virtual_v: Optional[int] = None
+            else:
+                next_virtual_v = self._allocate_virtual_node_id()
+                if self.use_negative_virtual_ids:
+                    next_v = str(next_virtual_v)
+                else:
+                    key_suffix = f"_k{key_int}" if key_int != 0 else ""
+                    next_v = f"{u_str}_{v_str}{key_suffix}_sub_{i+1}"
+                next_v_coord = interpolate_segment_points(
+                    u_coords, v_coords, frac_next, line_geom=line_geom
+                )
+
+            sub_id = self._make_unique_sub_edge_id(
+                parent_id=parent_id,
+                u=u_str,
+                v=v_str,
+                key=key_int,
+                seg_index=i,
+                include_uv_in_id=include_uv_in_id
+            )
+            sub_wkt = sub_line.wkt if isinstance(sub_line, LineString) else line_geom.wkt
+
             sub_attrs = dict(edge_data)
+            sub_attrs.pop("key", None)
             sub_attrs.update({
                 "parent_edge_id": parent_id,
                 "sub_edge_id": sub_id,
                 "is_subsegment": True,
                 "seg_index": i,
-                "length_m": round(sub_len, 2)
+                "key_id": key_int,
+                "unique_id": f"({current_u}, {next_v}, {key_int}, {i})",
+                "virtual_u_id": current_virtual_u if current_virtual_u is not None else "",
+                "virtual_v_id": next_virtual_v if next_virtual_v is not None else "",
+                "length_m": round(sub_len, 2),
+                "geometry": sub_wkt
             })
 
             sub_edges.append(
@@ -164,12 +347,17 @@ class EdgeSplitter:
                     end_coord=next_v_coord,
                     sink_depth_m=float(edge_data.get("sink_depth_m", 0.0)),
                     risk_score=float(edge_data.get("risk_score", 0.0)),
+                    key=key_int,
+                    virtual_u_id=current_virtual_u,
+                    virtual_v_id=next_virtual_v,
+                    geom_wkt=sub_wkt,
                     attributes=sub_attrs
                 )
             )
 
             current_u = next_v
             current_u_coord = next_v_coord
+            current_virtual_u = next_virtual_v
 
         return sub_edges
 
@@ -177,8 +365,9 @@ class EdgeSplitter:
         """
         Nhận vào một đồ thị NetworkX (hoặc OSMnx Graph) và trả về đồ thị mới đã được
         chia nhỏ các cạnh dài hơn max_length_m thành các đoạn con 50m - 100m.
-        Tọa độ các node nội suy được gán vào thuộc tính 'y' (lat) và 'x' (lon).
+        Tọa độ các node nội suy được gán vào thuộc tính 'y' (lat), 'x' (lon) và 'virtual_id' (số âm).
         """
+        self.reset_state()
         is_directed = original_graph.is_directed()
         is_multigraph = original_graph.is_multigraph()
 
@@ -190,14 +379,14 @@ class EdgeSplitter:
         # Sao chép thuộc tính đồ thị
         new_graph.graph.update(original_graph.graph)
 
-        # Sao chép các nút ban đầu
+        # Ánh xạ chuẩn hóa ID nút về str để tránh trùng lặp giữa int và str
         for node, data in original_graph.nodes(data=True):
-            new_graph.add_node(node, **data)
+            new_graph.add_node(str(node), **data)
 
         # Duyệt qua các cạnh để phân tách
         edges_to_process = (
-            original_graph.edges(data=True, keys=True) 
-            if is_multigraph 
+            original_graph.edges(data=True, keys=True)
+            if is_multigraph
             else original_graph.edges(data=True)
         )
 
@@ -218,15 +407,31 @@ class EdgeSplitter:
                 v=str(v),
                 u_coords=u_coord,
                 v_coords=v_coord,
-                edge_data=data
+                edge_data=data,
+                key=key
             )
 
             for seg in sub_segments:
-                # Đảm bảo các node trung gian được thêm vào đồ thị kèm tọa độ (lat, lon)
+                # Đảm bảo các node trung gian được thêm vào đồ thị kèm tọa độ (lat, lon) và virtual_id âm
                 if seg.u not in new_graph:
-                    new_graph.add_node(seg.u, y=seg.start_coord[0], x=seg.start_coord[1], is_interpolated=True)
+                    node_attrs_u: Dict[str, Any] = {
+                        "y": seg.start_coord[0],
+                        "x": seg.start_coord[1],
+                        "is_interpolated": True,
+                    }
+                    if seg.virtual_u_id is not None:
+                        node_attrs_u["virtual_id"] = seg.virtual_u_id
+                    new_graph.add_node(seg.u, **node_attrs_u)
+
                 if seg.v not in new_graph:
-                    new_graph.add_node(seg.v, y=seg.end_coord[0], x=seg.end_coord[1], is_interpolated=True)
+                    node_attrs_v: Dict[str, Any] = {
+                        "y": seg.end_coord[0],
+                        "x": seg.end_coord[1],
+                        "is_interpolated": True,
+                    }
+                    if seg.virtual_v_id is not None:
+                        node_attrs_v["virtual_id"] = seg.virtual_v_id
+                    new_graph.add_node(seg.v, **node_attrs_v)
 
                 if is_multigraph:
                     new_graph.add_edge(seg.u, seg.v, key=seg.sub_edge_id, **seg.attributes)
