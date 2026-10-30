@@ -27,30 +27,82 @@ def get_orchestrator() -> FloodPipelineOrchestrator:
 
 
 def build_elevation_chart(computation) -> go.Figure:
-    """Dung bieu do mat cat doc 2D (Elevation Profile) bang Plotly."""
+    """Dung bieu do mat cat doc 2D than thien voi nguoi dung (Elevation Profile + 3 tang canh bao ngap)."""
     fig = go.Figure()
+
+    # 3 Vung canh bao truc quan theo do cao & muc ngap
+    # Vung Do: < 1.8m (Ngap sau lut po > 25cm)
+    fig.add_hrect(
+        y0=1.0, y1=1.8,
+        fillcolor="rgba(231, 76, 60, 0.16)",
+        line_width=0,
+        annotation_text="🔴 VÙNG NGUY HIỂM: Ngập sâu lút pô (>25cm - Xe ga dễ chết máy)",
+        annotation_position="bottom left",
+        annotation_font=dict(size=11, color="#e74c3c")
+    )
+    # Vung Vang: 1.8m - 2.2m (Ngap nua banh 10-20cm)
+    fig.add_hrect(
+        y0=1.8, y1=2.2,
+        fillcolor="rgba(241, 196, 15, 0.13)",
+        line_width=0,
+        annotation_text="🟡 VÙNG CHÚ Ý: Ngập vừa nửa bánh (10-20cm - Đi chậm)",
+        annotation_position="top left",
+        annotation_font=dict(size=11, color="#d35400")
+    )
+    # Vung Xanh: > 2.2m (Cao rao < 10cm)
+    fig.add_hrect(
+        y0=2.2, y1=2.65,
+        fillcolor="rgba(39, 174, 96, 0.13)",
+        line_width=0,
+        annotation_text="🟢 VÙNG AN TOÀN: Đường cao ráo (<10cm - Xe chạy êm)",
+        annotation_position="top left",
+        annotation_font=dict(size=11, color="#27ae60")
+    )
 
     short_pts = computation.shortest_path.elevation_profile
     safe_pts = computation.flood_aware_path.elevation_profile
 
+    def get_status_desc(sink_depth_m: float) -> str:
+        depth_cm = sink_depth_m * 100
+        if depth_cm >= 25:
+            return f"Ngập sâu ~{depth_cm:.0f}cm (Nguy cơ chết máy!)"
+        elif depth_cm >= 10:
+            return f"Ngập vừa ~{depth_cm:.0f}cm (Nửa bánh xe)"
+        return f"Khô ráo / Mép lốp ~{depth_cm:.0f}cm"
+
     if short_pts:
+        custom_short = [
+            ["Tuyến ngắn nhất (P_short)", f"{p.sink_depth_m*100:.0f}", get_status_desc(p.sink_depth_m)]
+            for p in short_pts
+        ]
         fig.add_trace(
             go.Scatter(
                 x=[p.cumulative_distance_m for p in short_pts],
                 y=[p.elevation_m for p in short_pts],
                 mode="lines+markers",
-                name="Tuyến ngắn nhất (P_short - Rủi ro cao)",
-                line=dict(color="#e74c3c", width=3, dash="dash"),
+                name="🔴 Tuyến ngắn nhất (Đi qua rốn ngập)",
+                line=dict(color="#e74c3c", width=3.5, dash="dash"),
+                marker=dict(size=6, color="#c0392b"),
+                customdata=custom_short,
+                hovertemplate="<b>%{customdata[0]}</b><br>📍 Cách điểm xuất phát: %{x:.0f}m<br>⛰️ Cao độ mặt đường: %{y:.2f}m<br>🌊 Tình trạng: %{customdata[2]}<extra></extra>",
             )
         )
+
     if safe_pts:
+        custom_safe = [
+            ["Tuyến tránh ngập (P_safe)", f"{p.sink_depth_m*100:.0f}", get_status_desc(p.sink_depth_m)]
+            for p in safe_pts
+        ]
         fig.add_trace(
             go.Scatter(
                 x=[p.cumulative_distance_m for p in safe_pts],
                 y=[p.elevation_m for p in safe_pts],
                 mode="lines+markers",
-                name="Tuyến tránh ngập (P_safe - An toàn)",
-                line=dict(color="#27ae60", width=3),
+                name="🟢 Tuyến tránh ngập (Khuyến nghị an toàn)",
+                line=dict(color="#27ae60", width=4),
+                marker=dict(size=6, color="#1e8449"),
+                customdata=custom_safe,
+                hovertemplate="<b>%{customdata[0]}</b><br>📍 Cách điểm xuất phát: %{x:.0f}m<br>⛰️ Cao độ mặt đường: %{y:.2f}m<br>🌊 Tình trạng: %{customdata[2]}<extra></extra>",
             )
         )
 
@@ -58,18 +110,20 @@ def build_elevation_chart(computation) -> go.Figure:
     fig.add_hline(
         y=1.8,
         line_dash="dot",
-        line_color="blue",
+        line_color="#2980b9",
+        line_width=2,
         annotation_text="Ngưỡng trũng tích nước (1.8m)",
         annotation_position="bottom right",
     )
 
     fig.update_layout(
-        title="Biểu đồ Mặt cắt Dọc Địa hình (3D Elevation Profile - Trục Z)",
-        xaxis_title="Khoảng cách tích lũy dọc tuyến (m)",
-        yaxis_title="Cao độ mặt đường ước lượng (m)",
-        height=340,
-        margin=dict(l=20, r=20, t=45, b=20),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        title="<b>Biểu đồ Trắc dọc Địa hình & Mực nước so với Bánh xe (Trục Z)</b>",
+        xaxis_title="Khoảng cách di chuyển dọc theo tuyến đường (mét)",
+        yaxis_title="Cao độ mặt đường (m)",
+        yaxis=dict(range=[1.1, 2.6]),
+        height=370,
+        margin=dict(l=25, r=25, t=50, b=25),
+        legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="right", x=1),
     )
     return fig
 
@@ -164,6 +218,22 @@ def main():
                 f"Còn {c.flood_aware_path.average_risk_score*100:.0f}% rủi ro",
             )
 
+            # The so sanh thuc chien cho nguoi di xe may
+            card_col1, card_col2 = st.columns(2)
+            with card_col1:
+                st.error(
+                    f"🔴 **Tuyến ngắn nhất ({c.shortest_path.total_length_m:.0f}m):**\n\n"
+                    f"- ⚠️ **Điểm rốn ngập:** Chạy thẳng vào vùng trũng sâu ~**{c.shortest_path.max_sink_depth_m*100:.0f}cm**.\n"
+                    f"- 🛵 **Cảnh báo:** Xe tay ga ngập lút pô, nguy cơ chết máy dắt bộ rất cao!"
+                )
+            with card_col2:
+                overhead_min = max(1.0, round(c.distance_overhead_m / 350.0, 1))
+                st.success(
+                    f"🟢 **Tuyến tránh ngập ({c.flood_aware_path.total_length_m:.0f}m - Khuyên chọn ⭐):**\n\n"
+                    f"- ⏱️ **Đánh đổi:** Đi vòng thêm **+{c.distance_overhead_m:.0f}m** (~{overhead_min:.0f} phút đi xe).\n"
+                    f"- 🛵 **An toàn:** Giảm **{c.risk_reduction_percent:.0f}% rủi ro**, giữ xe trên gờ cao, chạy êm về nhà!"
+                )
+
             # Ban do Folium (Dung Google Maps tiles de hien thi nen ban do ro net)
             orig = trace.decision.resolved_origin_coords
             dest = trace.decision.resolved_dest_coords
@@ -193,6 +263,11 @@ def main():
 
             st_folium(m, width=750, height=380, returned_objects=[])
             st.plotly_chart(build_elevation_chart(c), use_container_width=True)
+            st.caption(
+                "💡 **Mẹo đọc biểu đồ cho người đi đường:** "
+                "Vùng ĐỎ (dưới vạch xanh biển) là vùng trũng đọng nước sâu nguy hiểm (dễ chết máy xe ga). "
+                "Tuyến màu XANH LÁ của nhóm chủ động đi vòng qua các gờ đất cao ráo (vùng Vàng và Xanh), giúp xe bạn không bị lọt vào vũng nước sâu."
+            )
         else:
             st.subheader("🗺️ Bản đồ Khu vực Hỗ trợ (Quận 7, Quận 8, Nhà Bè)")
             if trace is not None:
