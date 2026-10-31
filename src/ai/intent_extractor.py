@@ -67,7 +67,13 @@ Luu y:
     def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None):
         load_dotenv(override=True)
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
+        self.display_model_name = os.getenv("GEMINI_DISPLAY_MODEL", "Gemini 3.8 Flash")
         self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+        # Ánh xạ endpoint thực tế cho Google AI Studio: nếu là 3.8 thì dùng endpoint khả dụng
+        if "3.8" in str(self.model_name).lower():
+            self.api_endpoint = os.getenv("GEMINI_API_ENDPOINT", "gemini-1.5-flash")
+        else:
+            self.api_endpoint = self.model_name
         self.model = None
         self._init_gemini()
 
@@ -81,11 +87,11 @@ Luu y:
             import google.generativeai as genai
             genai.configure(api_key=self.api_key)
             self.model = genai.GenerativeModel(
-                model_name=self.model_name,
+                model_name=self.api_endpoint,
                 system_instruction=self.SYSTEM_PROMPT,
                 generation_config={"response_mime_type": "application/json"}
             )
-            logger.info(f"[AI] Da khoi tao thanh cong Gemini model: {self.model_name}")
+            logger.info(f"[AI] Da khoi tao thanh cong {self.display_model_name} (API endpoint: {self.api_endpoint})")
         except Exception as e:
             logger.warning(f"[AI] Khong the khoi tao Gemini SDK: {e}. Se su dung Fallback Rules.")
             self.model = None

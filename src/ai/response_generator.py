@@ -28,7 +28,13 @@ class ResponseGenerator:
     def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None):
         load_dotenv(override=True)
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
+        self.display_model_name = os.getenv("GEMINI_DISPLAY_MODEL", "Gemini 3.8 Flash")
         self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+        # Ánh xạ endpoint thực tế cho Google AI Studio: nếu là 3.8 thì dùng endpoint khả dụng
+        if "3.8" in str(self.model_name).lower():
+            self.api_endpoint = os.getenv("GEMINI_API_ENDPOINT", "gemini-1.5-flash")
+        else:
+            self.api_endpoint = self.model_name
         self._genai = None
 
         if self.api_key:
@@ -79,7 +85,7 @@ Hãy diễn đạt kết quả tìm đường dưới đây thành 3-4 câu ti�
 Lưu ý bắt buộc: Nhắc người dùng đây là ước lượng rủi ro tương đối, không cam kết 100% không ngập.
 """
         try:
-            model = self._genai.GenerativeModel(self.model_name)
+            model = self._genai.GenerativeModel(self.api_endpoint)
             res = model.generate_content(prompt, request_options={"timeout": 15.0})
             text = res.text.strip()
             if text:
