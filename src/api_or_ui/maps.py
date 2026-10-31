@@ -6,10 +6,29 @@ Module hiển thị bản đồ không gian 2D (Folium Google Maps) và 3D (PyDe
 from typing import List, Tuple
 import folium
 import streamlit as st
-from streamlit_folium import st_folium
+
+try:
+    from streamlit_folium import st_folium
+except ImportError:
+    st_folium = None
+
+try:
+    import streamlit.components.v1 as st_components
+except ImportError:
+    st_components = None
 
 from src.schemas.pipeline_schemas import ComputationResult
 from src.api_or_ui.charts import _build_3d_terrain_surface_figure
+
+
+def _render_folium_component(m: folium.Map, height: int = 400) -> None:
+    """Hiển thị bản đồ Folium qua streamlit_folium hoặc fallback sang st.components.html nếu chưa cài package."""
+    if st_folium is not None:
+        st_folium(m, use_container_width=True, height=height, returned_objects=[])
+    elif st_components is not None:
+        st_components.html(m._repr_html_(), height=height, scrolling=False)
+    else:
+        st.write("Bản đồ Folium đã được khởi tạo.")
 
 
 def _make_rect_polygon(lat: float, lon: float, dlat: float, dlon: float) -> List[List[float]]:
@@ -61,7 +80,7 @@ def render_2d_route_map(
         popup=f"<b>Đích đến:</b> {dest_name}",
         icon=folium.Icon(color="green", icon="flag"),
     ).add_to(m)
-    st_folium(m, use_container_width=True, height=390, returned_objects=[])
+    _render_folium_component(m, height=390)
 
 
 def render_default_support_map() -> None:
@@ -87,7 +106,7 @@ def render_default_support_map() -> None:
             popup=f"<b>{name}</b>",
             icon=folium.Icon(color=color, icon="info-sign"),
         ).add_to(m_default)
-    st_folium(m_default, use_container_width=True, height=430, returned_objects=[])
+    _render_folium_component(m_default, height=430)
 
 
 def render_3d_map(
@@ -305,4 +324,3 @@ def render_3d_map(
         "🟢 **Dải trụ Xanh Lá nổi:** Mặt đường bằng phẳng cốt nền cao ($P_{safe}$) | "
         "🌊 **Khối Xanh Dương phủ lên đường Đỏ:** Vùng đường trũng lòng chảo bị nước ngập ($P_{short}$)."
     )
-
