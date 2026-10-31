@@ -163,4 +163,36 @@ def test_screenshot_4_nha_be_le_van_luong_to_huynh_tan_phat_avoid_deep_flood(orc
     assert trace.computation.risk_reduction_percent > 0.0
 
 
+def test_chat_assistant_greetings_and_today_status(orchestrator):
+    """Test khung chat hoi thoai tu nhien voi 'xin chao' va 'hom nay ntn'."""
+    from src.api_or_ui.chat_assistant import (
+        is_conversational_greeting_or_status,
+        process_user_chat_turn,
+    )
+
+    assert is_conversational_greeting_or_status("xin chào") is True
+    assert is_conversational_greeting_or_status("hôm nay ntn") is True
+    assert is_conversational_greeting_or_status("Xin chào, từ Lotte Mart Q7 đến ĐH Tôn Đức Thắng đi đường nào?") is False
+
+    msg_hello, trace_hello = process_user_chat_turn("xin chào", orchestrator, force_fallback=True)
+    assert trace_hello is None
+    assert msg_hello.branch_code == "CHAT"
+    assert "Flood-Aware Route Assistant" in msg_hello.content
+
+    msg_status, trace_status = process_user_chat_turn("hôm nay ntn", orchestrator, force_fallback=True)
+    assert trace_status is None
+    assert msg_status.branch_code == "CHAT"
+    assert "Phú An" in msg_status.content
+
+    msg_route, trace_route = process_user_chat_turn(
+        "Mưa vừa đi từ Lotte Mart Q7 đến ĐH Tôn Đức Thắng",
+        orchestrator,
+        force_fallback=True,
+    )
+    assert trace_route is not None
+    assert trace_route.computation is not None
+    assert msg_route.route_summary is not None
+
+
+
 
