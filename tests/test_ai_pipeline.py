@@ -4,10 +4,20 @@ Bo kiem thu tu dong pytest cho Module AI Intent Extractor va Fallback Rules.
 Tac gia: Phan Dinh Quoc (AI, Schemas & QA)
 """
 
+from types import SimpleNamespace
+
 import pytest
-from src.schemas.pipeline_schemas import RainLevel, VehicleType
+from src.schemas.pipeline_schemas import (
+    ComputationResult,
+    PathSegmentProfile,
+    RainLevel,
+    RouteBranch,
+    RoutingDecision,
+    VehicleType,
+)
 from src.ai.fallback_rules import StaticFallbackExtractor
 from src.ai.intent_extractor import GeminiIntentExtractor
+from src.ai.response_generator import ResponseGenerator
 
 
 # =====================================================================
@@ -86,3 +96,89 @@ def test_gemini_extractor_fallback_when_no_api_key():
     assert intent is not None
     assert intent.extraction_source == "rule_based_fallback"
     assert intent.rain_level == RainLevel.NONE
+
+
+def test_response_generator_without_api_key_uses_static_fallback():
+    decision = RoutingDecision(
+        branch=RouteBranch.REPORT,
+        reason_code="COMMUNITY_FLOOD_REPORT_ACCEPTED",
+        report_ack_message="Cảm ơn bạn đã báo ngập.",
+        report_data={"location_name": "Huỳnh Tấn Phát", "flood_status": "deep"},
+    )
+
+    answer = ResponseGenerator(api_key=None).generate(decision)
+
+    assert "[GHI NHẬN BÁO NGẬP]" in answer
+    assert "Huỳnh Tấn Phát" in answer
+
+
+@pytest.mark.parametrize("branch", [RouteBranch.COMPUTE, RouteBranch.WARN])
+@pytest.mark.parametrize(
+    ("response_text", "should_fail", "expected_log"),
+    [
+        ("", False, "Gemini returned an empty response"),
+        (None, True, "Gemini response generation failed (RuntimeError)"),
+    ],
+)
+def test_response_generator_logs_gemini_failure_and_uses_fallback(
+    caplog: pytest.LogCaptureFixture,
+    branch: RouteBranch,
+    response_text: str | None,
+    should_fail: bool,
+    expected_log: str,
+) -> None:
+    class MockModel:
+        def generate_content(
+            self,
+            prompt: str,
+            request_options: dict[str, float],
+            fail: bool = should_fail,
+            text: str | None = response_text,
+        ) -> SimpleNamespace:
+            assert request_options == {"timeout": 15.0}
+            if fail:
+                raise RuntimeError("simulated API failure")
+            return SimpleNamespace(text=text)
+
+    class MockGenAI:
+        @staticmethod
+        def GenerativeModel(model_name: str) -> MockModel:
+            return MockModel()
+
+    path_short = PathSegmentProfile(
+        path_type="shortest",
+        node_ids=[1],
+        total_length_m=100.0,
+        average_risk_score=0.2,
+        max_sink_depth_m=0.0,
+    )
+    path_safe = PathSegmentProfile(
+        path_type="flood_aware",
+        node_ids=[1],
+        total_length_m=150.0,
+        average_risk_score=0.1,
+        max_sink_depth_m=0.0,
+    )
+    computation = ComputationResult(
+        shortest_path=path_short,
+        flood_aware_path=path_safe,
+        distance_overhead_m=50.0,
+        distance_overhead_percent=50.0,
+        risk_reduction_percent=50.0,
+    )
+    decision = RoutingDecision(
+        branch=branch,
+        reason_code="READY_FOR_COMPUTATION",
+        warning_messages=["Mưa lớn"] if branch == RouteBranch.WARN else [],
+    )
+    generator = ResponseGenerator(api_key=None)
+    generator.api_key = "test-key"
+    generator._genai = MockGenAI
+
+    answer = generator.generate(decision, computation)
+
+    assert "tuyến ngắn nhất" in answer.lower()
+    assert "100m" in answer
+    if branch == RouteBranch.WARN:
+        assert "[CẢNH BÁO RỦI RO CAO]" in answer
+    assert expected_log in caplog.text
