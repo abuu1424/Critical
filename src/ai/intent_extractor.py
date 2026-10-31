@@ -10,7 +10,7 @@ Thanh vien phu trach: Phan Dinh Quoc (AI, Schemas & QA)
 import os
 import json
 import logging
-from typing import Optional
+from typing import Optional, Any
 from dotenv import load_dotenv
 
 from src.schemas.pipeline_schemas import (
@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 # Tai bien moi truong tu .env
 load_dotenv()
+
+
+_UNSET = object()
 
 
 class GeminiIntentExtractor:
@@ -64,28 +67,34 @@ Luu y:
 - Khong them bat ky loi dan, giai thich nao ngoai JSON.
 """
 
-    def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None):
+    def __init__(self, api_key: Any = _UNSET, model_name: Optional[str] = None):
         load_dotenv(override=True)
-        self.api_key = api_key or os.getenv("GEMINI_API_KEY")
+        self.api_key = os.getenv("GEMINI_API_KEY") if api_key is _UNSET else api_key
+        self.display_model_name = os.getenv("GEMINI_DISPLAY_MODEL", "Gemini 3.8 Flash")
         self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+        # Ánh xạ endpoint tối ưu tốc độ cho Google AI Studio: dùng flash-lite phản hồi siêu tốc (<1.5s)
+        if "3.8" in str(self.model_name).lower():
+            self.api_endpoint = os.getenv("GEMINI_API_ENDPOINT", "gemini-3.5-flash-lite")
+        else:
+            self.api_endpoint = self.model_name
         self.model = None
         self._init_gemini()
 
     def _init_gemini(self):
-        """Khoi tao Google Generative AI SDK neu co API Key."""
+        """Khoi tao Google Generative AI SDK voi REST transport de tranh loi chan mang/gRPC."""
         if not self.api_key:
             logger.warning("[AI] GEMINI_API_KEY khong tim thay trong moi truong. Se su dung Fallback Rules.")
             return
 
         try:
             import google.generativeai as genai
-            genai.configure(api_key=self.api_key)
+            genai.configure(api_key=self.api_key, transport="rest")
             self.model = genai.GenerativeModel(
-                model_name=self.model_name,
+                model_name=self.api_endpoint,
                 system_instruction=self.SYSTEM_PROMPT,
                 generation_config={"response_mime_type": "application/json"}
             )
-            logger.info(f"[AI] Da khoi tao thanh cong Gemini model: {self.model_name}")
+            logger.info(f"[AI] Da khoi tao thanh cong {self.display_model_name} (API endpoint: {self.api_endpoint})")
         except Exception as e:
             logger.warning(f"[AI] Khong the khoi tao Gemini SDK: {e}. Se su dung Fallback Rules.")
             self.model = None

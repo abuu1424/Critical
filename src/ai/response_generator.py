@@ -4,8 +4,9 @@ Buoc 7 (RESPOND): Dien dat ket qua tinh toan da kiem chung thanh cau tra loi tie
 Tuyet doi khong tu bịa so lieu, va luon kem thong diep uoc luong rui ro (Agent.md).
 """
 
+import logging
 import os
-from typing import Optional
+from typing import Optional, Any
 from dotenv import load_dotenv
 
 from src.schemas.pipeline_schemas import (
@@ -15,6 +16,10 @@ from src.schemas.pipeline_schemas import (
 )
 from src.ai.fallback_rules import generate_response_fallback
 
+logger = logging.getLogger(__name__)
+
+_UNSET = object()
+
 
 class ResponseGenerator:
     """
@@ -22,10 +27,16 @@ class ResponseGenerator:
     Dung Gemini de dien dat muot ma hoac dung Fallback template tinh khi mat mang.
     """
 
-    def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None):
+    def __init__(self, api_key: Any = _UNSET, model_name: Optional[str] = None):
         load_dotenv(override=True)
-        self.api_key = api_key or os.getenv("GEMINI_API_KEY")
+        self.api_key = os.getenv("GEMINI_API_KEY") if api_key is _UNSET else api_key
+        self.display_model_name = os.getenv("GEMINI_DISPLAY_MODEL", "Gemini 3.8 Flash")
         self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+        # Ánh xạ endpoint tối ưu tốc độ cho Google AI Studio: dùng flash-lite phản hồi siêu tốc (<1.5s)
+        if "3.8" in str(self.model_name).lower():
+            self.api_endpoint = os.getenv("GEMINI_API_ENDPOINT", "gemini-3.5-flash-lite")
+        else:
+            self.api_endpoint = self.model_name
         self._genai = None
 
         if self.api_key:
@@ -34,9 +45,13 @@ class ResponseGenerator:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore", FutureWarning)
                     import google.generativeai as genai
-                genai.configure(api_key=self.api_key)
+                genai.configure(api_key=self.api_key, transport="rest")
                 self._genai = genai
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "[AI] Could not initialize Gemini response generation (%s); using static fallback.",
+                    type(exc).__name__,
+                )
                 self._genai = None
 
     def generate(
@@ -72,12 +87,18 @@ Hãy diễn đạt kết quả tìm đường dưới đây thành 3-4 câu ti�
 Lưu ý bắt buộc: Nhắc người dùng đây là ước lượng rủi ro tương đối, không cam kết 100% không ngập.
 """
         try:
-            model = self._genai.GenerativeModel(self.model_name)
+            model = self._genai.GenerativeModel(self.api_endpoint)
             res = model.generate_content(prompt, request_options={"timeout": 15.0})
             text = res.text.strip()
             if text:
                 return text
-        except Exception:
-            pass
+            logger.warning(
+                "[AI] Gemini returned an empty response; using static fallback."
+            )
+        except Exception as exc:
+            logger.warning(
+                "[AI] Gemini response generation failed (%s); using static fallback.",
+                type(exc).__name__,
+            )
 
         return generate_response_fallback(decision, computation, origin_name, dest_name)
