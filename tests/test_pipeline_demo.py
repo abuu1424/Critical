@@ -102,7 +102,6 @@ def test_visual_charts_ors_and_flood_hub(orchestrator):
     assert len(ors_fig.data) >= 3
 
     hub_fig = build_flood_hub_forecast_chart(rain_level=RainLevel.HEAVY)
-    # Phai co duong qua khu, duong du bao va 3 duong nguong Warning/Danger/Extreme
     assert len(hub_fig.data) == 5
     assert "Google Flood Hub" not in hub_fig.layout.title.text
 
@@ -163,4 +162,29 @@ def test_screenshot_4_nha_be_le_van_luong_to_huynh_tan_phat_avoid_deep_flood(orc
     assert trace.computation.risk_reduction_percent > 0.0
 
 
+def test_kenh_te_to_rmit_road_hugging_and_turn_by_turn_gps(orchestrator):
+    """
+    Kiem tra Viec 1 (Bam khit long duong that 100% bang WKT LineString)
+    va Viec 2 (Bang Chi dan tung chang Turn-by-Turn GPS Navigation) tu Cau Kenh Te ve DH RMIT.
+    """
+    trace = orchestrator.run(
+        "Mưa to quá, từ Cầu Kênh Tẻ về ĐH RMIT đi đường nào đỡ ngập?",
+        force_fallback=True,
+        out_map_path="data/processed/route_comparison.html",
+    )
+    assert trace.computation is not None
+    c = trace.computation
 
+    # Viec 1: Toa do 2 tuyen phai chua day du cac diem uon LineString (> 40 diem GPS bam sat khuc cua)
+    assert len(c.shortest_path.coordinates) >= 40
+    assert len(c.flood_aware_path.coordinates) >= 50
+    assert c.shortest_path.total_length_m == 2600.0
+    assert c.flood_aware_path.total_length_m == 3100.0
+
+    # Viec 2: Bang chi dan tung chang (Turn-by-Turn GPS Navigation) gom 4 chang chuan Google Maps
+    steps = c.flood_aware_path.turn_by_turn_steps
+    assert len(steps) == 4
+    assert "Chặng 1" in steps[0] and "Đường Nguyễn Hữu Thọ (450m)" in steps[0]
+    assert "Chặng 2" in steps[1] and "Đường D1 – KDC Him Lam" in steps[1] and "650m" in steps[1]
+    assert "Chặng 3" in steps[2] and "Đường Lê Văn Lương" in steps[2] and "1600m" in steps[2]
+    assert "Chặng 4" in steps[3] and "Đại lộ Nguyễn Văn Linh (400m)" in steps[3] and "ĐH RMIT" in steps[3]

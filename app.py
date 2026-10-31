@@ -2,7 +2,7 @@
 app.py
 Giao dien Web Tuong Tac Đa Chiều (Streamlit) cho Do an Flood-Aware Route Assistant (CSC10014).
 Tich hop 3 cong nghe truc quan hoa chuan quoc te:
-1. Ban do Lộ trình 2D (Folium Google Maps) & Ban do Khong gian 3D (Pydeck 3D Extrusion).
+1. Ban do Lộ trình 2D (Folium Google Maps bám khít lòng đường 100% + Turn-by-Turn GPS) & Ban do Khong gian 3D (Pydeck 3D Extrusion).
 2. Bieu do Mat cat Doc 3D kieu OpenRouteService (Khoi dia hinh + Lop nuoc ngap lap day long chao + Dai mau rui ro).
 3. Bieu do Du bao Thuy van & Trieu cuong kieu Google Flood Hub (Tram Phu An - Song Sai Gon).
 """
@@ -32,17 +32,31 @@ import math
 from datetime import datetime, timedelta
 from typing import Optional, Tuple, List
 import streamlit as st
+import streamlit.components.v1 as st_components
 import folium
-from streamlit_folium import st_folium
+try:
+    from streamlit_folium import st_folium
+except ImportError:
+    st_folium = None
 import plotly.graph_objects as go
 
 from src.api_or_ui.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.schemas.pipeline_schemas import RainLevel, RouteBranch, VehicleType, ComputationResult
 
 
+def _render_folium_map(m: folium.Map, width: int = 750, height: int = 380) -> None:
+    """Hiển thị bản đồ Folium qua streamlit_folium hoặc fallback sang HTML component nếu chưa cài đặt."""
+    if st_folium is not None:
+        st_folium(m, width=width, height=height, returned_objects=[])
+    else:
+        st_components.html(m._repr_html_(), height=height, scrolling=False)
+
+
 @st.cache_resource
-def get_orchestrator(cache_version: str = "2026-10-30-v5") -> FloodPipelineOrchestrator:
+def get_orchestrator(cache_version: str = "2026-10-30-v6-linestring-gps") -> FloodPipelineOrchestrator:
     import importlib
+    import src.deterministic.osm_corridor_geometries as _og
+    import src.deterministic.edge_splitter as _es
     import src.deterministic.spatial_utils as _su
     import src.ai.fallback_rules as _fr
     import src.ai.intent_extractor as _ie
@@ -51,7 +65,7 @@ def get_orchestrator(cache_version: str = "2026-10-30-v5") -> FloodPipelineOrche
     import src.deterministic.pathfinder as _pf
     import src.api_or_ui.pipeline_orchestrator as _po
 
-    for _mod in (_su, _fr, _ie, _rg, _rt, _pf, _po):
+    for _mod in (_og, _es, _su, _fr, _ie, _rg, _rt, _pf, _po):
         importlib.reload(_mod)
     return _po.FloodPipelineOrchestrator()
 
@@ -226,8 +240,6 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
         RainLevel.HEAVY: 0.26,
     }.get(rain_level, 0.14)
 
-    # Mo phong chuoi thoi gian 10 ngay (7 ngay truoc Now va 3 ngay du bao sau Now)
-    # ket hop quy luat trieu ban nhat trieu khong deu tram Phu An
     past_dates: List[str] = []
     past_levels: List[float] = []
     future_dates: List[str] = []
@@ -236,7 +248,6 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
     for day_offset in range(-9, 5):
         dt = now + timedelta(days=day_offset)
         label = dt.strftime("%m/%d")
-        # Ham dieu hoa mo phong bien do trieu theo chu ky trang (dat dinh quanh ngay ram/mung 1)
         tidal_base = 1.28 + 0.18 * math.cos((day_offset - 2) * 0.45)
         level = round(tidal_base + (rain_surge if day_offset >= 0 else rain_surge * 0.4), 2)
 
@@ -363,7 +374,6 @@ def _build_3d_terrain_surface_figure(
         safe_pts[-1].cumulative_distance_m if safe_pts else 2000.0,
     )
 
-    # Luoi toa do X (Khoang cach doc tuyen: 0 -> max_dist) va Y (Mat cat ngang do thi: -300m -> +300m)
     nx_steps = 36
     ny_steps = 24
     x_grid = [round(max_dist * i / (nx_steps - 1), 1) for i in range(nx_steps)]
@@ -376,15 +386,11 @@ def _build_3d_terrain_surface_figure(
         z_row = []
         w_row = []
         for x_val in x_grid:
-            # Hanh lang y < 0 la vung trung long chao (tuyen ngan nhat P_short di qua)
-            # Hanh lang y > 0 la dai lo cot nen cao bang phang (tuyen tranh ngap P_safe di qua)
             in_sink_zone = 0.08 * max_dist <= x_val <= 0.62 * max_dist
             if y_val < -20.0 and in_sink_zone:
-                # Long chao trung sau xuong 1.3m
                 sink_factor = math.exp(-((y_val + 110.0) ** 2) / (2.0 * 75.0**2))
                 elev = 2.40 - 1.15 * sink_factor
             elif y_val > 20.0:
-                # Dai lo bang phang cao rao 2.45m - 2.60m
                 elev = 2.45 + 0.12 * math.exp(-((y_val - 120.0) ** 2) / (2.0 * 80.0**2))
             else:
                 elev = 2.35
@@ -466,14 +472,12 @@ def _build_3d_terrain_surface_figure(
 
     for frac in [0.12, 0.28, 0.48, 0.68, 0.85]:
         bx = frac * max_dist
-        # Cum cao oc doc dai lo cao rao (Sunrise City, Lotte Mart, TDTU, Crescent Mall)
         highrise_x.extend([bx, bx, None, bx + 90, bx + 90, None])
         highrise_y.extend([210.0, 210.0, None, -220.0, -220.0, None])
         highrise_z.extend([2.45, 3.95, None, 2.35, 3.75, None])
 
     for frac in [0.08, 0.18, 0.25, 0.35, 0.42, 0.55, 0.62, 0.75, 0.82, 0.92]:
         lx = frac * max_dist
-        # Day nha pho / nha mat dat thap tang hai ben duong
         lowrise_x.extend([lx, lx, None, lx + 40, lx + 40, None])
         lowrise_y.extend([-175.0, -175.0, None, 175.0, 175.0, None])
         lowrise_z.extend([2.10, 2.85, None, 2.45, 3.05, None])
@@ -571,7 +575,6 @@ def render_3d_map(
     short_profiles = computation.shortest_path.elevation_profile
     safe_profiles = computation.flood_aware_path.elevation_profile
 
-    # 1. Xay dung Khoi Toa Cao Oc (High-rise 45m-110m) & Nha Mat Dat (Low-rise 8m-14m)
     urban_buildings = []
     highrise_landmarks = [
         ("🏢 Lotte Mart & Sunrise City Towers (Cao ốc 35 tầng)", 10.7422, 106.7018, 95, [56, 189, 248, 215], 0.00055),
@@ -594,8 +597,7 @@ def render_3d_map(
             }
         )
 
-    # Tao cac day Nha Mat Dat / Nha Pho thap tang (8m - 14m) doc hai ben hanh lang tuyen duong
-    all_route_pts = short_coords[::2] + safe_coords[::2]
+    all_route_pts = short_coords[::4] + safe_coords[::4]
     for idx, (rlat, rlon) in enumerate(all_route_pts):
         offset_lat = 0.00065 if idx % 2 == 0 else -0.00065
         offset_lon = 0.00065 if idx % 3 == 0 else -0.00065
@@ -610,12 +612,10 @@ def render_3d_map(
             }
         )
 
-    # 2. Xay dung Nen Duong Bang Phang Cao Rao (Elevated Flat Roadbed - P_safe)
-    #    vs Duong Trung Long Chao (Sunken Flooded Road - P_short)
     road_terrain_blocks = []
     for i, pt in enumerate(safe_profiles):
         if i + 1 < len(safe_coords):
-            lat, lon = safe_coords[i + 1]
+            lat, lon = safe_coords[min(len(safe_coords) - 1, int((i + 1) * len(safe_coords) / max(1, len(safe_profiles))))]
             road_terrain_blocks.append(
                 {
                     "name": "🟢 Mặt đường bằng phẳng & cốt nền cao (P_safe)",
@@ -630,7 +630,7 @@ def render_3d_map(
     flood_water_columns = []
     for i, pt in enumerate(short_profiles):
         if i + 1 < len(short_coords):
-            lat, lon = short_coords[i + 1]
+            lat, lon = short_coords[min(len(short_coords) - 1, int((i + 1) * len(short_coords) / max(1, len(short_profiles))))]
             depth_cm = round(pt.sink_depth_m * 100.0, 0)
             is_sunken = pt.sink_depth_m >= 0.4
             if is_sunken:
@@ -843,7 +843,6 @@ def main():
                 st.json(trace.intent.model_dump())
                 st.write("⏱️ **Thời gian chạy từng bước (ms):**", trace.final_response.execution_time_ms)
 
-        # Hien thi Bieu do Du bao Thuy van kieu Google Flood Hub ngay o cot trai
         st.divider()
         st.plotly_chart(build_flood_hub_forecast_chart(active_rain), use_container_width=True)
 
@@ -885,16 +884,30 @@ def main():
                     f"- 🛵 **An toàn:** Giảm **{c.risk_reduction_percent:.0f}% rủi ro**, giữ xe trên nền đường cao ráo!"
                 )
 
-            orig = trace.decision.resolved_origin_coords
-            dest = trace.decision.resolved_dest_coords
+            # Bảng Chỉ dẫn từng chặng (Turn-by-Turn GPS Navigation)
+            if c.flood_aware_path.turn_by_turn_steps:
+                with st.container(border=True):
+                    st.markdown("##### 🧭 Chỉ dẫn từng chặng (Turn-by-Turn GPS Navigation — Tuyến tránh ngập $P_{safe}$)")
+                    for step_line in c.flood_aware_path.turn_by_turn_steps:
+                        st.markdown(f"**{step_line}**")
 
-            # Tab chuyen doi giua Ban do 2D Google Maps va Ban do Khong gian 3D Pydeck
+            orig = (
+                c.flood_aware_path.coordinates[0]
+                if c.flood_aware_path.coordinates
+                else trace.decision.resolved_origin_coords
+            )
+            dest = (
+                c.flood_aware_path.coordinates[-1]
+                if c.flood_aware_path.coordinates
+                else trace.decision.resolved_dest_coords
+            )
+
             tab_2d, tab_3d = st.tabs(["🗺️ Bản đồ Lộ trình 2D (Google Maps)", "🏙️ Bản đồ Không gian 3D (3D Flood Columns)"])
 
             with tab_2d:
                 m = folium.Map(
                     location=[(orig[0] + dest[0]) / 2, (orig[1] + dest[1]) / 2],
-                    zoom_start=14,
+                    zoom_start=15,
                     tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
                     attr="Google Maps",
                 )
@@ -902,7 +915,7 @@ def main():
                     c.shortest_path.coordinates,
                     color="#e74c3c",
                     weight=6,
-                    opacity=0.8,
+                    opacity=0.85,
                     dash_array="8, 8",
                     tooltip="Tuyến ngắn nhất (Rủi ro cao)",
                 ).add_to(m)
@@ -910,12 +923,12 @@ def main():
                     c.flood_aware_path.coordinates,
                     color="#27ae60",
                     weight=7,
-                    opacity=0.9,
+                    opacity=0.92,
                     tooltip="Tuyến tránh ngập (Khuyến nghị)",
                 ).add_to(m)
                 folium.Marker(orig, popup=f"Xuất phát: {trace.intent.origin}", icon=folium.Icon(color="blue", icon="play")).add_to(m)
                 folium.Marker(dest, popup=f"Đích đến: {trace.intent.destination}", icon=folium.Icon(color="green", icon="flag")).add_to(m)
-                st_folium(m, width=750, height=360, returned_objects=[])
+                _render_folium_map(m, width=750, height=380)
 
             with tab_3d:
                 render_3d_map(
@@ -926,7 +939,6 @@ def main():
                     dest_name=trace.intent.destination or "Đích đến",
                 )
 
-            # Bieu do Mat cat 3D OpenRouteService (Khoi dia hinh + Lop nuoc ngap)
             st.plotly_chart(build_ors_elevation_chart(c, vehicle_type=active_vehicle), use_container_width=True)
             st.caption(
                 "💡 **Cách đọc Mặt cắt OpenRouteService:** "
@@ -946,7 +958,7 @@ def main():
                 tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
                 attr="Google Maps",
             )
-            st_folium(m_default, width=750, height=450, returned_objects=[])
+            _render_folium_map(m_default, width=750, height=450)
 
 
 if __name__ == "__main__":

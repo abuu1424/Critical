@@ -183,12 +183,22 @@ class FloodPipelineOrchestrator:
         dest_coords: tuple,
         out_path: str = "data/processed/route_comparison.html",
     ) -> str:
-        """Vẽ và lưu bản đồ Folium 2D so sánh 2 tuyến P_short và P_safe."""
-        center_lat = (origin_coords[0] + dest_coords[0]) / 2.0
-        center_lon = (origin_coords[1] + dest_coords[1]) / 2.0
+        """Vẽ và lưu bản đồ Folium 2D so sánh 2 tuyến P_short và P_safe bám khít lòng đường."""
+        start_pt = (
+            computation.flood_aware_path.coordinates[0]
+            if computation.flood_aware_path.coordinates
+            else origin_coords
+        )
+        end_pt = (
+            computation.flood_aware_path.coordinates[-1]
+            if computation.flood_aware_path.coordinates
+            else dest_coords
+        )
+        center_lat = (start_pt[0] + end_pt[0]) / 2.0
+        center_lon = (start_pt[1] + end_pt[1]) / 2.0
         m = folium.Map(
             location=[center_lat, center_lon],
-            zoom_start=14,
+            zoom_start=15,
             tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
             attr="Google Maps",
         )
@@ -196,7 +206,7 @@ class FloodPipelineOrchestrator:
             locations=computation.shortest_path.coordinates,
             color="#e74c3c",
             weight=6,
-            opacity=0.8,
+            opacity=0.85,
             dash_array="8, 8",
             tooltip=f"Tuyến ngắn nhất ({computation.shortest_path.total_length_m}m - Rủi ro: {computation.shortest_path.average_risk_score*100:.0f}%)",
         ).add_to(m)
@@ -204,16 +214,16 @@ class FloodPipelineOrchestrator:
             locations=computation.flood_aware_path.coordinates,
             color="#27ae60",
             weight=7,
-            opacity=0.9,
+            opacity=0.92,
             tooltip=f"Tuyến tránh ngập ({computation.flood_aware_path.total_length_m}m - Rủi ro: {computation.flood_aware_path.average_risk_score*100:.0f}%)",
         ).add_to(m)
         folium.Marker(
-            location=origin_coords,
+            location=start_pt,
             popup=f"<b>Xuất phát: {origin_name}</b>",
             icon=folium.Icon(color="blue", icon="play"),
         ).add_to(m)
         folium.Marker(
-            location=dest_coords,
+            location=end_pt,
             popup=f"<b>Đích đến: {dest_name}</b>",
             icon=folium.Icon(color="green", icon="flag"),
         ).add_to(m)
