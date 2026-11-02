@@ -184,8 +184,19 @@ class DatabaseManager:
                     schedule_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     thoi_diem TEXT UNIQUE NOT NULL,
                     muc_nuoc_hon_dau REAL NOT NULL,
-                    muc_nuoc_egm2008 REAL NOT NULL
+                    muc_nuoc_egm2008 REAL NOT NULL,
+                    canh_bao_muc TEXT DEFAULT 'Bình thường'
                 );
+                """)
+
+                cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_tide_schedule_thoi_diem
+                ON tide_schedule(thoi_diem);
+                """)
+
+                cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_tide_schedule_muc_nuoc
+                ON tide_schedule(muc_nuoc_egm2008);
                 """)
 
                 cursor.execute("""
@@ -359,6 +370,74 @@ class DatabaseManager:
         try:
             cursor = conn.cursor()
             cursor.execute(query, (parent_road_id,))
+            return [dict(r) for r in cursor.fetchall()]
+        finally:
+            conn.close()
+
+    def insert_tide_schedule_batch(self, records: List[Dict[str, Any]]) -> int:
+        """
+        Nap hang loat du lieu du bao lich trieu tram Phu An vao bang tide_schedule.
+        Su dung INSERT OR REPLACE de dam bao tinh idempotent va tranh ghi de loi.
+        :return: So ban ghi da chen thanh cong.
+        """
+        if not records:
+            return 0
+
+        self.close()
+        conn = self.get_connection(use_row_factory=False)
+        try:
+            with conn:
+                cursor = conn.cursor()
+                query = """
+                INSERT OR REPLACE INTO tide_schedule (thoi_diem, muc_nuoc_hon_dau, muc_nuoc_egm2008, canh_bao_muc)
+                VALUES (?, ?, ?, ?)
+                """
+                payload = [
+                    (
+                        str(r["thoi_diem"]),
+                        float(r["muc_nuoc_hon_dau"]),
+                        float(r["muc_nuoc_egm2008"]),
+                        str(r.get("canh_bao_muc", "Bình thường")),
+                    )
+                    for r in records
+                ]
+                cursor.executemany(query, payload)
+                return cursor.rowcount if cursor.rowcount > 0 else len(payload)
+        finally:
+            conn.close()
+
+    def get_tide_at_time(self, thoi_diem: str) -> Optional[Dict[str, Any]]:
+        """
+        Tra cuu ban ghi lich trieu tai thoi diem cu the (chinh xac den giay hoac gio).
+        """
+        query = """
+        SELECT schedule_id, thoi_diem, muc_nuoc_hon_dau, muc_nuoc_egm2008, canh_bao_muc
+        FROM tide_schedule
+        WHERE thoi_diem = ?
+        """
+        conn = self.get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(query, (thoi_diem.strip(),))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+    def get_tide_forecast_window(self, start_time: str, end_time: str) -> List[Dict[str, Any]]:
+        """
+        Lay danh sach cac moc trieu trong khoang thoi gian [start_time, end_time], sap xep tang dan.
+        """
+        query = """
+        SELECT schedule_id, thoi_diem, muc_nuoc_hon_dau, muc_nuoc_egm2008, canh_bao_muc
+        FROM tide_schedule
+        WHERE thoi_diem BETWEEN ? AND ?
+        ORDER BY thoi_diem ASC
+        """
+        conn = self.get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(query, (start_time.strip(), end_time.strip()))
             return [dict(r) for r in cursor.fetchall()]
         finally:
             conn.close()
@@ -549,10 +628,20 @@ class DatabaseManager:
             else:
                 total_nodes = 0
 
+            cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='tide_schedule'"
+            )
+            if cursor.fetchone():
+                cursor.execute("SELECT COUNT(*) FROM tide_schedule")
+                total_tide = cursor.fetchone()[0]
+            else:
+                total_tide = 0
+
             return {
                 "total_roads_in_master": total_roads,
                 "total_routing_sub_edges": total_segments,
                 "total_routing_nodes": total_nodes,
+                "total_tide_records": total_tide,
             }
         finally:
             conn.close()

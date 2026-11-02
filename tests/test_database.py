@@ -19,6 +19,13 @@ from src.database.osm_cleaner import OSMAttributeCleaner
 from src.database.db_manager import DatabaseManager
 from src.database.data_integrity_checker import DataIntegrityChecker
 from src.database.pipeline_data_builder import run_pipeline
+from src.database.tide_lookup import (
+    TideScheduleManager,
+    TideRecord,
+    classify_warning_level,
+    convert_hon_dau_to_egm2008,
+    HON_DAU_TO_EGM2008_OFFSET,
+)
 
 
 # =========================================================================
@@ -299,8 +306,8 @@ def test_data_integrity_checker_passes_100_percent(tmp_path):
         report = checker.verify_all(expected_sub_G)
 
         assert report.passed_all is True
-        assert report.passed_checks == 6
-        assert report.total_checks == 6
+        assert report.passed_checks == 7
+        assert report.total_checks == 7
         assert report.ram_load_ms < 100.0
         assert len(report.anomalies) == 0
     finally:
@@ -332,3 +339,106 @@ def test_data_integrity_checker_detects_corruption(tmp_path):
         assert len(report.anomalies) > 0
     finally:
         db_mgr.close()
+
+
+# =========================================================================
+# 6. KIỂM THỬ MODULE LỊCH TRIỀU TRẠM PHÚ AN (tide_schedule & tide_lookup)
+# =========================================================================
+
+def test_tide_warning_levels_and_egm2008_conversion():
+    """Kiem tra phan cap 5 muc canh bao trieu cuong va cong thuc bu tinh Z = H + C (C = -0.18m)."""
+    # 1. Cong thuc EGM2008
+    assert convert_hon_dau_to_egm2008(1.60) == 1.42
+    assert convert_hon_dau_to_egm2008(1.70) == 1.52
+    assert convert_hon_dau_to_egm2008(1.00) == 0.82
+    assert convert_hon_dau_to_egm2008(0.50, offset=-0.18) == 0.32
+
+    # 2. Phan cap canh bao
+    assert classify_warning_level(1.35) == "Bình thường"
+    assert classify_warning_level(1.40) == "Báo động I"
+    assert classify_warning_level(1.49) == "Báo động I"
+    assert classify_warning_level(1.50) == "Báo động II"
+    assert classify_warning_level(1.59) == "Báo động II"
+    assert classify_warning_level(1.60) == "Báo động III"
+    assert classify_warning_level(1.69) == "Báo động III"
+    assert classify_warning_level(1.70) == "Trên Báo động III"
+    assert classify_warning_level(1.78) == "Trên Báo động III"
+
+
+def test_tide_records_generation_and_csv(tmp_path):
+    """Kiem tra khoi tao du lieu lich trieu ban nhat trieu khong deu tram Phu An va ghi file CSV."""
+    csv_file = str(tmp_path / "test_tide_phu_an.csv")
+    mgr = TideScheduleManager(csv_path=csv_file)
+    created_path = mgr.ensure_csv_file_exists()
+    assert os.path.exists(created_path)
+
+    records = mgr.read_csv_records()
+    assert len(records) == 768  # 32 ngay x 24 gio
+    # Kiem tra dong dau tien va cuoi cung
+    assert records[0]["thoi_diem"] == "2026-10-20 00:00:00"
+    assert records[-1]["thoi_diem"] == "2026-11-20 23:00:00"
+
+    # Kiem tra moc trieu cuong thang 10 & 11 dat nguong tren Bao dong III
+    max_h = max(r["muc_nuoc_hon_dau"] for r in records)
+    assert max_h >= 1.70
+
+
+def test_tide_schedule_db_batch_insert_and_retrieval(tmp_path):
+    """Kiem tra nap CSV vao bang tide_schedule SQLite va tra cuu theo thoi diem."""
+    db_file = str(tmp_path / "test_tide.db")
+    csv_file = str(tmp_path / "tide_phu_an.csv")
+
+    mgr = TideScheduleManager(csv_path=csv_file)
+    mgr.ensure_csv_file_exists()
+
+    db_mgr = DatabaseManager(db_path=db_file)
+    db_mgr.init_db()
+
+    # Nap vao SQLite
+    inserted = mgr.load_csv_to_sqlite(db_mgr)
+    assert inserted == 768
+
+    stats = db_mgr.get_db_stats()
+    assert stats["total_tide_records"] == 768
+
+    # Tra cuu chinh xac thoi diem
+    row = db_mgr.get_tide_at_time("2026-10-20 00:00:00")
+    assert row is not None
+    assert row["thoi_diem"] == "2026-10-20 00:00:00"
+    assert abs(row["muc_nuoc_egm2008"] - (row["muc_nuoc_hon_dau"] - 0.18)) < 0.015
+
+    # Tra cuu cua so du bao 24 gio
+    window = db_mgr.get_tide_forecast_window("2026-10-20 00:00:00", "2026-10-20 23:00:00")
+    assert len(window) == 24
+    assert window[0]["thoi_diem"] == "2026-10-20 00:00:00"
+    assert window[-1]["thoi_diem"] == "2026-10-20 23:00:00"
+
+
+def test_tide_interpolation_and_daily_peaks(tmp_path):
+    """Kiem tra noi suy tuyen tinh muc nuoc khi co phut le va tim dinh/chan trieu trong ngay."""
+    db_file = str(tmp_path / "test_tide_interp.db")
+    csv_file = str(tmp_path / "tide_interp.csv")
+
+    mgr = TideScheduleManager(csv_path=csv_file)
+    mgr.ensure_csv_file_exists()
+
+    db_mgr = DatabaseManager(db_path=db_file)
+    db_mgr.init_db()
+    mgr.load_csv_to_sqlite(db_mgr)
+
+    # 1. Noi suy thoi diem phut le: 2026-10-20 17:30:00
+    r_exact_17 = db_mgr.get_tide_at_time("2026-10-20 17:00:00")
+    r_exact_18 = db_mgr.get_tide_at_time("2026-10-20 18:00:00")
+    assert r_exact_17 is not None and r_exact_18 is not None
+
+    interp_rec = TideScheduleManager.get_water_level_at("2026-10-20 17:30:00", db_mgr)
+    assert interp_rec is not None
+    expected_mid = round((r_exact_17["muc_nuoc_hon_dau"] + r_exact_18["muc_nuoc_hon_dau"]) / 2.0, 2)
+    assert abs(interp_rec.muc_nuoc_hon_dau - expected_mid) <= 0.02
+
+    # 2. Tim dinh trieu cao nhat va chan trieu thap nhat trong ngay
+    peaks = TideScheduleManager.get_daily_peaks("2026-10-28", db_mgr)
+    assert peaks["total_records"] == 24
+    assert peaks["max_record"] is not None
+    assert peaks["min_record"] is not None
+    assert peaks["max_record"]["muc_nuoc_hon_dau"] > peaks["min_record"]["muc_nuoc_hon_dau"]

@@ -3,13 +3,14 @@ src/database/data_integrity_checker.py
 Script kiem tra tinh toan ven du lieu (Data Integrity) giua CSDL SQLite 1-N va do thi NetworkX.
 Phu trach boi: Nguyen Van Hai (Data Engineer - Nhiem vu Thu Sau)
 
-Cac tieu chi doi soat toan ven (6 Checks):
+Cac tieu chi doi soat toan ven (7 Checks):
 1. [Check 1 - Edge Parity 1-1]: So luong canh va tap hop ma doan cat (sub_edge_id) giua SQLite routing_edges va NetworkX khop 100% (0 canh bi mat hoac ghi de).
 2. [Check 2 - Node & Coordinate Parity]: So luong nut giao (goc + nut cat trung gian) va toa do GPS (y, x) giua SQLite routing_nodes va NetworkX khop 100%.
 3. [Check 3 - Relational 1-N & Foreign Key Integrity]: Kiem tra PRAGMA foreign_key_check va LEFT JOIN giua routing_edges(parent_road_id) -> road_master(road_id) dam bao 0 ban ghi mo coi (orphan).
 4. [Check 4 - Total Physical Length Conservation]: Tong chieu dai mang luoi duong trong SQLite va NetworkX bao toan tuyet doi (sai so < 0.05m), va 100% doan cat nam trong nguong <= 100m.
 5. [Check 5 - Attribute, Elevation, Risk & WKT Geometry]: Kiem tra 0 gia tri NULL/NaN, risk_score thuoc [0.0, 1.0], va 100% canh co WKT LINESTRING hop le.
 6. [Check 6 - Topology & Shortest-Path Equivalence + RAM Speed < 100ms]: Kiem tra truy van nap do thi sieu nhe vao RAM < 100ms va doi soat ket qua Dijkstra Shortest Path giua do thi NetworkX goc va do thi tai tao tu SQLite khop 100%.
+7. [Check 7 - Tide Schedule Parity & Geoid EGM2008 Datum Shift]: Kiem tra toan ven bang tide_schedule, 0 ban ghi NULL va 100% dung cong thuc quy doi Geoid EGM2008 (C = -0.18m).
 """
 
 import argparse
@@ -387,6 +388,49 @@ class DataIntegrityChecker:
                 ),
             )
         )
+
+        # =================================================================
+        # CHECK 7: TIDE SCHEDULE PARITY & GEOID EGM2008 DATUM SHIFT
+        # =================================================================
+        with self.db_mgr.get_connection(use_row_factory=False) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='tide_schedule'")
+            has_tide_table = cursor.fetchone() is not None
+            if has_tide_table:
+                cursor.execute("SELECT COUNT(*) FROM tide_schedule")
+                total_tide_db = cursor.fetchone()[0]
+
+                cursor.execute("""
+                SELECT COUNT(*) FROM tide_schedule
+                WHERE thoi_diem IS NULL OR muc_nuoc_hon_dau IS NULL OR muc_nuoc_egm2008 IS NULL
+                """)
+                null_tide_rows = cursor.fetchone()[0]
+
+                cursor.execute("""
+                SELECT COUNT(*) FROM tide_schedule
+                WHERE abs(muc_nuoc_egm2008 - (muc_nuoc_hon_dau - 0.18)) > 0.015
+                """)
+                invalid_shift_rows = cursor.fetchone()[0]
+
+                c7_passed = (total_tide_db > 0 and null_tide_rows == 0 and invalid_shift_rows == 0)
+                if not c7_passed:
+                    anomalies.append(
+                        f"Check 7 Failed: total_tide={total_tide_db}, null_rows={null_tide_rows}, invalid_shift={invalid_shift_rows}"
+                    )
+                checks.append(
+                    IntegrityCheckItem(
+                        check_id="CHECK_07",
+                        name="Tide Schedule Phu An & Geoid EGM2008 Datum Shift (C = -0.18m)",
+                        passed=c7_passed,
+                        sqlite_value=f"{total_tide_db:,} records (0 null, 0 shift error)",
+                        networkx_value="Forecast CSV Verified",
+                        details=(
+                            f"Lich trieu tram Phu An: {total_tide_db:,} ban ghi, 100% khop quy doi Hon Dau -> EGM2008 (C = -0.18m)"
+                            if c7_passed
+                            else f"Loi lich trieu: null={null_tide_rows}, lech quy doi={invalid_shift_rows}"
+                        ),
+                    )
+                )
 
         passed_count = sum(1 for c in checks if c.passed)
         return DataIntegrityReport(

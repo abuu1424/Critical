@@ -8,11 +8,25 @@ Phu trach boi: Nguyen Van Hai (Data Engineer)
 from src.database.osm_downloader import OSMNetworkDownloader, DEFAULT_Q7_NHABE_BBOX
 from src.database.osm_cleaner import OSMAttributeCleaner
 from src.database.db_manager import DatabaseManager, DEFAULT_DB_PATH
+from src.database.tide_lookup import (
+    TideScheduleManager,
+    TideRecord,
+    classify_warning_level,
+    convert_hon_dau_to_egm2008,
+    DEFAULT_TIDE_CSV_PATH,
+    HON_DAU_TO_EGM2008_OFFSET,
+)
 
 __all__ = [
     "OSMNetworkDownloader",
     "DEFAULT_Q7_NHABE_BBOX",
     "OSMAttributeCleaner",
     "DatabaseManager",
-    "DEFAULT_DB_PATH"
+    "DEFAULT_DB_PATH",
+    "TideScheduleManager",
+    "TideRecord",
+    "classify_warning_level",
+    "convert_hon_dau_to_egm2008",
+    "DEFAULT_TIDE_CSV_PATH",
+    "HON_DAU_TO_EGM2008_OFFSET",
 ]

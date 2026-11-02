@@ -30,11 +30,13 @@ from src.database.osm_downloader import (
 from src.database.osm_cleaner import OSMAttributeCleaner
 from src.database.db_manager import DatabaseManager, DEFAULT_DB_PATH
 from src.database.data_integrity_checker import DataIntegrityChecker
+from src.database.tide_lookup import TideScheduleManager, DEFAULT_TIDE_CSV_PATH
 
 
 def run_pipeline(
     raw_graph_path: str = DEFAULT_RAW_OUTPUT_PATH,
     db_path: str = DEFAULT_DB_PATH,
+    tide_csv_path: str = DEFAULT_TIDE_CSV_PATH,
     use_synthetic_if_missing: bool = True
 ) -> DatabaseManager:
     """
@@ -160,13 +162,23 @@ def run_pipeline(
     print(f" -> Da nap thanh cong {total_inserted:,} phan doan con 50-100m vao bang routing_edges.")
 
     # =========================================================================
-    # BƯỚC 4: [THỨ NĂM] TRUY VẤN NẠP ĐỒ THỊ SIÊU NHẸ VÀO RAM DƯỚI 100ms
+    # BƯỚC 4: NẠP DỰ BÁO LỊCH TRIỀU TRẠM PHÚ AN VÀO SQLITE (tide_schedule)
     # =========================================================================
-    print("\n[BƯỚC 4 - THỨ NĂM] Kiem tra hieu nang truy van nap do thi sieu nhe vao RAM (< 100ms)...")
+    print("\n[BƯỚC 4] Nap du bao lich trieu tram Phu An vao bang tide_schedule...")
+    tide_mgr = TideScheduleManager(csv_path=tide_csv_path)
+    tide_csv = tide_mgr.ensure_csv_file_exists()
+    inserted_tide_count = tide_mgr.load_csv_to_sqlite(db_mgr, csv_path=tide_csv)
+    print(f" -> Da nap thanh cong {inserted_tide_count:,} ban ghi lich trieu gio tu '{tide_csv}' vao SQLite.")
+
+    # =========================================================================
+    # BƯỚC 5: [THỨ NĂM] TRUY VẤN NẠP ĐỒ THỊ SIÊU NHẸ VÀO RAM DƯỚI 100ms
+    # =========================================================================
+    print("\n[BƯỚC 5 - THỨ NĂM] Kiem tra hieu nang truy van nap do thi sieu nhe vao RAM (< 100ms)...")
     stats = db_mgr.get_db_stats()
     print(f" -> Tong so tuyen duong trong road_master : {stats['total_roads_in_master']:,}")
     print(f" -> Tong so nut giao trong routing_nodes  : {stats['total_routing_nodes']:,}")
     print(f" -> Tong so doan cat trong routing_edges  : {stats['total_routing_sub_edges']:,}")
+    print(f" -> Tong so ban ghi lich trieu tide_schedule: {stats.get('total_tide_records', 0):,}")
 
     # Warm-up cache va do toc do load do thi sieu nhe
     db_mgr.load_lightweight_graph_into_ram()
@@ -183,9 +195,9 @@ def run_pipeline(
     )
 
     # =========================================================================
-    # BƯỚC 5: [THỨ SÁU] KIỂM TRA TÍNH TOÀN VẸN DỮ LIỆU (DATA INTEGRITY)
+    # BƯỚC 6: [THỨ SÁU] KIỂM TRA TÍNH TOÀN VẸN DỮ LIỆU (DATA INTEGRITY)
     # =========================================================================
-    print("\n[BƯỚC 5 - THỨ SÁU] Chay kiem tra Data Integrity giua SQLite va NetworkX...")
+    print("\n[BƯỚC 6 - THỨ SÁU] Chay kiem tra Data Integrity giua SQLite va NetworkX...")
     checker = DataIntegrityChecker(db_manager=db_mgr)
     report = checker.verify_all(sub_G)
     DataIntegrityChecker.print_report(report)
@@ -197,9 +209,10 @@ def main():
     parser = argparse.ArgumentParser(description="Chay pipeline CSDL 1-N cho Nguyen Van Hai")
     parser.add_argument("--graph", default=DEFAULT_RAW_OUTPUT_PATH, help="File do thi OSM tho")
     parser.add_argument("--db", default=DEFAULT_DB_PATH, help="File SQLite output")
+    parser.add_argument("--tide-csv", default=DEFAULT_TIDE_CSV_PATH, help="File CSV du bao lich trieu tram Phu An")
     args = parser.parse_args()
 
-    run_pipeline(raw_graph_path=args.graph, db_path=args.db)
+    run_pipeline(raw_graph_path=args.graph, db_path=args.db, tide_csv_path=args.tide_csv)
 
 
 if __name__ == "__main__":
