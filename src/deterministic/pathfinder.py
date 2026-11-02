@@ -214,6 +214,78 @@ class FloodAwarePathfinder:
 
         return str(nearest_node)
 
+    def estimate_edge_water_depth_m(
+        self,
+        edge_data: dict,
+        rain_level: RainLevel,
+        tide_level: Optional[float] = None,
+    ) -> float:
+        """
+        [Nhiệm vụ Thứ Hai - Tuần 2] Ước lượng độ sâu cột nước ngập thực tế (mét) trên đoạn đường:
+        - Nếu cạnh có sẵn số đo 'water_depth_m' thực tế thì ưu tiên sử dụng.
+        - Ngược lại, tính từ độ trũng lòng chảo (sink_depth_m), hệ số mưa (gamma) và triều cường (tide_level).
+        """
+        gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
+        if gamma <= 0.0 and (tide_level is None or tide_level < 1.40) and "water_depth_m" not in edge_data:
+            return 0.0
+
+        if "water_depth_m" in edge_data and edge_data["water_depth_m"] is not None:
+            return max(0.0, float(edge_data["water_depth_m"]))
+
+        sink_depth = float(edge_data.get("sink_depth_m", 0.0))
+        tidal_surge = max(0.0, (tide_level - 1.35) * 0.5) if tide_level else 0.0
+        return round(max(0.0, (sink_depth * 0.25 * gamma) + tidal_surge), 3)
+
+    def is_edge_passable_for_vehicle(
+        self,
+        edge_data: dict,
+        rain_level: RainLevel,
+        vehicle_type: VehicleType = VehicleType.SCOOTER,
+        tide_level: Optional[float] = None,
+    ) -> bool:
+        """
+        [Nhiệm vụ Thứ Hai - Tuần 2] Kiểm tra đoạn đường có an toàn cho phương tiện đi qua không:
+        - Xe tay ga (SCOOTER):   <= 0.15m (15cm)
+        - Xe số (MOTORBIKE):     <= 0.25m (25cm)
+        - Ô tô (CAR):            <= 0.45m (45cm)
+        Trả về True nếu giữ lại cạnh, False nếu phải tỉa bỏ (Prune).
+        """
+        water_depth_m = self.estimate_edge_water_depth_m(edge_data, rain_level, tide_level)
+        return water_depth_m <= vehicle_type.safe_clearance_m
+
+    def get_pruned_graph_view(
+        self,
+        rain_level: RainLevel,
+        vehicle_type: VehicleType = VehicleType.SCOOTER,
+        tide_level: Optional[float] = None,
+    ) -> nx.Graph:
+        """
+        [Nhiệm vụ Thứ Hai - Tuần 2] Tạo đồ thị con (Read-only Subgraph View, O(1) bộ nhớ)
+        đã tỉa bỏ toàn bộ các đoạn đường có mực nước vượt ngưỡng phương tiện.
+        """
+        is_multi = self.graph.is_multigraph()
+
+        if is_multi:
+            def filter_multi_edge(u, v, key):
+                edge_data = self.graph[u][v][key]
+                return self.is_edge_passable_for_vehicle(
+                    edge_data=edge_data,
+                    rain_level=rain_level,
+                    vehicle_type=vehicle_type,
+                    tide_level=tide_level,
+                )
+            return nx.subgraph_view(self.graph, filter_edge=filter_multi_edge)
+        else:
+            def filter_single_edge(u, v):
+                edge_data = self.graph[u][v]
+                return self.is_edge_passable_for_vehicle(
+                    edge_data=edge_data,
+                    rain_level=rain_level,
+                    vehicle_type=vehicle_type,
+                    tide_level=tide_level,
+                )
+            return nx.subgraph_view(self.graph, filter_edge=filter_single_edge)
+
     def _compute_edge_weight(
         self,
         edge_data: dict,
@@ -232,15 +304,17 @@ class FloodAwarePathfinder:
         """
         length = float(edge_data.get("length_m", edge_data.get("length", 100.0)))
         risk = float(edge_data.get("risk_score", 0.0))
-        sink_depth = float(edge_data.get("sink_depth_m", 0.0))
 
         gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
-        if gamma <= 0.0 and (tide_level is None or tide_level < 1.40):
+        if gamma <= 0.0 and (tide_level is None or tide_level < 1.40) and "water_depth_m" not in edge_data:
             return length
 
         # Ước lượng độ sâu cột nước trên đoạn đường (m)
-        tidal_surge = max(0.0, (tide_level - 1.35) * 0.5) if tide_level else 0.0
-        estimated_water_depth_m = max(0.0, (sink_depth * 0.25 * gamma) + tidal_surge)
+        estimated_water_depth_m = self.estimate_edge_water_depth_m(
+            edge_data=edge_data,
+            rain_level=rain_level,
+            tide_level=tide_level,
+        )
 
         # Chỉ phạt thêm hệ số phương tiện khi độ sâu nước vượt ngưỡng gầm xe an toàn
         safe_clearance_m = max(0.10, vehicle_type.safe_clearance_m)
@@ -266,11 +340,14 @@ class FloodAwarePathfinder:
         rain_level: RainLevel = RainLevel.MEDIUM,
         vehicle_type: VehicleType = VehicleType.SCOOTER,
         tide_level: Optional[float] = None,
+        enable_pruning: bool = True,
     ) -> ComputationResult:
         """
         Chạy thuật toán Dijkstra tìm song song 2 tuyến:
-        - shortest_path (P_short): Ngắn nhất về khoảng cách
-        - flood_aware_path (P_safe): An toàn nhất theo mức mưa và loại xe
+        - shortest_path (P_short): Ngắn nhất về khoảng cách trên đồ thị gốc
+        - flood_aware_path (P_safe): Áp dụng Tỉa cạnh (Edge Pruning) theo ngưỡng gầm xe + Trọng số phạt W_e.
+          Nếu tỉa cạnh làm đứt hoàn toàn mọi đường nối (NetworkXNoPath), tự động kích hoạt
+          Nới lỏng an toàn (Safety Relaxation) trên đồ thị gốc.
         """
         start_node = self.find_nearest_node(origin_coords)
         end_node = self.find_nearest_node(dest_coords)
@@ -305,9 +382,29 @@ class FloodAwarePathfinder:
         shortest_node_ids = nx.shortest_path(
             self.graph, source=start_node, target=end_node, weight=shortest_weight
         )
-        flood_node_ids = nx.shortest_path(
-            self.graph, source=start_node, target=end_node, weight=flood_weight
-        )
+
+        pruning_status = "DISABLED"
+        if enable_pruning:
+            pruned_graph = self.get_pruned_graph_view(
+                rain_level=rain_level,
+                vehicle_type=vehicle_type,
+                tide_level=tide_level,
+            )
+            try:
+                flood_node_ids = nx.shortest_path(
+                    pruned_graph, source=start_node, target=end_node, weight=flood_weight
+                )
+                pruning_status = "STRICT_PRUNED"
+            except (nx.NetworkXNoPath, nx.NodeNotFound):
+                # Cơ chế Nới lỏng an toàn (Safety Relaxation): khi mọi nhánh đều vượt ngưỡng gầm xe
+                flood_node_ids = nx.shortest_path(
+                    self.graph, source=start_node, target=end_node, weight=flood_weight
+                )
+                pruning_status = "RELAXED_FALLBACK"
+        else:
+            flood_node_ids = nx.shortest_path(
+                self.graph, source=start_node, target=end_node, weight=flood_weight
+            )
 
         shortest_profile = self._build_path_profile("shortest", shortest_node_ids)
         flood_profile = self._build_path_profile("flood_aware", flood_node_ids)
@@ -337,6 +434,7 @@ class FloodAwarePathfinder:
                 "flood_model": "3D Elevation & Vehicle Clearance Penalty Model",
                 "rain_level_applied": rain_level.value,
                 "vehicle_type_applied": f"{vehicle_type.value} ({int(vehicle_type.safe_clearance_m * 100)}cm)",
+                "pruning_status": pruning_status,
             },
         )
 
