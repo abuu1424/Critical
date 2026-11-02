@@ -1,12 +1,10 @@
 """
 src/api_or_ui/liquid_glass_theme.py
-Hệ thống Giao diện Apple OS Liquid Glass (visionOS / iOS 26 / macOS Tahoe Design System).
-Bao gồm:
-- CSS Glassmorphism đa tầng (blur 28px, saturate 190%, specular rim highlight, spring animation).
-- Hero Header kính nổi kèm trạng thái hệ thống.
-- Khung Chat iMessage / Apple Intelligence đa lượt.
-- Thanh tiến trình Pipeline 7 Bước (7-Step Glass Stepper).
-- Thẻ KPI & So sánh Lộ trình phong cách Apple Weather Widget.
+Hệ thống Giao diện Modern GIS SaaS / Smart City Platform cho FloodAware.
+Tuân thủ thiết kế tối giản, sáng sủa, tập trung vào Bản đồ & Trải nghiệm Tìm đường tránh ngập:
+- Bảng màu chuẩn: Primary Teal (#0F766E), Hover (#115E59), Heading (#102A43), Body (#486581),
+  Background (#F3F6FA), Surface (#FFFFFF), Border (#E2E8F0), Safe (#10B981), Danger (#EF4444).
+- Đảm bảo độ tương phản chữ sắc nét (#102A43) trên mọi chế độ Sáng/Tối của trình duyệt.
 """
 
 import html
@@ -15,258 +13,481 @@ import streamlit as st
 
 from src.api_or_ui.chat_assistant import ChatMessage
 from src.api_or_ui.pipeline_orchestrator import PipelineExecutionTrace
-from src.schemas.pipeline_schemas import ComputationResult, RouteBranch, VehicleType
+from src.schemas.pipeline_schemas import ComputationResult, RainLevel, VehicleType
 
 
 def inject_liquid_glass_css() -> None:
-    """Nhúng toàn bộ hệ thống CSS Apple OS Liquid Glass & Spring Animations vào trang Streamlit."""
+    """Nhúng hệ thống CSS Modern GIS SaaS / Smart City (Light Theme, chống chữ trắng trên nền sáng)."""
     st.markdown(
         """
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
 
         :root {
-            --glass-bg: rgba(255, 255, 255, 0.065);
-            --glass-bg-hover: rgba(255, 255, 255, 0.105);
-            --glass-bg-strong: rgba(15, 23, 42, 0.62);
-            --glass-border: rgba(255, 255, 255, 0.18);
-            --glass-border-bright: rgba(255, 255, 255, 0.36);
-            --glass-shadow: 0 20px 45px -12px rgba(2, 6, 23, 0.65),
-                            inset 0 1px 1px 0 rgba(255, 255, 255, 0.38),
-                            inset 0 -1px 1px 0 rgba(255, 255, 255, 0.06);
-            --apple-spring: cubic-bezier(0.16, 1, 0.3, 1);
-            --accent-blue: #38bdf8;
-            --accent-emerald: #34d399;
-            --accent-rose: #fb7185;
-            --accent-amber: #fbbf24;
-            --text-primary: #f8fafc;
-            --text-secondary: #cbd5e1;
-            --text-muted: #94a3b8;
+            --primary: #0F766E;
+            --primary-hover: #115E59;
+            --primary-light: #F0FDFA;
+            --heading: #102A43;
+            --body-text: #486581;
+            --muted-text: #627D98;
+            --bg-main: #F3F6FA;
+            --surface: #FFFFFF;
+            --border-color: #E2E8F0;
+            --safe: #10B981;
+            --safe-bg: #ECFDF5;
+            --safe-border: #A7F3D0;
+            --danger: #EF4444;
+            --danger-bg: #FEF2F2;
+            --danger-border: #FECACA;
+            --warning: #F59E0B;
+            --info: #3B82F6;
+            --radius-card: 12px;
+            --radius-input: 10px;
+            --shadow-card: 0 1px 3px rgba(16, 42, 67, 0.06), 0 1px 2px rgba(16, 42, 67, 0.04);
+            --font-sans: 'Be Vietnam Pro', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            color-scheme: light !important;
         }
 
-        /* 1. Nền tổng thể Apple Deep Ocean Aurora Mesh */
-        .stApp {
-            background:
-                radial-gradient(circle at 12% 14%, rgba(56, 189, 248, 0.22) 0%, transparent 42%),
-                radial-gradient(circle at 86% 18%, rgba(16, 185, 129, 0.18) 0%, transparent 45%),
-                radial-gradient(circle at 52% 85%, rgba(99, 102, 241, 0.18) 0%, transparent 50%),
-                linear-gradient(145deg, #040914 0%, #0a1428 48%, #07192b 100%) !important;
-            background-attachment: fixed !important;
-            color: var(--text-primary) !important;
-            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif !important;
+        /* 1. Tổng thể nền sáng & Ép màu chữ tối rõ nét ngay cả khi trình duyệt bật Dark Mode */
+        .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+            background-color: var(--bg-main) !important;
+            color: var(--heading) !important;
+            font-family: var(--font-sans) !important;
         }
 
         .block-container {
-            padding-top: 1.4rem !important;
-            padding-bottom: 2.5rem !important;
-            max-width: 1460px !important;
+            padding-top: 0.65rem !important;
+            padding-bottom: 1.5rem !important;
+            padding-left: 1.25rem !important;
+            padding-right: 1.25rem !important;
+            max-width: 1600px !important;
         }
 
         header[data-testid="stHeader"] {
-            background: rgba(4, 9, 20, 0.45) !important;
-            backdrop-filter: blur(18px) saturate(180%) !important;
-            -webkit-backdrop-filter: blur(18px) saturate(180%) !important;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            height: 0px !important;
+            min-height: 0px !important;
+            background: transparent !important;
+            visibility: hidden !important;
         }
 
-        /* 2. Keyframe Animations chuẩn Apple Spring */
-        @keyframes glassFadeInUp {
-            0% {
-                opacity: 0;
-                transform: translateY(18px) scale(0.985);
-            }
-            100% {
-                opacity: 1;
-                transform: translateY(0) scale(1);
-            }
+        /* Ép toàn bộ văn bản mặc định của Streamlit dùng màu đậm #102A43 / #486581 */
+        .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5, .stApp h6 {
+            color: var(--heading) !important;
+            font-family: var(--font-sans) !important;
         }
 
-        @keyframes pulseGlow {
-            0%, 100% {
-                box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.45);
-            }
-            50% {
-                box-shadow: 0 0 0 7px rgba(52, 211, 153, 0);
-            }
+        div[data-testid="stMarkdownContainer"] p,
+        div[data-testid="stMarkdownContainer"] li,
+        div[data-testid="stWidgetLabel"] p,
+        div[data-testid="stWidgetLabel"] label,
+        div[data-testid="stCaptionContainer"] p,
+        div[data-testid="stExpander"] summary p,
+        div[data-testid="stExpander"] summary span {
+            color: var(--heading) !important;
+            font-family: var(--font-sans) !important;
         }
 
-        @keyframes shimmerSweep {
-            0% { transform: translateX(-120%) skewX(-18deg); }
-            100% { transform: translateX(220%) skewX(-18deg); }
+        div[data-testid="stCaptionContainer"] p {
+            color: var(--body-text) !important;
+            font-size: 0.78rem !important;
         }
 
-        /* 3. Lớp Kính Lỏng Chủ Đạo (Liquid Glass Surface) */
-        .liquid-glass-card {
-            position: relative;
-            overflow: hidden;
-            background: linear-gradient(135deg, rgba(255, 255, 255, 0.095) 0%, rgba(255, 255, 255, 0.035) 100%);
-            backdrop-filter: blur(28px) saturate(190%);
-            -webkit-backdrop-filter: blur(28px) saturate(190%);
-            border-radius: 24px;
-            border: 1px solid var(--glass-border);
-            box-shadow: var(--glass-shadow);
-            padding: 1.25rem 1.45rem;
-            margin-bottom: 1rem;
-            animation: glassFadeInUp 0.55s var(--apple-spring) both;
-            transition: transform 0.35s var(--apple-spring),
-                        border-color 0.35s var(--apple-spring),
-                        background 0.35s var(--apple-spring),
-                        box-shadow 0.35s var(--apple-spring);
+        /* 2. Card Container thực sự bao bọc các Widget của Streamlit (st.container(border=True)) */
+        div[data-testid="stVerticalBlockBorderWrapper"] {
+            background-color: var(--surface) !important;
+            border: 1px solid var(--border-color) !important;
+            border-radius: var(--radius-card) !important;
+            box-shadow: var(--shadow-card) !important;
+            padding: 0.95rem 1.05rem !important;
+            margin-bottom: 0.55rem !important;
         }
 
-        .liquid-glass-card::before {
-            content: "";
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            height: 1px;
-            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
-            pointer-events: none;
+        /* 3. Radio Group (Bản đồ 3D | Bản đồ 2D | Mặt cắt Ngập) dạng Segmented Pill hiện đại, chữ đậm rõ ràng */
+        div[role="radiogroup"] {
+            display: flex !important;
+            flex-wrap: wrap !important;
+            gap: 0.38rem !important;
+            background: #F1F5F9 !important;
+            padding: 0.28rem !important;
+            border-radius: 10px !important;
+            border: 1px solid var(--border-color) !important;
         }
 
-        .liquid-glass-card:hover {
-            transform: translateY(-3px) scale(1.004);
-            border-color: var(--glass-border-bright);
-            background: linear-gradient(135deg, rgba(255, 255, 255, 0.125) 0%, rgba(255, 255, 255, 0.05) 100%);
-            box-shadow: 0 26px 55px -12px rgba(2, 6, 23, 0.8),
-                        inset 0 1px 1.5px 0 rgba(255, 255, 255, 0.52);
+        div[role="radiogroup"] > label {
+            background: #FFFFFF !important;
+            border: 1px solid #E2E8F0 !important;
+            border-radius: 8px !important;
+            padding: 0.32rem 0.68rem !important;
+            margin: 0 !important;
+            cursor: pointer !important;
+            transition: all 0.15s ease !important;
+            display: inline-flex !important;
+            align-items: center !important;
         }
 
-        /* 4. Hero Header Kính Nổi */
-        .hero-glass-banner {
-            position: relative;
-            overflow: hidden;
-            background: linear-gradient(125deg, rgba(56, 189, 248, 0.15) 0%, rgba(16, 185, 129, 0.11) 55%, rgba(99, 102, 241, 0.14) 100%);
-            backdrop-filter: blur(32px) saturate(200%);
-            -webkit-backdrop-filter: blur(32px) saturate(200%);
-            border-radius: 28px;
-            border: 1px solid rgba(255, 255, 255, 0.24);
-            box-shadow: var(--glass-shadow);
-            padding: 1.4rem 1.8rem;
-            margin-bottom: 1.25rem;
+        div[role="radiogroup"] > label:hover {
+            border-color: var(--primary) !important;
+            background: var(--primary-light) !important;
+        }
+
+        /* Chữ bên trong từng nút Radio luôn màu đậm #102A43 */
+        div[role="radiogroup"] > label p,
+        div[role="radiogroup"] > label span,
+        div[role="radiogroup"] > label div {
+            color: var(--heading) !important;
+            font-weight: 600 !important;
+            font-size: 0.8rem !important;
+        }
+
+        /* Khi nút Radio được chọn: nền Teal #0F766E hoặc viền Teal nổi bật */
+        div[role="radiogroup"] > label:has(input:checked) {
+            background: var(--primary) !important;
+            border-color: var(--primary) !important;
+            box-shadow: 0 1px 3px rgba(15, 118, 110, 0.25) !important;
+        }
+
+        div[role="radiogroup"] > label:has(input:checked) p,
+        div[role="radiogroup"] > label:has(input:checked) span,
+        div[role="radiogroup"] > label:has(input:checked) div {
+            color: #FFFFFF !important;
+            font-weight: 700 !important;
+        }
+
+        /* Ẩn chấm tròn đỏ mặc định của Streamlit trong Radio pill để giao diện giống Segmented Control chuẩn SaaS */
+        div[role="radiogroup"] > label > div:first-child {
+            display: none !important;
+        }
+
+        /* 4. Checkbox Lớp bản đồ (Mực nước, Tòa nhà, Tuyến đường) — Chữ đậm #102A43 trên nền pill sáng */
+        div[data-testid="stCheckbox"] {
+            background: #F8FAFC !important;
+            border: 1px solid var(--border-color) !important;
+            border-radius: 8px !important;
+            padding: 0.28rem 0.6rem !important;
+        }
+
+        div[data-testid="stCheckbox"] label,
+        div[data-testid="stCheckbox"] label p,
+        div[data-testid="stCheckbox"] label span {
+            color: var(--heading) !important;
+            font-weight: 600 !important;
+            font-size: 0.8rem !important;
+        }
+
+        /* Đổi màu ô tích Checkbox từ đỏ sang Teal #0F766E */
+        div[data-testid="stCheckbox"] span[data-baseweb="checkbox"] > div {
+            border-color: #94A3B8 !important;
+        }
+
+        div[data-testid="stCheckbox"]:has(input:checked) {
+            background: var(--primary-light) !important;
+            border-color: #99F6E4 !important;
+        }
+
+        div[data-testid="stCheckbox"]:has(input:checked) label p {
+            color: var(--primary) !important;
+            font-weight: 700 !important;
+        }
+
+        /* 5. Top Navigation Header (64-72px) */
+        .fa-header {
+            background: var(--surface);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-card);
+            padding: 0.7rem 1.25rem;
+            margin-bottom: 0.85rem;
             display: flex;
             align-items: center;
             justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 1rem;
-            animation: glassFadeInUp 0.5s var(--apple-spring) both;
+            box-shadow: var(--shadow-card);
+            min-height: 64px;
         }
 
-        .hero-title-group h1 {
-            margin: 0 !important;
-            padding: 0 !important;
-            font-size: 1.82rem !important;
-            font-weight: 800 !important;
-            letter-spacing: -0.025em;
-            background: linear-gradient(95deg, #ffffff 0%, #bae6fd 52%, #6ee7b7 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-        }
-
-        .hero-subtitle {
-            margin-top: 0.32rem;
-            font-size: 0.92rem;
-            color: var(--text-secondary);
-            font-weight: 400;
-        }
-
-        .status-pills-row {
+        .fa-brand-group {
             display: flex;
-            flex-wrap: wrap;
-            gap: 0.55rem;
             align-items: center;
+            gap: 0.85rem;
+            flex-wrap: wrap;
         }
 
-        .glass-status-pill {
+        .fa-logo-box {
+            width: 38px;
+            height: 38px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #0F766E 0%, #14B8A6 100%);
             display: inline-flex;
             align-items: center;
-            gap: 0.42rem;
-            padding: 0.38rem 0.85rem;
-            border-radius: 999px;
-            font-size: 0.78rem;
+            justify-content: center;
+            color: #FFFFFF;
+            font-size: 1.2rem;
+            font-weight: 700;
+            box-shadow: 0 2px 6px rgba(15, 118, 110, 0.25);
+        }
+
+        .fa-brand-name {
+            font-size: 1.35rem;
+            font-weight: 700;
+            color: #0F766E;
+            letter-spacing: -0.02em;
+            line-height: 1.1;
+        }
+
+        .fa-brand-divider {
+            width: 1px;
+            height: 22px;
+            background: var(--border-color);
+            margin: 0 0.15rem;
+        }
+
+        .fa-brand-subtitle {
+            font-size: 0.86rem;
+            font-weight: 500;
+            color: var(--body-text);
+        }
+
+        .fa-location-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            font-size: 0.84rem;
             font-weight: 600;
-            color: #f1f5f9;
-            background: rgba(255, 255, 255, 0.09);
-            border: 1px solid rgba(255, 255, 255, 0.22);
-            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
-            backdrop-filter: blur(16px);
+            color: var(--heading);
+            background: #F8FAFC;
+            border: 1px solid var(--border-color);
+            padding: 0.3rem 0.7rem;
+            border-radius: 8px;
         }
 
-        .live-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: #34d399;
-            display: inline-block;
-            animation: pulseGlow 2s infinite;
+        .fa-header-right {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            flex-wrap: wrap;
         }
 
-        /* 5. Thanh Tiến Trình Pipeline 7 Bước (Glass Stepper) */
-        .stepper-container {
-            display: grid;
-            grid-template-columns: repeat(7, minmax(0, 1fr));
-            gap: 0.45rem;
-            margin: 0.65rem 0 1.05rem 0;
+        .fa-nav-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.38rem;
+            padding: 0.42rem 0.8rem;
+            border-radius: 8px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: var(--body-text);
+            background: transparent;
+            border: 1px solid transparent;
         }
 
-        .step-pill {
-            background: rgba(255, 255, 255, 0.055);
-            border: 1px solid rgba(255, 255, 255, 0.14);
-            border-radius: 16px;
-            padding: 0.52rem 0.45rem;
-            text-align: center;
-            transition: all 0.3s var(--apple-spring);
+        .fa-nav-item.active {
+            color: var(--primary);
+            background: var(--primary-light);
+            border-color: #CCFBF1;
         }
 
-        .step-pill.active-step {
-            background: linear-gradient(145deg, rgba(56, 189, 248, 0.22), rgba(16, 185, 129, 0.18));
-            border-color: rgba(56, 189, 248, 0.55);
-            box-shadow: 0 8px 20px -6px rgba(56, 189, 248, 0.35),
-                        inset 0 1px 0 rgba(255, 255, 255, 0.45);
+        .fa-weather-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.38rem;
+            padding: 0.38rem 0.78rem;
+            border-radius: 8px;
+            font-size: 0.81rem;
+            font-weight: 600;
+            color: var(--heading);
+            background: #F8FAFC;
+            border: 1px solid var(--border-color);
         }
 
-        .step-num {
-            font-size: 0.68rem;
+        .saas-section-title {
+            font-size: 1.02rem;
             font-weight: 700;
-            text-transform: uppercase;
-            color: #7dd3fc;
-            letter-spacing: 0.04em;
+            color: var(--heading);
+            margin: 0 0 0.18rem 0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.4rem;
         }
 
-        .step-name {
+        .saas-section-subtitle {
+            font-size: 0.78rem;
+            color: var(--body-text);
+            margin-bottom: 0.65rem;
+        }
+
+        /* 6. Route Suggestion Cards (Ngắn nhất & An toàn) */
+        .route-result-card {
+            border-radius: 11px;
+            padding: 0.85rem 1.0rem;
+            margin-bottom: 0.65rem;
+            transition: all 0.18s ease;
+            position: relative;
+        }
+
+        .route-result-card.shortest {
+            background: #FFFFFF;
+            border: 1px solid #FECACA;
+            border-left: 4px solid var(--danger);
+        }
+
+        .route-result-card.shortest.selected {
+            background: #FEF2F2;
+            border: 1.5px solid var(--danger);
+            border-left: 5px solid var(--danger);
+            box-shadow: 0 2px 8px rgba(239, 68, 68, 0.12);
+        }
+
+        .route-result-card.safe {
+            background: #F0FDF4;
+            border: 1.5px solid var(--safe);
+            border-left: 5px solid var(--safe);
+            box-shadow: 0 2px 8px rgba(16, 185, 129, 0.10);
+        }
+
+        .route-card-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 0.3rem;
+        }
+
+        .route-card-label {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            font-size: 0.84rem;
+            font-weight: 700;
+        }
+
+        .route-recommend-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.22rem;
+            background: var(--primary);
+            color: #FFFFFF;
+            font-size: 0.68rem;
+            font-weight: 600;
+            padding: 0.14rem 0.5rem;
+            border-radius: 999px;
+            margin-left: 0.3rem;
+        }
+
+        .route-time-meta {
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--body-text);
+        }
+
+        .route-distance-big {
+            font-size: 1.45rem;
+            font-weight: 700;
+            color: var(--heading);
+            line-height: 1.2;
+            margin-bottom: 0.4rem;
+        }
+
+        .route-badge-danger {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3rem;
+            background: #FEE2E2;
+            color: #B91C1C;
+            border: 1px solid #FECACA;
             font-size: 0.76rem;
+            font-weight: 600;
+            padding: 0.22rem 0.6rem;
+            border-radius: 6px;
+            margin-bottom: 0.35rem;
+        }
+
+        .route-badge-safe {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3rem;
+            background: #D1FAE5;
+            color: #047857;
+            border: 1px solid #A7F3D0;
+            font-size: 0.76rem;
+            font-weight: 600;
+            padding: 0.22rem 0.6rem;
+            border-radius: 6px;
+            margin-bottom: 0.35rem;
+        }
+
+        .route-meta-detail {
+            font-size: 0.77rem;
+            color: var(--body-text);
+            line-height: 1.45;
+        }
+
+        .route-detour-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 0.76rem;
+            font-weight: 500;
+            color: var(--body-text);
+            background: #F8FAFC;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 0.42rem 0.75rem;
+            margin-top: 0.2rem;
+            margin-bottom: 0.45rem;
+        }
+
+        /* 7. Khung Trợ lý AI nhỏ gọn (Compact AI Assistant Card) */
+        .ai-panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding-bottom: 0.55rem;
+            margin-bottom: 0.55rem;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .ai-title-left {
+            display: flex;
+            align-items: center;
+            gap: 0.45rem;
+            font-size: 0.95rem;
             font-weight: 700;
-            color: #f8fafc;
-            margin-top: 2px;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
+            color: var(--heading);
         }
 
-        .step-time {
-            font-size: 0.68rem;
-            color: #94a3b8;
-            margin-top: 2px;
+        .ai-icon-badge {
+            width: 24px;
+            height: 24px;
+            border-radius: 6px;
+            background: var(--safe);
+            color: #FFFFFF;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.78rem;
         }
 
-        /* 6. Khung Chat Apple iMessage / Apple Intelligence Liquid Glass */
+        .ai-model-tag {
+            font-size: 0.71rem;
+            font-weight: 600;
+            color: #4F46E5;
+            background: #EEF2FF;
+            border: 1px solid #E0E7FF;
+            padding: 0.15rem 0.5rem;
+            border-radius: 999px;
+        }
+
         .chat-viewport {
-            max-height: 410px;
+            max-height: 210px;
             overflow-y: auto;
-            padding: 0.85rem 0.95rem;
-            border-radius: 22px;
-            background: rgba(7, 13, 28, 0.48);
-            border: 1px solid rgba(255, 255, 255, 0.14);
-            box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.35);
-            margin-bottom: 0.75rem;
-            scroll-behavior: smooth;
+            padding: 0.55rem 0.65rem;
+            border-radius: 10px;
+            background: #F8FAFC;
+            border: 1px solid var(--border-color);
+            margin-bottom: 0.55rem;
         }
 
         .chat-row {
             display: flex;
-            margin-bottom: 0.82rem;
-            animation: glassFadeInUp 0.4s var(--apple-spring) both;
+            margin-bottom: 0.55rem;
         }
 
         .chat-row.user {
@@ -278,193 +499,275 @@ def inject_liquid_glass_css() -> None:
         }
 
         .chat-bubble {
-            max-width: 86%;
-            padding: 0.82rem 1.08rem;
-            border-radius: 20px;
-            font-size: 0.92rem;
-            line-height: 1.52;
-            position: relative;
-            backdrop-filter: blur(22px) saturate(180%);
-            -webkit-backdrop-filter: blur(22px) saturate(180%);
+            max-width: 90%;
+            padding: 0.6rem 0.82rem;
+            border-radius: 10px;
+            font-size: 0.81rem;
+            line-height: 1.48;
         }
 
         .chat-bubble.user {
-            background: linear-gradient(135deg, rgba(14, 165, 233, 0.85) 0%, rgba(37, 99, 235, 0.85) 100%);
-            color: #ffffff;
-            border: 1px solid rgba(186, 230, 253, 0.45);
-            border-bottom-right-radius: 6px;
-            box-shadow: 0 10px 24px -6px rgba(14, 165, 233, 0.45),
-                        inset 0 1px 1px rgba(255, 255, 255, 0.45);
+            background: var(--primary);
+            color: #FFFFFF;
+            border-bottom-right-radius: 3px;
         }
 
         .chat-bubble.assistant {
-            background: linear-gradient(135deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.05) 100%);
-            color: #f1f5f9;
-            border: 1px solid rgba(255, 255, 255, 0.22);
-            border-bottom-left-radius: 6px;
-            box-shadow: 0 10px 25px -8px rgba(0, 0, 0, 0.5),
-                        inset 0 1px 1px rgba(255, 255, 255, 0.32);
+            background: #FFFFFF;
+            color: var(--heading);
+            border: 1px solid var(--border-color);
+            border-bottom-left-radius: 3px;
+            box-shadow: 0 1px 2px rgba(16, 42, 67, 0.03);
         }
 
         .chat-meta {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 0.5rem;
-            margin-bottom: 0.35rem;
-            font-size: 0.73rem;
+            gap: 0.4rem;
+            margin-bottom: 0.22rem;
+            font-size: 0.68rem;
             font-weight: 600;
-            color: #93c5fd;
+            color: var(--muted-text);
         }
 
         .chat-route-pill {
-            margin-top: 0.55rem;
-            padding: 0.38rem 0.72rem;
-            border-radius: 12px;
-            background: rgba(16, 185, 129, 0.16);
-            border: 1px solid rgba(52, 211, 153, 0.38);
-            font-size: 0.79rem;
+            margin-top: 0.4rem;
+            padding: 0.28rem 0.55rem;
+            border-radius: 6px;
+            background: var(--safe-bg);
+            border: 1px solid var(--safe-border);
+            font-size: 0.72rem;
             font-weight: 600;
-            color: #a7f3d0;
+            color: #065F46;
         }
 
-        /* 7. Thẻ KPI & Thẻ So sánh Lộ trình kiểu Apple Weather */
-        .kpi-grid {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 0.85rem;
-            margin-bottom: 0.95rem;
+        /* 8. Map Legend Bar & Flood Risk Legend Card */
+        .depth-scale-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: #F8FAFC;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 0.42rem 0.85rem;
+            margin-top: 0.45rem;
+            font-size: 0.76rem;
+            color: var(--heading);
+            flex-wrap: wrap;
+            gap: 0.5rem;
         }
 
-        .kpi-glass-box {
-            background: linear-gradient(145deg, rgba(255, 255, 255, 0.095), rgba(255, 255, 255, 0.035));
-            backdrop-filter: blur(26px) saturate(190%);
-            border: 1px solid rgba(255, 255, 255, 0.20);
-            border-radius: 22px;
-            padding: 1.0rem 1.15rem;
-            box-shadow: var(--glass-shadow);
-            transition: transform 0.3s var(--apple-spring), border-color 0.3s ease;
+        .depth-swatches {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            flex-wrap: wrap;
         }
 
-        .kpi-glass-box:hover {
-            transform: translateY(-4px);
-            border-color: rgba(255, 255, 255, 0.42);
-        }
-
-        .kpi-label {
-            font-size: 0.78rem;
+        .depth-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.25rem;
+            font-size: 0.72rem;
             font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
-            color: var(--text-secondary);
+            padding: 0.14rem 0.48rem;
+            border-radius: 5px;
         }
 
-        .kpi-value {
-            font-size: 1.75rem;
-            font-weight: 800;
-            color: #ffffff;
-            margin: 0.2rem 0;
-            letter-spacing: -0.02em;
+        .risk-tier-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.52rem;
+            margin-top: 0.4rem;
         }
 
-        .kpi-sub {
+        .risk-tier-item {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 0.5rem;
+            padding: 0.42rem 0.55rem;
+            border-radius: 8px;
+            background: #F8FAFC;
+            border: 1px solid #E2E8F0;
+        }
+
+        .risk-tier-left {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.5rem;
+        }
+
+        .risk-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            margin-top: 0.26rem;
+            flex-shrink: 0;
+        }
+
+        .risk-tier-name {
             font-size: 0.8rem;
+            font-weight: 700;
+            color: var(--heading);
+            line-height: 1.2;
+        }
+
+        .risk-tier-desc {
+            font-size: 0.71rem;
+            color: var(--body-text);
+            margin-top: 0.1rem;
+        }
+
+        .risk-tier-threshold {
+            font-size: 0.72rem;
             font-weight: 600;
+            color: var(--heading);
+            white-space: nowrap;
         }
 
-        .route-compare-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 0.9rem;
-            margin-bottom: 1.05rem;
-        }
-
-        .route-card-danger {
-            background: linear-gradient(135deg, rgba(239, 68, 68, 0.16) 0%, rgba(15, 23, 42, 0.55) 100%);
-            border: 1px solid rgba(248, 113, 113, 0.38);
-            border-radius: 22px;
-            padding: 1.0rem 1.2rem;
-            backdrop-filter: blur(24px);
-            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25);
-        }
-
-        .route-card-safe {
-            background: linear-gradient(135deg, rgba(16, 185, 129, 0.18) 0%, rgba(15, 23, 42, 0.55) 100%);
-            border: 1px solid rgba(52, 211, 153, 0.45);
-            border-radius: 22px;
-            padding: 1.0rem 1.2rem;
-            backdrop-filter: blur(24px);
-            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.30);
-        }
-
-        /* 8. Tùy biến Nút bấm, Input & Tabs của Streamlit theo phong cách Kính Lỏng */
-        .stButton > button {
-            border-radius: 16px !important;
-            border: 1px solid rgba(255, 255, 255, 0.24) !important;
-            background: linear-gradient(135deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.04) 100%) !important;
-            color: #f8fafc !important;
+        /* 9. Tinh chỉnh Streamlit Form Controls (Inputs, Selectboxes, Buttons, Expander) */
+        .stTextInput > label, .stSelectbox > label {
+            font-size: 0.78rem !important;
             font-weight: 600 !important;
-            font-size: 0.84rem !important;
-            backdrop-filter: blur(18px) !important;
-            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 6px 16px -4px rgba(0, 0, 0, 0.35) !important;
-            transition: all 0.28s var(--apple-spring) !important;
+            color: var(--heading) !important;
+            margin-bottom: 0.15rem !important;
+        }
+
+        div[data-baseweb="input"] > div,
+        div[data-baseweb="select"] > div {
+            background-color: #FFFFFF !important;
+            border: 1px solid #CBD5E1 !important;
+            border-radius: var(--radius-input) !important;
+            color: var(--heading) !important;
+            font-size: 0.85rem !important;
+            box-shadow: none !important;
+        }
+
+        div[data-baseweb="select"] span,
+        div[data-baseweb="select"] div {
+            color: var(--heading) !important;
+        }
+
+        div[data-baseweb="input"] > div:focus-within,
+        div[data-baseweb="select"] > div:focus-within {
+            border-color: var(--primary) !important;
+            box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.15) !important;
+        }
+
+        input, textarea {
+            color: var(--heading) !important;
+            background-color: transparent !important;
+        }
+
+        input::placeholder, textarea::placeholder {
+            color: #94A3B8 !important;
+        }
+
+        .stButton > button {
+            border-radius: var(--radius-input) !important;
+            border: 1px solid #CBD5E1 !important;
+            background: #FFFFFF !important;
+            color: var(--heading) !important;
+            font-weight: 600 !important;
+            font-size: 0.81rem !important;
+            padding: 0.4rem 0.7rem !important;
+            transition: all 0.15s ease !important;
+            box-shadow: 0 1px 2px rgba(16, 42, 67, 0.04) !important;
+        }
+
+        .stButton > button p, .stButton > button span {
+            color: var(--heading) !important;
         }
 
         .stButton > button:hover {
-            transform: translateY(-2px) scale(1.015) !important;
-            border-color: rgba(56, 189, 248, 0.65) !important;
-            background: linear-gradient(135deg, rgba(56, 189, 248, 0.25) 0%, rgba(16, 185, 129, 0.18) 100%) !important;
-            box-shadow: 0 12px 24px -6px rgba(56, 189, 248, 0.35),
-                        inset 0 1px 1px rgba(255, 255, 255, 0.5) !important;
+            border-color: var(--primary) !important;
+            color: var(--primary) !important;
+            background: var(--primary-light) !important;
+        }
+
+        .stButton > button:hover p, .stButton > button:hover span {
+            color: var(--primary) !important;
         }
 
         .stButton > button[kind="primary"] {
-            background: linear-gradient(135deg, #0ea5e9 0%, #10b981 100%) !important;
-            border: 1px solid rgba(186, 230, 253, 0.55) !important;
-            color: #ffffff !important;
-            font-weight: 700 !important;
-        }
-
-        div[data-testid="stChatInput"] {
-            background: rgba(15, 23, 42, 0.68) !important;
-            border: 1px solid rgba(255, 255, 255, 0.25) !important;
-            border-radius: 20px !important;
-            backdrop-filter: blur(24px) saturate(190%) !important;
-            box-shadow: var(--glass-shadow) !important;
-        }
-
-        div[data-baseweb="select"] > div,
-        div[data-baseweb="input"] > div,
-        textarea {
-            background-color: rgba(15, 23, 42, 0.58) !important;
-            border: 1px solid rgba(255, 255, 255, 0.20) !important;
-            border-radius: 14px !important;
-            color: #f8fafc !important;
-            backdrop-filter: blur(18px) !important;
-        }
-
-        button[data-baseweb="tab"] {
-            border-radius: 14px !important;
-            padding: 0.45rem 1.0rem !important;
-            margin-right: 0.4rem !important;
+            background: var(--primary) !important;
+            border-color: var(--primary) !important;
+            color: #FFFFFF !important;
             font-weight: 600 !important;
-            color: #cbd5e1 !important;
-            background: rgba(255, 255, 255, 0.05) !important;
-            border: 1px solid rgba(255, 255, 255, 0.12) !important;
-            transition: all 0.25s var(--apple-spring) !important;
+            font-size: 0.88rem !important;
+            padding: 0.52rem 1rem !important;
+            box-shadow: 0 2px 5px rgba(15, 118, 110, 0.22) !important;
         }
 
-        button[data-baseweb="tab"][aria-selected="true"] {
-            background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(16, 185, 129, 0.22)) !important;
-            color: #ffffff !important;
-            border-color: rgba(56, 189, 248, 0.6) !important;
-            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4) !important;
+        .stButton > button[kind="primary"] p,
+        .stButton > button[kind="primary"] span {
+            color: #FFFFFF !important;
+        }
+
+        .stButton > button[kind="primary"]:hover {
+            background: var(--primary-hover) !important;
+            border-color: var(--primary-hover) !important;
+            color: #FFFFFF !important;
+        }
+
+        div[data-testid="stExpander"] {
+            background: #FFFFFF !important;
+            border: 1px solid var(--border-color) !important;
+            border-radius: var(--radius-card) !important;
+        }
+
+        div[data-testid="stChatInput"],
+        div[data-testid="stChatInput"] > div {
+            background: #F8FAFC !important;
+            border: 1px solid #CBD5E1 !important;
+            border-radius: 10px !important;
+            color: var(--heading) !important;
+        }
+
+        /* 10. Stepper kỹ thuật (nằm gọn trong mục Thông tin kỹ thuật) */
+        .stepper-container {
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+            gap: 0.4rem;
+            margin: 0.4rem 0 0.75rem 0;
+        }
+
+        .step-pill {
+            background: #F8FAFC;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 0.4rem 0.35rem;
+            text-align: center;
+        }
+
+        .step-pill.active-step {
+            background: var(--primary-light);
+            border-color: #99F6E4;
+        }
+
+        .step-num {
+            font-size: 0.65rem;
+            font-weight: 700;
+            color: var(--primary);
+            text-transform: uppercase;
+        }
+
+        .step-name {
+            font-size: 0.73rem;
+            font-weight: 700;
+            color: var(--heading);
+        }
+
+        .step-time {
+            font-size: 0.66rem;
+            color: var(--body-text);
         }
 
         iframe {
-            border-radius: 20px !important;
-            border: 1px solid rgba(255, 255, 255, 0.20) !important;
-            box-shadow: 0 14px 32px -10px rgba(0, 0, 0, 0.55) !important;
+            border-radius: 10px !important;
+            border: 1px solid var(--border-color) !important;
         }
         </style>
         """,
@@ -472,22 +775,251 @@ def inject_liquid_glass_css() -> None:
     )
 
 
-def render_hero_header() -> None:
-    """Hiển thị thanh tiêu đề kính nổi (Floating Liquid Glass Hero Banner)."""
+def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY) -> None:
+    """
+    Hiển thị Header chuẩn SaaS (Chiều cao 64-72px, nền trắng, border-bottom nhẹ):
+    - Bên trái: Logo FloodAware + Tên thương hiệu + Địa điểm TP. Hồ Chí Minh.
+    - Bên phải: Trạng thái thời tiết + Điều hướng Bản đồ, Dự báo thủy triều, Hướng dẫn.
+    """
+    rain_badge_map = {
+        RainLevel.NONE: ("☀️", "Bình thường (Không mưa)"),
+        RainLevel.LIGHT: ("🌤️", "Mưa nhỏ"),
+        RainLevel.MEDIUM: ("🌦️", "Mưa vừa"),
+        RainLevel.HEAVY: ("🌧️", "Mưa lớn"),
+    }
+    w_icon, w_text = rain_badge_map.get(active_rain, ("🌧️", "Mưa lớn"))
+
+    st.markdown(
+        f"""
+        <div class="fa-header">
+            <div class="fa-brand-group">
+                <div class="fa-logo-box">🌊</div>
+                <div>
+                    <span class="fa-brand-name">FloodAware</span>
+                </div>
+                <div class="fa-brand-divider"></div>
+                <div class="fa-brand-subtitle">Trợ lý AI Tìm Đường Tránh Ngập 3D</div>
+                <div class="fa-location-badge">📍 TP. Hồ Chí Minh (Quận 7, Quận 8 &amp; Nhà Bè)</div>
+            </div>
+            <div class="fa-header-right">
+                <span class="fa-weather-pill">{w_icon} {w_text}</span>
+                <span class="fa-nav-item active">🗺️ Bản đồ</span>
+                <span class="fa-nav-item">📊 Dự báo thủy triều</span>
+                <span class="fa-nav-item">📖 Hướng dẫn</span>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def _format_distance(length_m: float) -> str:
+    """Định dạng khoảng cách sang m hoặc km thân thiện với người dùng phổ thông."""
+    if length_m < 1000:
+        return f"{length_m:.0f} m"
+    return f"{length_m / 1000.0:.2f} km".replace(".", ",")
+
+
+def _estimate_travel_minutes(length_m: float, vehicle: VehicleType) -> int:
+    """Ước tính thời gian di chuyển thực tế (phút) trong nội đô TP.HCM."""
+    speed_m_per_min = {
+        VehicleType.SCOOTER: 330.0,
+        VehicleType.MOTORBIKE: 350.0,
+        VehicleType.CAR: 300.0,
+    }.get(vehicle, 330.0)
+    return max(2, round(length_m / speed_m_per_min))
+
+
+def render_route_results_cards(
+    computation: Optional[ComputationResult],
+    active_vehicle: VehicleType = VehicleType.SCOOTER,
+    selected_route: str = "safe",
+) -> None:
+    """
+    Hiển thị khu vực 5.2 — KẾT QUẢ GỢI Ý TUYẾN ĐƯỜNG gồm 2 Card chuẩn thiết kế:
+    - Card 1: Tuyến ngắn nhất (Màu nhận diện Đỏ, cảnh báo độ sâu ngập & rủi ro cao).
+    - Card 2: Tuyến an toàn (Màu nhận diện Xanh lá, nhãn Khuyến nghị, khoảng cách tăng thêm & mức giảm rủi ro).
+    """
+    if computation is None:
+        st.markdown(
+            """
+            <div style="background:#F8FAFC; border:1px dashed #CBD5E1; border-radius:10px; padding:0.9rem; text-align:center; color:#486581; font-size:0.82rem;">
+                Nhập <b>Điểm đi</b> và <b>Điểm đến</b> rồi nhấn <b>Tìm đường</b> để xem so sánh giữa <b>Tuyến ngắn nhất</b> và <b>Tuyến an toàn</b>.
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        return
+
+    c = computation
+    short_len = c.shortest_path.total_length_m
+    safe_len = c.flood_aware_path.total_length_m
+    short_min = _estimate_travel_minutes(short_len, active_vehicle)
+    safe_min = _estimate_travel_minutes(safe_len, active_vehicle)
+    diff_min = max(1, safe_min - short_min)
+
+    short_risk = c.shortest_path.average_risk_score * 100.0
+    safe_risk = c.flood_aware_path.average_risk_score * 100.0
+    max_sink_cm = max(15.0, c.shortest_path.max_sink_depth_m * 100.0)
+    clearance_cm = active_vehicle.safe_clearance_m * 100.0
+
+    veh_label = {
+        VehicleType.SCOOTER: "xe máy",
+        VehicleType.MOTORBIKE: "xe số",
+        VehicleType.CAR: "ô tô",
+    }.get(active_vehicle, "xe máy")
+
+    short_cls = "route-result-card shortest selected" if selected_route == "shortest" else "route-result-card shortest"
+    safe_cls = "route-result-card safe"
+
+    detour_str = _format_distance(c.distance_overhead_m)
+
+    st.markdown(
+        f"""
+        <div class="{short_cls}">
+            <div class="route-card-top">
+                <span class="route-card-label" style="color: #DC2626;">
+                    🔴 Ngắn nhất <span style="font-weight:500; color:#64748B; font-size:0.75rem;">(P_SHORT)</span>
+                </span>
+                <span class="route-time-meta">🕒 ~{short_min} phút ({veh_label})</span>
+            </div>
+            <div class="route-distance-big">{_format_distance(short_len)}</div>
+            <div>
+                <span class="route-badge-danger">⚠️ Ngập sâu ~{max_sink_cm:.0f} cm</span>
+            </div>
+            <div class="route-meta-detail">
+                Rủi ro ngập TB: <b>{short_risk:.0f}%</b> (Đi qua vùng trũng ~{max_sink_cm:.0f}cm, vượt gầm xe {clearance_cm:.0f}cm)
+            </div>
+        </div>
+
+        <div class="{safe_cls}">
+            <div class="route-card-top">
+                <span class="route-card-label" style="color: #059669;">
+                    🟢 An toàn <span style="font-weight:500; color:#64748B; font-size:0.75rem;">(P_SAFE)</span>
+                    <span class="route-recommend-badge">★ Khuyến nghị</span>
+                </span>
+                <span class="route-time-meta">🕒 ~{safe_min} phút ({veh_label})</span>
+            </div>
+            <div class="route-distance-big">{_format_distance(safe_len)}</div>
+            <div>
+                <span class="route-badge-safe">🛡️ Rủi ro thấp</span>
+            </div>
+            <div class="route-meta-detail">
+                Đi vòng <b>+{detour_str}</b> (+{diff_min} phút) &bull; Giảm <b>{c.risk_reduction_percent:.1f}% rủi ro</b>, chỉ còn {safe_risk:.0f}% (An toàn gầm xe {clearance_cm:.0f}cm)
+            </div>
+        </div>
+
+        <div class="route-detour-footer">
+            <span>↔️ Chênh lệch lộ trình: <b>+{detour_str}</b></span>
+            <span>⏱️ Khoảng <b>+{diff_min} phút</b></span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_glass_kpi_and_comparison(
+    computation: ComputationResult,
+    active_vehicle: VehicleType,
+) -> None:
+    """Hàm tương thích ngược: gọi render_route_results_cards."""
+    render_route_results_cards(computation, active_vehicle)
+
+
+def render_chat_history(messages: List[ChatMessage]) -> None:
+    """Hiển thị lịch sử hội thoại trong khung Trợ lý AI nhỏ gọn, nền sáng hiện đại."""
+    bubbles_html = []
+    for msg in messages:
+        safe_text = html.escape(msg.content).replace("\n", "<br>")
+        while "**" in safe_text:
+            safe_text = safe_text.replace("**", "<b>", 1).replace("**", "</b>", 1)
+
+        if msg.role == "user":
+            bubbles_html.append(
+                f'<div class="chat-row user">'
+                f'<div class="chat-bubble user">'
+                f'<div class="chat-meta" style="color: rgba(255,255,255,0.85);">'
+                f'<span>Bạn</span><span>{msg.timestamp}</span>'
+                f"</div>"
+                f"<div>{safe_text}</div>"
+                f"</div>"
+                f"</div>"
+            )
+        else:
+            summary_html = (
+                f'<div class="chat-route-pill">{html.escape(msg.route_summary)}</div>'
+                if msg.route_summary
+                else ""
+            )
+            bubbles_html.append(
+                f'<div class="chat-row assistant">'
+                f'<div class="chat-bubble assistant">'
+                f'<div class="chat-meta">'
+                f'<span>🤖 FloodAware AI</span><span>{msg.timestamp}</span>'
+                f"</div>"
+                f"<div>{safe_text}</div>"
+                f"{summary_html}"
+                f"</div>"
+                f"</div>"
+            )
+
+    st.markdown(
+        f'<div class="chat-viewport">{"".join(bubbles_html)}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def render_flood_risk_legend_card() -> None:
+    """
+    Hiển thị Bảng phân loại Mức độ rủi ro ngập / Dự báo ngập khu vực (bên phải biểu đồ thủy triều).
+    """
     st.markdown(
         """
-        <div class="hero-glass-banner">
-            <div class="hero-title-group">
-                <h1>🌊 Flood-Aware Route Assistant</h1>
-                <div class="hero-subtitle">
-                    Trợ Lý AI Tìm Đường Tránh Ngập 3D &bull; CSC10014 Tư Duy Tính Toán &bull; Khu vực Quận 7, Quận 8 &amp; Nhà Bè
-                </div>
+        <div style="padding: 0.1rem 0.05rem;">
+            <div class="saas-section-title" style="font-size:0.94rem; margin-bottom:0.45rem;">
+                <span>🌊 Dự báo ngập khu vực (Mức độ rủi ro)</span>
             </div>
-            <div class="status-pills-row">
-                <span class="glass-status-pill"><span class="live-dot"></span> Gemini 3.8 Flash Live</span>
-                <span class="glass-status-pill">🗄️ SQLite 1-N: 8,620 Tuyến đường</span>
-                <span class="glass-status-pill">📐 16,625 Đoạn cắt 50–100m</span>
-                <span class="glass-status-pill">🌊 Trạm Phú An: Bán nhật triều</span>
+            <div class="risk-tier-list">
+                <div class="risk-tier-item">
+                    <div class="risk-tier-left">
+                        <span class="risk-dot" style="background:#EF4444;"></span>
+                        <div>
+                            <div class="risk-tier-name">Nguy cơ cao (Ngập sâu)</div>
+                            <div class="risk-tier-desc">Ngập sâu, không khuyến nghị di chuyển</div>
+                        </div>
+                    </div>
+                    <span class="risk-tier-threshold">&gt; 100 cm</span>
+                </div>
+                <div class="risk-tier-item">
+                    <div class="risk-tier-left">
+                        <span class="risk-dot" style="background:#F59E0B;"></span>
+                        <div>
+                            <div class="risk-tier-name">Nguy cơ trung bình</div>
+                            <div class="risk-tier-desc">Cần cân nhắc, có thể ngập gầm xe</div>
+                        </div>
+                    </div>
+                    <span class="risk-tier-threshold">30 – 100 cm</span>
+                </div>
+                <div class="risk-tier-item">
+                    <div class="risk-tier-left">
+                        <span class="risk-dot" style="background:#EAB308;"></span>
+                        <div>
+                            <div class="risk-tier-name">Nguy cơ thấp (Ngập nhẹ)</div>
+                            <div class="risk-tier-desc">Có thể di chuyển, chú ý quan sát</div>
+                        </div>
+                    </div>
+                    <span class="risk-tier-threshold">10 – 30 cm</span>
+                </div>
+                <div class="risk-tier-item">
+                    <div class="risk-tier-left">
+                        <span class="risk-dot" style="background:#3B82F6;"></span>
+                        <div>
+                            <div class="risk-tier-name">An toàn</div>
+                            <div class="risk-tier-desc">Bình thường, cốt nền đường cao ráo</div>
+                        </div>
+                    </div>
+                    <span class="risk-tier-threshold">&lt; 10 cm</span>
+                </div>
             </div>
         </div>
         """,
@@ -496,7 +1028,7 @@ def render_hero_header() -> None:
 
 
 def render_pipeline_stepper(trace: Optional[PipelineExecutionTrace]) -> None:
-    """Hiển thị Thanh Tiến Trình Pipeline 7 Bước (7-Step Glass Pill Stepper)."""
+    """Hiển thị Thanh Tiến Trình Pipeline 7 Bước (đặt trong khu vực Thông tin kỹ thuật)."""
     t = trace.final_response.execution_time_ms if trace else {}
     has_trace = trace is not None
     has_compute = bool(trace and trace.computation is not None)
@@ -526,108 +1058,3 @@ def render_pipeline_stepper(trace: Optional[PipelineExecutionTrace]) -> None:
         f'<div class="stepper-container">{"".join(pills_html)}</div>',
         unsafe_allow_html=True,
     )
-
-
-def render_chat_history(messages: List[ChatMessage]) -> None:
-    """Hiển thị danh sách tin nhắn hội thoại trong khung kính lỏng Apple iMessage / Apple Intelligence."""
-    bubbles_html = []
-    for msg in messages:
-        safe_text = html.escape(msg.content).replace("\n", "<br>")
-        # Cho phép in đậm kiểu markdown **text**
-        while "**" in safe_text:
-            safe_text = safe_text.replace("**", "<b>", 1).replace("**", "</b>", 1)
-
-        if msg.role == "user":
-            bubbles_html.append(
-                f'<div class="chat-row user">'
-                f'<div class="chat-bubble user">'
-                f'<div class="chat-meta" style="color: rgba(255,255,255,0.82);">'
-                f'<span>👤 Bạn</span><span>{msg.timestamp}</span>'
-                f"</div>"
-                f"<div>{safe_text}</div>"
-                f"</div>"
-                f"</div>"
-            )
-        else:
-            badge_html = html.escape(msg.badge or "🌊 Flood-Aware Assistant")
-            summary_html = (
-                f'<div class="chat-route-pill">{html.escape(msg.route_summary)}</div>'
-                if msg.route_summary
-                else ""
-            )
-            bubbles_html.append(
-                f'<div class="chat-row assistant">'
-                f'<div class="chat-bubble assistant">'
-                f'<div class="chat-meta">'
-                f'<span>🤖 {badge_html}</span><span>{msg.timestamp}</span>'
-                f"</div>"
-                f"<div>{safe_text}</div>"
-                f"{summary_html}"
-                f"</div>"
-                f"</div>"
-            )
-
-    st.markdown(
-        f'<div class="chat-viewport">{"".join(bubbles_html)}</div>',
-        unsafe_allow_html=True,
-    )
-
-
-def render_glass_kpi_and_comparison(
-    computation: ComputationResult,
-    active_vehicle: VehicleType,
-) -> None:
-    """Hiển thị 3 Thẻ KPI Kính Lỏng và 2 Thẻ So sánh Lộ trình phong cách Apple Weather Widget."""
-    c = computation
-    short_len = c.shortest_path.total_length_m
-    safe_len = c.flood_aware_path.total_length_m
-    short_risk = c.shortest_path.average_risk_score * 100.0
-    safe_risk = c.flood_aware_path.average_risk_score * 100.0
-    overhead_min = max(1.0, round(c.distance_overhead_m / 350.0, 1))
-    clearance_cm = active_vehicle.safe_clearance_m * 100.0
-    max_sink_cm = c.shortest_path.max_sink_depth_m * 100.0
-
-    st.markdown(
-        f"""
-        <div class="kpi-grid">
-            <div class="kpi-glass-box">
-                <div class="kpi-label">🔴 Tuyến Ngắn Nhất (P_short)</div>
-                <div class="kpi-value">{short_len:.0f} m</div>
-                <div class="kpi-sub" style="color: #fda4af;">⚠️ Rủi ro ngập TB: {short_risk:.0f}% (Trũng {max_sink_cm:.0f}cm)</div>
-            </div>
-            <div class="kpi-glass-box">
-                <div class="kpi-label">🟢 Tuyến Tránh Ngập (P_safe)</div>
-                <div class="kpi-value">{safe_len:.0f} m</div>
-                <div class="kpi-sub" style="color: #93c5fd;">↗️ Đi vòng +{c.distance_overhead_m:.0f}m (+{c.distance_overhead_percent:.1f}%)</div>
-            </div>
-            <div class="kpi-glass-box">
-                <div class="kpi-label">🛡️ Hiệu Quả Giảm Rủi Ro</div>
-                <div class="kpi-value" style="color: #34d399;">-{c.risk_reduction_percent:.1f}%</div>
-                <div class="kpi-sub" style="color: #6ee7b7;">✅ Rủi ro chỉ còn {safe_risk:.0f}% (An toàn gầm xe {clearance_cm:.0f}cm)</div>
-            </div>
-        </div>
-
-        <div class="route-compare-grid">
-            <div class="route-card-danger">
-                <div style="font-weight: 700; font-size: 0.96rem; color: #fecdd3; margin-bottom: 0.35rem;">
-                    🔴 Tuyến ngắn nhất ({short_len:.0f}m) — Không khuyến nghị khi mưa lớn
-                </div>
-                <div style="font-size: 0.85rem; color: #e2e8f0; line-height: 1.48;">
-                    &bull; <b>Điểm rốn ngập:</b> Đi qua vùng lòng chảo trũng sâu ~<b>{max_sink_cm:.0f}cm</b>.<br>
-                    &bull; <b>Đánh giá phương tiện:</b> Vượt ngưỡng chịu ngập an toàn (<b>{clearance_cm:.0f}cm</b>), nguy cơ ngập ống xả / thủy kích rất cao.
-                </div>
-            </div>
-            <div class="route-card-safe">
-                <div style="font-weight: 700; font-size: 0.96rem; color: #a7f3d0; margin-bottom: 0.35rem;">
-                    🟢 Tuyến tránh ngập ({safe_len:.0f}m) — Khuyên chọn ⭐
-                </div>
-                <div style="font-size: 0.85rem; color: #e2e8f0; line-height: 1.48;">
-                    &bull; <b>Chi phí đánh đổi:</b> Đi xa hơn <b>+{c.distance_overhead_m:.0f}m</b> (chỉ mất thêm ~<b>{overhead_min:.0f} phút</b> di chuyển).<br>
-                    &bull; <b>An toàn phương tiện:</b> Giảm <b>{c.risk_reduction_percent:.1f}% rủi ro</b>, giữ xe trên các đại lộ cốt nền cao ráo.
-                </div>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
