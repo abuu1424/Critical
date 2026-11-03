@@ -9,6 +9,7 @@ Thiết kế theo tiêu chuẩn Modern GIS SaaS / Smart City Platform:
 - `src/api_or_ui/maps.py`: Bản đồ Đô thị 3D PyDeck & Bản đồ Lộ trình 2D Folium kèm điều khiển lớp bản đồ.
 """
 
+import html
 import os
 import subprocess
 import sys
@@ -35,6 +36,7 @@ if __name__ == "__main__":
 
 import streamlit as st
 
+from src.ai.llm_provider import SUPPORTED_MODELS
 from src.api_or_ui.charts import (
     _build_3d_terrain_surface_figure,
     build_flood_hub_forecast_chart,
@@ -56,7 +58,7 @@ from src.api_or_ui.maps import (
     render_default_support_map,
 )
 from src.api_or_ui.pipeline_orchestrator import FloodPipelineOrchestrator
-from src.schemas.pipeline_schemas import RainLevel, VehicleType
+from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, VehicleType
 
 __all__ = [
     "build_ors_elevation_chart",
@@ -88,6 +90,10 @@ def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
         st.session_state["selected_route_highlight"] = "both"
     if "active_map_mode" not in st.session_state:
         st.session_state["active_map_mode"] = "3D"
+    if "ai_model_choice" not in st.session_state:
+        st.session_state["ai_model_choice"] = "auto"
+    if "groq_api_key" not in st.session_state:
+        st.session_state["groq_api_key"] = os.getenv("GROQ_API_KEY", "")
 
     if "last_trace" not in st.session_state:
         initial_trace = orchestrator.run(
@@ -109,7 +115,7 @@ def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
                     "Bạn có thể hỏi về tình hình thời tiết, tuyến đường hoặc các điểm ngập nhé!"
                 ),
                 timestamp=datetime.now().strftime("%H:%M"),
-                badge="Gemini 3.8 Flash",
+                badge="✦ Gemini 3.5 Flash Lite",
                 branch_code="WELCOME",
             )
         ]
@@ -145,12 +151,30 @@ def _run_route_search_from_form(
     synthesized_query = f"{rain_vn}, mình đi {veh_vn} từ {orig_clean} đến {dest_clean} thì đi đường nào an toàn?"
     now_str = datetime.now().strftime("%H:%M")
 
+    # Tối ưu hóa: Khi người dùng submit Form, Điểm đi & Điểm đến đã xác định 100%.
+    # Truyền known_intent để Bước 2 bỏ qua gọi LLM bóc tách, tiết kiệm 50% API calls và tránh 429 quota!
+    form_intent = ExtractedIntent(
+        origin=orig_clean,
+        destination=dest_clean,
+        rain_level=rain_level,
+        vehicle_type=vehicle_type,
+        confidence=1.0,
+        extraction_source="form_direct",
+    )
+
+    active_model = st.session_state.get("ai_model_choice", "auto")
+    groq_k = st.session_state.get("groq_api_key", "").strip() or None
+    is_offline = force_offline or (active_model == "offline")
+
     assistant_msg, new_trace = process_user_chat_turn(
         raw_query=synthesized_query,
         orchestrator=orchestrator,
         override_rain=rain_level,
         override_vehicle=vehicle_type,
-        force_fallback=force_offline,
+        force_fallback=is_offline,
+        model_choice=active_model,
+        known_intent=form_intent,
+        groq_api_key=groq_k,
     )
     if new_trace is not None:
         st.session_state["last_trace"] = new_trace
@@ -181,12 +205,18 @@ def _handle_user_chat_submit(
         ChatMessage(role="user", content=cleaned, timestamp=now_str)
     )
 
+    active_model = st.session_state.get("ai_model_choice", "auto")
+    groq_k = st.session_state.get("groq_api_key", "").strip() or None
+    is_offline = force_offline or (active_model == "offline")
+
     assistant_msg, new_trace = process_user_chat_turn(
         raw_query=cleaned,
         orchestrator=orchestrator,
         override_rain=override_rain,
         override_vehicle=override_vehicle,
-        force_fallback=force_offline,
+        force_fallback=is_offline,
+        model_choice=active_model,
+        groq_api_key=groq_k,
     )
     st.session_state["chat_messages"].append(assistant_msg)
     if new_trace is not None:
@@ -400,18 +430,61 @@ def main() -> None:
         # 5.3. TRỢ LÝ AI (AIChatPanel — Nhỏ gọn, tinh tế, hỗ trợ giải thích)
         # ---------------------------------------------------------------------
         with st.container(border=True):
+            active_m = st.session_state.get("ai_model_choice", "auto")
+            tag_display_map = {
+                "auto": "🔄 Auto-Cascade",
+                "qwen/qwen3.8-27b": "⚡ Groq Qwen 3.8",
+                "openai/gpt-oss-120b": "⚡ Groq GPT-OSS 120B",
+                "llama-3.3-70b-versatile": "⚡ Groq Llama 3.3",
+                "gemini-3.5-flash-lite": "✦ Gemini 3.5 Flash Lite",
+                "gemini-flash-lite-latest": "✦ Gemini Flash Lite",
+                "gemini-3.8-flash": "✦ Gemini 3.8 Flash",
+                "gemini-3.5-flash": "✦ Gemini 3.5 Flash",
+                "offline": "🛡️ Offline Fallback",
+            }
+            active_tag_txt = tag_display_map.get(active_m, active_m)
+
             st.markdown(
-                """
+                f"""
                 <div class="ai-panel-header">
                     <div class="ai-title-left">
                         <span class="ai-icon-badge">💬</span>
                         <span>Trợ lý AI</span>
                     </div>
-                    <span class="ai-model-tag">✦ Gemini 3.8 Flash</span>
+                    <span class="ai-model-tag">{html.escape(active_tag_txt)}</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
+
+            with st.expander("⚙️ Chọn mô hình AI & Cấu hình API", expanded=False):
+                model_keys = list(SUPPORTED_MODELS.keys())
+                c_idx = model_keys.index(active_m) if active_m in model_keys else 0
+                chosen_model = st.selectbox(
+                    "Mô hình AI:",
+                    options=model_keys,
+                    index=c_idx,
+                    format_func=lambda k: SUPPORTED_MODELS[k],
+                    key="ui_ai_model_selector",
+                )
+                if chosen_model != active_m:
+                    st.session_state["ai_model_choice"] = chosen_model
+                    st.rerun()
+
+                groq_input = st.text_input(
+                    "⚡ Groq Cloud API Key (tùy chọn - siêu tốc ~0.3s):",
+                    value=st.session_state.get("groq_api_key", ""),
+                    type="password",
+                    key="ui_groq_api_key_field",
+                    help="Miễn phí 30 RPM, 14.400 req/ngày. Lấy key tại console.groq.com/keys",
+                )
+                if groq_input != st.session_state.get("groq_api_key", ""):
+                    st.session_state["groq_api_key"] = groq_input
+                    st.rerun()
+
+                if groq_input.strip():
+                    st.caption("✅ Đã kích hoạt Groq LPU (~300ms)!")
+                st.caption("💡 Hệ thống tự động chuyển tầng thông minh khi gặp lỗi 429 quota hoặc mất mạng.")
 
             render_chat_history(st.session_state["chat_messages"])
 
