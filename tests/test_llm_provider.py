@@ -22,11 +22,15 @@ from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch
 def test_supported_models_contains_gemini_groq_and_offline():
     assert "auto" in SUPPORTED_MODELS
     assert "gemini-3.5-flash-lite" in SUPPORTED_MODELS
-    assert "llama-3.3-70b-versatile" in SUPPORTED_MODELS
+    assert "qwen/qwen3.8-27b" in SUPPORTED_MODELS
+    assert "openai/gpt-oss-120b" in SUPPORTED_MODELS
     assert "offline" in SUPPORTED_MODELS
 
 
 def test_format_badge():
+    assert "Groq Qwen 3.8" in format_badge("qwen/qwen3.8-27b", 310.0)
+    assert "310ms" in format_badge("qwen/qwen3.8-27b", 310.0)
+    assert "Groq GPT-OSS 120B" in format_badge("openai/gpt-oss-120b", 750.0)
     assert "Groq Llama 3.3 70B" in format_badge("llama-3.3-70b-versatile", 280.0)
     assert "280ms" in format_badge("llama-3.3-70b-versatile", 280.0)
     assert "✦ Gemini 3.5 Flash Lite" in format_badge("gemini-3.5-flash-lite", 850.0)
@@ -89,3 +93,4 @@ def test_chat_turn_conversational_badge_and_reply():
     assert msg.branch_code == "CHAT"
     assert "Flood-Aware Route Assistant" in msg.content
     assert msg.badge is not None
+

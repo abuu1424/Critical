@@ -89,8 +89,8 @@ Luu y:
         if not raw_query or not raw_query.strip():
             return StaticFallbackExtractor.extract(raw_query)
 
-        # Nếu không có API key -> Fallback ngay lập tức (0ms)
-        if not self.api_key and not groq_api_key and not os.getenv("GROQ_API_KEY"):
+        # Nếu không có self.api_key -> Fallback ngay lập tức (0ms)
+        if not self.api_key:
             return StaticFallbackExtractor.extract(raw_query)
 
         active_choice = model_choice or self.model_name or "auto"

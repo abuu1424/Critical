@@ -433,12 +433,13 @@ def main() -> None:
             active_m = st.session_state.get("ai_model_choice", "auto")
             tag_display_map = {
                 "auto": "🔄 Auto-Cascade",
+                "qwen/qwen3.8-27b": "⚡ Groq Qwen 3.8",
+                "openai/gpt-oss-120b": "⚡ Groq GPT-OSS 120B",
+                "llama-3.3-70b-versatile": "⚡ Groq Llama 3.3",
                 "gemini-3.5-flash-lite": "✦ Gemini 3.5 Flash Lite",
                 "gemini-flash-lite-latest": "✦ Gemini Flash Lite",
                 "gemini-3.8-flash": "✦ Gemini 3.8 Flash",
                 "gemini-3.5-flash": "✦ Gemini 3.5 Flash",
-                "llama-3.3-70b-versatile": "⚡ Groq Llama 3.3 70B",
-                "llama-3.1-8b-instant": "⚡ Groq Llama 3.1 8B",
                 "offline": "🛡️ Offline Fallback",
             }
             active_tag_txt = tag_display_map.get(active_m, active_m)

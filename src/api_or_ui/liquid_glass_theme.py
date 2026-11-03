@@ -21,7 +21,7 @@ def inject_liquid_glass_css() -> None:
     st.markdown(
         """
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap');
 
         :root {
             --primary: #0F766E;
@@ -81,10 +81,58 @@ def inject_liquid_glass_css() -> None:
         div[data-testid="stWidgetLabel"] p,
         div[data-testid="stWidgetLabel"] label,
         div[data-testid="stCaptionContainer"] p,
-        div[data-testid="stExpander"] summary p,
-        div[data-testid="stExpander"] summary span {
+        div[data-testid="stExpander"] summary p {
             color: var(--heading) !important;
             font-family: var(--font-sans) !important;
+        }
+
+        /* Bảo vệ biểu tượng Material Icons của Streamlit (chevron expander, nút điều hướng) */
+        [data-testid="stIconMaterial"],
+        .material-symbols-rounded,
+        .material-symbols-outlined,
+        .material-icons,
+        [data-testid="stExpanderToggleIcon"],
+        div[data-testid="stExpander"] summary [data-testid="stIconMaterial"],
+        div[data-testid="stExpander"] summary > span:first-child {
+            font-family: 'Material Symbols Rounded', 'Material Symbols Outlined', 'Material Icons' !important;
+            font-weight: normal !important;
+            font-style: normal !important;
+            font-size: 1.25rem !important;
+            line-height: 1 !important;
+            letter-spacing: normal !important;
+            text-transform: none !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            white-space: nowrap !important;
+            word-wrap: normal !important;
+            direction: ltr !important;
+            font-feature-settings: 'liga' 1 !important;
+            -webkit-font-feature-settings: 'liga' 1 !important;
+            -webkit-font-smoothing: antialiased !important;
+            color: var(--heading) !important;
+        }
+
+        /* Định dạng Expander Streamlit hiện đại, căn lề flex tránh đè chữ */
+        div[data-testid="stExpander"] {
+            border: 1px solid var(--border-color) !important;
+            border-radius: var(--radius-input) !important;
+            background: #FAFCFE !important;
+            margin-bottom: 0.5rem !important;
+            overflow: hidden !important;
+        }
+
+        div[data-testid="stExpander"] summary {
+            padding: 0.45rem 0.75rem !important;
+            cursor: pointer !important;
+        }
+
+        div[data-testid="stExpander"] summary p {
+            color: var(--heading) !important;
+            font-family: var(--font-sans) !important;
+            font-weight: 600 !important;
+            font-size: 0.82rem !important;
+            margin: 0 !important;
         }
 
         div[data-testid="stCaptionContainer"] p {
