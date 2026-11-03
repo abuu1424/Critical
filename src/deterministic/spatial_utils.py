@@ -134,7 +134,7 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
 
 
 class SpatialService:
-    """Cung cấp dịch vụ định vị địa danh 3 tầng (Offline) và khoảng cách hình học."""
+    """Cung cấp dịch vụ định vị địa danh 3 tầng (Offline & Google Maps) và khoảng cách hình học."""
 
     DEFAULT_SQLITE_PATH = "data/processed/flood_route.db"
 
@@ -142,7 +142,34 @@ class SpatialService:
     def geocode(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
         """
         Chuyển tên địa danh/địa chỉ tiếng Việt thành tọa độ GPS (lat, lon).
-        Hỗ trợ địa chỉ có số nhà (VD: '28 đường Phạm Thế Hiển', '14 Lê Văn Linh').
+        Hỗ trợ cả Google Maps Geocoding API (khi có GOOGLE_MAPS_API_KEY)
+        và Bộ định vị ngoại tuyến 3 tầng tất định (Offline Fallback).
+        """
+        if not location_name or not location_name.strip():
+            return None
+
+        # 1. Tra cuu truoc tren bo tu dien noi bo va SQLite (toc do sieu nhanh < 1ms)
+        offline_coords = cls.geocode_offline(location_name)
+        if offline_coords is not None:
+            return offline_coords
+
+        # 2. Neu chua tim thay va co cau hinh Google Maps API Key, goi Google Maps Geocoding
+        gmaps_key = os.environ.get("GOOGLE_MAPS_API_KEY")
+        if gmaps_key:
+            try:
+                from src.database.google_maps_service import GoogleMapsService
+                g_coords = GoogleMapsService.geocode(location_name, api_key=gmaps_key, use_fallback=False)
+                if g_coords is not None:
+                    return g_coords
+            except Exception:
+                pass
+
+        return None
+
+    @classmethod
+    def geocode_offline(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
+        """
+        Bộ định vị ngoại tuyến 3 tầng 100% tất định (Deterministic & Offline).
         """
         if not location_name or not location_name.strip():
             return None
