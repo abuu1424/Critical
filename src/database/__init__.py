@@ -11,11 +11,13 @@ from src.database.db_manager import DatabaseManager, DEFAULT_DB_PATH
 from src.database.tide_lookup import (
     TideScheduleManager,
     TideRecord,
+    TideLookupResult,
     classify_warning_level,
     convert_hon_dau_to_egm2008,
     DEFAULT_TIDE_CSV_PATH,
     HON_DAU_TO_EGM2008_OFFSET,
 )
+from src.database.google_maps_service import GoogleMapsService
 
 __all__ = [
     "OSMNetworkDownloader",
@@ -25,8 +27,10 @@ __all__ = [
     "DEFAULT_DB_PATH",
     "TideScheduleManager",
     "TideRecord",
+    "TideLookupResult",
     "classify_warning_level",
     "convert_hon_dau_to_egm2008",
     "DEFAULT_TIDE_CSV_PATH",
     "HON_DAU_TO_EGM2008_OFFSET",
+    "GoogleMapsService",
 ]

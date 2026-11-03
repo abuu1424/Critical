@@ -22,10 +22,12 @@ from src.database.pipeline_data_builder import run_pipeline
 from src.database.tide_lookup import (
     TideScheduleManager,
     TideRecord,
+    TideLookupResult,
     classify_warning_level,
     convert_hon_dau_to_egm2008,
     HON_DAU_TO_EGM2008_OFFSET,
 )
+from src.database.google_maps_service import GoogleMapsService
 
 
 # =========================================================================
@@ -442,3 +444,83 @@ def test_tide_interpolation_and_daily_peaks(tmp_path):
     assert peaks["max_record"] is not None
     assert peaks["min_record"] is not None
     assert peaks["max_record"]["muc_nuoc_hon_dau"] > peaks["min_record"]["muc_nuoc_hon_dau"]
+
+
+def test_tide_lookup_by_departure_time_ologn(tmp_path):
+    """
+    [Nhiệm vụ Văn Hải]: Kiểm thử hàm tra cứu triều theo giờ xuất phát đạt độ phức tạp O(log N)
+    và công thức quy đổi Geoid EGM2008: Z = H + C (C = -0.18m).
+    """
+    db_file = str(tmp_path / "test_ologn.db")
+    csv_file = str(tmp_path / "tide_ologn.csv")
+
+    mgr = TideScheduleManager(csv_path=csv_file)
+    mgr.ensure_csv_file_exists()
+
+    db_mgr = DatabaseManager(db_path=db_file)
+    db_mgr.init_db()
+    mgr.load_csv_to_sqlite(db_mgr)
+
+    # 1. Tra cứu giờ chẵn: 2026-10-28 17:00:00 (Binary Search O(log N))
+    res_exact = mgr.lookup_tide_by_departure_time_ologn("2026-10-28 17:00:00", db_manager=db_mgr)
+    assert res_exact.complexity == "O(log N)"
+    assert res_exact.is_interpolated is False
+    assert abs(res_exact.muc_nuoc_egm2008 - (res_exact.muc_nuoc_hon_dau - 0.18)) < 0.015
+    assert res_exact.departure_time == "2026-10-28 17:00:00"
+
+    # 2. Tra cứu giờ có phút lẻ: 2026-10-28 17:35:00 (Nội suy giữa 17:00 và 18:00)
+    res_odd = mgr.lookup_tide_by_departure_time_ologn("2026-10-28 17:35:00", db_manager=db_mgr)
+    assert res_odd.is_interpolated is True
+    assert res_odd.floor_record is not None
+    assert res_odd.ceiling_record is not None
+    assert res_odd.floor_record["thoi_diem"] == "2026-10-28 17:00:00"
+    assert res_odd.ceiling_record["thoi_diem"] == "2026-10-28 18:00:00"
+    # Kiểm tra bảo toàn công thức Z = H + C
+    assert abs(res_odd.muc_nuoc_egm2008 - (res_odd.muc_nuoc_hon_dau - 0.18)) < 0.015
+
+    # 3. Tra cứu bằng SQLite B-Tree Index O(log N)
+    db_res = db_mgr.get_tide_by_departure_time_ologn("2026-10-28 17:35:00")
+    assert db_res is not None
+    assert db_res["complexity"] == "O(log N) SQLite B-Tree Index"
+    assert db_res["is_interpolated"] is True
+    assert abs(db_res["muc_nuoc_hon_dau"] - res_odd.muc_nuoc_hon_dau) <= 0.02
+
+    # 4. Kiểm chứng hiệu năng thực nghiệm: Tra cứu 1000 lượt mất dưới 100ms (< 0.1ms/lượt)
+    bench = mgr.benchmark_lookup_performance(n_queries=1000)
+    assert bench["total_queries"] == 1000
+    assert bench["avg_microseconds_per_lookup"] < 100.0  # Dưới 100 microseconds
+    assert bench["sub_millisecond_compliant"] is True
+
+
+def test_google_maps_service_tiles_and_deep_link():
+    """Kiểm thử dịch vụ Google Maps (Tile URLs, Deep Links, Fallback Geocode)."""
+    # 1. Kiểm tra cấu hình lớp bản đồ Google Maps
+    road_layer = GoogleMapsService.get_tile_layer("roadmap")
+    assert "mt1.google.com" in road_layer["tiles"]
+    assert "lyrs=m" in road_layer["tiles"]
+    assert road_layer["attr"] == "Google Maps"
+
+    sat_layer = GoogleMapsService.get_tile_layer("satellite")
+    assert "lyrs=s" in sat_layer["tiles"]
+
+    hybrid_layer = GoogleMapsService.get_tile_layer("hybrid")
+    assert "lyrs=y" in hybrid_layer["tiles"]
+
+    terrain_layer = GoogleMapsService.get_tile_layer("terrain")
+    assert "lyrs=p" in terrain_layer["tiles"]
+
+    # 2. Tạo đường link Google Maps Navigation Deep Link
+    orig = (10.740447, 106.700887)  # Lotte Mart Q7
+    dest = (10.728704, 106.694347)  # RMIT
+    wps = [(10.741249, 106.696083), (10.735000, 106.695000)]
+    deep_link = GoogleMapsService.generate_directions_url(orig, dest, waypoints=wps)
+
+    assert "https://www.google.com/maps/dir/?api=1" in deep_link
+    assert "origin=10.740447,106.700887" in deep_link
+    assert "destination=10.728704,106.694347" in deep_link
+    assert "waypoints=" in deep_link
+
+    # 3. Định vị địa danh với Fallback ngoại tuyến an toàn
+    coords = GoogleMapsService.geocode("Lotte Mart Quận 7", use_fallback=True)
+    assert coords is not None
+    assert abs(coords[0] - 10.740447) < 1e-4

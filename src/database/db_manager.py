@@ -442,6 +442,106 @@ class DatabaseManager:
         finally:
             conn.close()
 
+    def get_tide_by_departure_time_ologn(
+        self,
+        departure_time: str,
+        offset: float = -0.18,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        [Nhiệm vụ Văn Hải]: Tra cứu lịch triều theo giờ xuất phát O(log N) bằng chỉ mục B-Tree
+        idx_tide_schedule_thoi_diem trong SQLite.
+        Nếu xuất phát vào phút lẻ (ví dụ 17:35), thực hiện 2 phép truy vấn B-Tree O(log N)
+        (floor và ceiling) rồi nội suy tuyến tính và áp dụng hằng số bù tĩnh C = -0.18m (Geoid EGM2008).
+        """
+        conn = self.get_connection()
+        try:
+            cursor = conn.cursor()
+            dep_clean = departure_time.strip()
+            if len(dep_clean) == 10:
+                dep_clean += " 00:00:00"
+            elif len(dep_clean) == 16:
+                dep_clean += ":00"
+
+            # 1. Thử khớp chính xác mốc giờ bằng B-Tree Index O(log N)
+            cursor.execute("""
+            SELECT schedule_id, thoi_diem, muc_nuoc_hon_dau, muc_nuoc_egm2008, canh_bao_muc
+            FROM tide_schedule
+            WHERE thoi_diem = ?
+            """, (dep_clean,))
+            row = cursor.fetchone()
+            if row:
+                res = dict(row)
+                res["hang_so_bu_c"] = offset
+                res["is_interpolated"] = False
+                res["complexity"] = "O(log N) SQLite B-Tree Index"
+                return res
+
+            # 2. Nếu là phút lẻ, tìm 2 mốc lân cận nhỏ nhất và lớn nhất qua B-Tree Index O(log N)
+            cursor.execute("""
+            SELECT schedule_id, thoi_diem, muc_nuoc_hon_dau, muc_nuoc_egm2008, canh_bao_muc
+            FROM tide_schedule
+            WHERE thoi_diem <= ?
+            ORDER BY thoi_diem DESC LIMIT 1
+            """, (dep_clean,))
+            row_floor = cursor.fetchone()
+
+            cursor.execute("""
+            SELECT schedule_id, thoi_diem, muc_nuoc_hon_dau, muc_nuoc_egm2008, canh_bao_muc
+            FROM tide_schedule
+            WHERE thoi_diem >= ?
+            ORDER BY thoi_diem ASC LIMIT 1
+            """, (dep_clean,))
+            row_ceil = cursor.fetchone()
+
+            if row_floor and row_ceil:
+                from datetime import datetime
+                t_f = datetime.strptime(row_floor["thoi_diem"], "%Y-%m-%d %H:%M:%S")
+                t_c = datetime.strptime(row_ceil["thoi_diem"], "%Y-%m-%d %H:%M:%S")
+                t_cur = datetime.strptime(dep_clean, "%Y-%m-%d %H:%M:%S")
+                total_s = (t_c - t_f).total_seconds()
+                diff_s = (t_cur - t_f).total_seconds()
+                alpha = max(0.0, min(1.0, diff_s / total_s)) if total_s > 0 else 0.0
+
+                h_hd = round((1.0 - alpha) * float(row_floor["muc_nuoc_hon_dau"]) + alpha * float(row_ceil["muc_nuoc_hon_dau"]), 2)
+                z_egm = round(h_hd + offset, 2)
+
+                def _classify(h: float) -> str:
+                    if h >= 1.70:
+                        return "Trên Báo động III"
+                    if h >= 1.60:
+                        return "Báo động III"
+                    if h >= 1.50:
+                        return "Báo động II"
+                    if h >= 1.40:
+                        return "Báo động I"
+                    return "Bình thường"
+
+                return {
+                    "schedule_id": None,
+                    "thoi_diem": dep_clean,
+                    "muc_nuoc_hon_dau": h_hd,
+                    "muc_nuoc_egm2008": z_egm,
+                    "canh_bao_muc": _classify(h_hd),
+                    "hang_so_bu_c": offset,
+                    "is_interpolated": True,
+                    "complexity": "O(log N) SQLite B-Tree Index",
+                }
+            elif row_floor:
+                res = dict(row_floor)
+                res["hang_so_bu_c"] = offset
+                res["is_interpolated"] = False
+                res["complexity"] = "O(log N) SQLite B-Tree Index"
+                return res
+            elif row_ceil:
+                res = dict(row_ceil)
+                res["hang_so_bu_c"] = offset
+                res["is_interpolated"] = False
+                res["complexity"] = "O(log N) SQLite B-Tree Index"
+                return res
+            return None
+        finally:
+            conn.close()
+
     def load_graph_edges_fast(self, as_tuples: bool = False) -> Tuple[List[Any], float]:
         """
         [Nhiem vu Thu Nam - Van Hai]:

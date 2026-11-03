@@ -17,10 +17,12 @@ Nhiem vu theo docs/HUONG_DAN_THANH_VIEN.md va Agent.md:
    - Tren Bao dong III: H >= 1.70m
 """
 
+import bisect
 import csv
 import math
 import os
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -68,14 +70,50 @@ class TideRecord:
         }
 
 
+@dataclass
+class TideLookupResult:
+    """
+    [Nhiệm vụ Văn Hải]: Kết quả tra cứu lịch triều theo giờ xuất phát với độ phức tạp O(log N).
+    Tuân thủ công thức quy đổi Geoid EGM2008: Z_triều = H_triều + C (C = -0.18m).
+    """
+    departure_time: str
+    muc_nuoc_hon_dau: float        # Mực nước Hòn Dấu tại giờ xuất phát (m)
+    muc_nuoc_egm2008: float        # Mực nước Geoid EGM2008 (Z = H + C) (m)
+    canh_bao_muc: str             # Cấp cảnh báo triều TP.HCM
+    hang_so_bu_c: float = HON_DAU_TO_EGM2008_OFFSET  # C = -0.18m
+    is_interpolated: bool = False  # True nếu xuất phát vào phút lẻ và cần nội suy giữa 2 giờ
+    floor_record: Optional[Dict[str, Any]] = None
+    ceiling_record: Optional[Dict[str, Any]] = None
+    complexity: str = "O(log N)"
+    elapsed_microseconds: float = 0.0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "departure_time": self.departure_time,
+            "muc_nuoc_hon_dau": self.muc_nuoc_hon_dau,
+            "muc_nuoc_egm2008": self.muc_nuoc_egm2008,
+            "canh_bao_muc": self.canh_bao_muc,
+            "hang_so_bu_c": self.hang_so_bu_c,
+            "is_interpolated": self.is_interpolated,
+            "floor_record": self.floor_record,
+            "ceiling_record": self.ceiling_record,
+            "complexity": self.complexity,
+            "elapsed_microseconds": self.elapsed_microseconds,
+        }
+
+
 class TideScheduleManager:
     """
     Quan ly tao du lieu CSV, nap CSDL SQLite va tra cuu lich trieu cuong tram Phu An.
     100% Deterministic - Tuan thu nghiem ngat Agent.md.
+    Ho tro tra cuu toc do cao O(log N) theo gio xuat phat.
     """
 
     def __init__(self, csv_path: str = DEFAULT_TIDE_CSV_PATH):
         self.csv_path = csv_path
+        self._cached_records: Optional[List[TideRecord]] = None
+        self._cached_timestamps: Optional[List[str]] = None
+        self._cached_datetimes: Optional[List[datetime]] = None
 
     @staticmethod
     def generate_synthetic_phuan_tide_records(
@@ -174,70 +212,217 @@ class TideScheduleManager:
         inserted_count = db_manager.insert_tide_schedule_batch(records)
         return inserted_count
 
-    @staticmethod
+    def _ensure_cache_loaded(self, db_manager: Optional[Any] = None) -> None:
+        """
+        Nap danh sach ban ghi da sap xep theo thoi gian vao RAM 1 lan duy nhat de phuc vu
+        thuat toan Binary Search O(log N) voi do tre cuc nho (< 0.01ms / 10 microseconds).
+        """
+        if self._cached_records is not None and self._cached_timestamps is not None and self._cached_datetimes is not None:
+            return
+
+        records_list: List[TideRecord] = []
+        if db_manager is not None:
+            try:
+                conn = db_manager.get_connection()
+                try:
+                    cursor = conn.cursor()
+                    cursor.execute("""
+                    SELECT thoi_diem, muc_nuoc_hon_dau, muc_nuoc_egm2008, canh_bao_muc
+                    FROM tide_schedule
+                    ORDER BY thoi_diem ASC
+                    """)
+                    for row in cursor.fetchall():
+                        records_list.append(TideRecord(
+                            thoi_diem=row["thoi_diem"],
+                            muc_nuoc_hon_dau=float(row["muc_nuoc_hon_dau"]),
+                            muc_nuoc_egm2008=float(row["muc_nuoc_egm2008"]),
+                            canh_bao_muc=row["canh_bao_muc"],
+                        ))
+                finally:
+                    conn.close()
+            except Exception:
+                records_list = []
+
+        if not records_list:
+            raw_dicts = self.read_csv_records()
+            for r in raw_dicts:
+                records_list.append(TideRecord(
+                    thoi_diem=r["thoi_diem"],
+                    muc_nuoc_hon_dau=float(r["muc_nuoc_hon_dau"]),
+                    muc_nuoc_egm2008=float(r["muc_nuoc_egm2008"]),
+                    canh_bao_muc=r["canh_bao_muc"],
+                ))
+
+        records_list.sort(key=lambda r: r.thoi_diem)
+        self._cached_records = records_list
+        self._cached_timestamps = [r.thoi_diem for r in records_list]
+        self._cached_datetimes = [datetime.strptime(r.thoi_diem, "%Y-%m-%d %H:%M:%S") for r in records_list]
+
+    def lookup_tide_by_departure_time_ologn(
+        self,
+        departure_time: Union[str, datetime],
+        db_manager: Optional[Any] = None,
+        offset: float = HON_DAU_TO_EGM2008_OFFSET,
+    ) -> TideLookupResult:
+        """
+        [Nhiệm vụ Văn Hải]: Lập trình hàm tra cứu triều theo giờ xuất phát đạt độ phức tạp O(log N)
+        bằng thuật toán Tìm kiếm Nhị phân (Binary Search / bisect) trên chuỗi thời gian đã sắp xếp,
+        kết hợp nội suy tuyến tính giữa 2 giờ và áp dụng hằng số bù tĩnh C:
+            Z_triều = H_triều + C  (với C = -0.18m để quy đổi về hệ Geoid EGM2008 của mô hình DEM).
+        """
+        start_perf = time.perf_counter()
+        self._ensure_cache_loaded(db_manager=db_manager)
+        records = self._cached_records or []
+        timestamps = self._cached_timestamps or []
+        dts = self._cached_datetimes or []
+        n = len(timestamps)
+
+        if n == 0:
+            raise ValueError("Dữ liệu lịch triều rỗng, không thể tra cứu.")
+
+        # Định dạng thời điểm xuất phát chuẩn YYYY-MM-DD HH:MM:SS
+        if isinstance(departure_time, datetime):
+            dep_dt = departure_time
+            dep_str = dep_dt.strftime("%Y-%m-%d %H:%M:%S")
+        else:
+            dep_str = departure_time.strip()
+            if len(dep_str) == 10:  # YYYY-MM-DD
+                dep_str += " 00:00:00"
+            elif len(dep_str) == 16:  # YYYY-MM-DD HH:MM
+                dep_str += ":00"
+            try:
+                dep_dt = datetime.strptime(dep_str, "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                dep_dt = datetime.strptime(dep_str[:10], "%Y-%m-%d")
+
+        # -------------------------------------------------------------
+        # THUẬT TOÁN BINARY SEARCH O(log N)
+        # -------------------------------------------------------------
+        idx = bisect.bisect_left(timestamps, dep_str)
+
+        # Trường hợp 1: Khớp chính xác mốc giờ có sẵn trong lịch triều
+        if idx < n and timestamps[idx] == dep_str:
+            rec = records[idx]
+            h_hd = rec.muc_nuoc_hon_dau
+            z_egm = convert_hon_dau_to_egm2008(h_hd, offset=offset)
+            elapsed_us = (time.perf_counter() - start_perf) * 1_000_000.0
+            return TideLookupResult(
+                departure_time=dep_str,
+                muc_nuoc_hon_dau=h_hd,
+                muc_nuoc_egm2008=z_egm,
+                canh_bao_muc=classify_warning_level(h_hd),
+                hang_so_bu_c=offset,
+                is_interpolated=False,
+                floor_record=rec.to_dict(),
+                ceiling_record=rec.to_dict(),
+                complexity="O(log N)",
+                elapsed_microseconds=round(elapsed_us, 2),
+            )
+
+        # Trường hợp 2: Nằm ngoài biên (trước điểm bắt đầu hoặc sau điểm kết thúc)
+        if idx == 0:
+            rec = records[0]
+            elapsed_us = (time.perf_counter() - start_perf) * 1_000_000.0
+            return TideLookupResult(
+                departure_time=dep_str,
+                muc_nuoc_hon_dau=rec.muc_nuoc_hon_dau,
+                muc_nuoc_egm2008=convert_hon_dau_to_egm2008(rec.muc_nuoc_hon_dau, offset=offset),
+                canh_bao_muc=rec.canh_bao_muc,
+                hang_so_bu_c=offset,
+                is_interpolated=False,
+                floor_record=rec.to_dict(),
+                ceiling_record=rec.to_dict(),
+                complexity="O(log N)",
+                elapsed_microseconds=round(elapsed_us, 2),
+            )
+        if idx >= n:
+            rec = records[-1]
+            elapsed_us = (time.perf_counter() - start_perf) * 1_000_000.0
+            return TideLookupResult(
+                departure_time=dep_str,
+                muc_nuoc_hon_dau=rec.muc_nuoc_hon_dau,
+                muc_nuoc_egm2008=convert_hon_dau_to_egm2008(rec.muc_nuoc_hon_dau, offset=offset),
+                canh_bao_muc=rec.canh_bao_muc,
+                hang_so_bu_c=offset,
+                is_interpolated=False,
+                floor_record=rec.to_dict(),
+                ceiling_record=rec.to_dict(),
+                complexity="O(log N)",
+                elapsed_microseconds=round(elapsed_us, 2),
+            )
+
+        # Trường hợp 3: Nằm giữa 2 mốc giờ liên tiếp [idx-1, idx] (có phút lẻ ví dụ 17:35)
+        # Thực hiện nội suy tuyến tính O(1) giữa 2 mốc tìm được trong O(log N)
+        r_floor = records[idx - 1]
+        r_ceil = records[idx]
+        t_floor = dts[idx - 1]
+        t_ceil = dts[idx]
+
+        total_sec = (t_ceil - t_floor).total_seconds()
+        delta_sec = (dep_dt - t_floor).total_seconds()
+        alpha = max(0.0, min(1.0, delta_sec / total_sec)) if total_sec > 0 else 0.0
+
+        interp_hd = round((1.0 - alpha) * r_floor.muc_nuoc_hon_dau + alpha * r_ceil.muc_nuoc_hon_dau, 2)
+        # Công thức bù tĩnh Z = H + C
+        z_egm = convert_hon_dau_to_egm2008(interp_hd, offset=offset)
+        warning_level = classify_warning_level(interp_hd)
+        elapsed_us = (time.perf_counter() - start_perf) * 1_000_000.0
+
+        return TideLookupResult(
+            departure_time=dep_str,
+            muc_nuoc_hon_dau=interp_hd,
+            muc_nuoc_egm2008=z_egm,
+            canh_bao_muc=warning_level,
+            hang_so_bu_c=offset,
+            is_interpolated=True,
+            floor_record=r_floor.to_dict(),
+            ceiling_record=r_ceil.to_dict(),
+            complexity="O(log N)",
+            elapsed_microseconds=round(elapsed_us, 2),
+        )
+
+    def benchmark_lookup_performance(self, n_queries: int = 2000) -> Dict[str, Any]:
+        """
+        Đo đạc kiểm chứng thực nghiệm độ phức tạp O(log N) và tốc độ tra cứu siêu tốc.
+        """
+        self._ensure_cache_loaded()
+        import random
+        test_samples = [
+            f"2026-10-{random.randint(20, 31):02d} {random.randint(0, 23):02d}:{random.randint(0, 59):02d}:00"
+            for _ in range(n_queries)
+        ]
+
+        t0 = time.perf_counter()
+        for ts in test_samples:
+            _ = self.lookup_tide_by_departure_time_ologn(ts)
+        total_time_ms = (time.perf_counter() - t0) * 1000.0
+        avg_us = (total_time_ms / n_queries) * 1000.0
+
+        return {
+            "total_queries": n_queries,
+            "total_time_ms": round(total_time_ms, 3),
+            "avg_microseconds_per_lookup": round(avg_us, 2),
+            "complexity": "O(log N)",
+            "sub_millisecond_compliant": avg_us < 100.0,
+        }
+
+    @classmethod
     def get_water_level_at(
+        cls,
         target_time: Union[str, datetime],
         db_manager: Any
     ) -> Optional[TideRecord]:
         """
-        Tra cuu muc nuoc tram Phu An tai mot thoi diem bat ky.
-        Neu thoi diem co phut le (vi du 17:35), tu dong tim moc gio gan nhat hoac noi suy giua 2 gio.
+        Tra cuu muc nuoc tram Phu An tai mot thoi diem bat ky bang thuat toan O(log N).
         """
-        if isinstance(target_time, datetime):
-            target_dt = target_time
-            time_str = target_dt.strftime("%Y-%m-%d %H:%M:%S")
-        else:
-            time_str = target_time.strip()
-            # Xu ly cac dinh dang gio pho bien
-            if len(time_str) == 16:  # YYYY-MM-DD HH:MM
-                time_str += ":00"
-            try:
-                target_dt = datetime.strptime(time_str, "%Y-%m-%d %H:%M:%S")
-            except ValueError:
-                target_dt = datetime.strptime(time_str[:10], "%Y-%m-%d")
-
-        # 1. Thu tim moc gio chinh xac
-        row = db_manager.get_tide_at_time(time_str)
-        if row:
-            return TideRecord(
-                thoi_diem=row["thoi_diem"],
-                muc_nuoc_hon_dau=float(row["muc_nuoc_hon_dau"]),
-                muc_nuoc_egm2008=float(row["muc_nuoc_egm2008"]),
-                canh_bao_muc=row.get("canh_bao_muc", classify_warning_level(float(row["muc_nuoc_hon_dau"]))),
-            )
-
-        # 2. Neu khong co gio chinh xac (phut le), lam tron ve moc gio gan nhat
-        hour_start = target_dt.replace(minute=0, second=0)
-        hour_next = hour_start + timedelta(hours=1)
-        r_start = db_manager.get_tide_at_time(hour_start.strftime("%Y-%m-%d %H:%M:%S"))
-        r_next = db_manager.get_tide_at_time(hour_next.strftime("%Y-%m-%d %H:%M:%S"))
-
-        if r_start and r_next:
-            frac = target_dt.minute / 60.0
-            interp_hd = round(float(r_start["muc_nuoc_hon_dau"]) * (1.0 - frac) + float(r_next["muc_nuoc_hon_dau"]) * frac, 2)
-            interp_egm = convert_hon_dau_to_egm2008(interp_hd)
-            return TideRecord(
-                thoi_diem=time_str,
-                muc_nuoc_hon_dau=interp_hd,
-                muc_nuoc_egm2008=interp_egm,
-                canh_bao_muc=classify_warning_level(interp_hd),
-            )
-        elif r_start:
-            return TideRecord(
-                thoi_diem=r_start["thoi_diem"],
-                muc_nuoc_hon_dau=float(r_start["muc_nuoc_hon_dau"]),
-                muc_nuoc_egm2008=float(r_start["muc_nuoc_egm2008"]),
-                canh_bao_muc=r_start.get("canh_bao_muc", classify_warning_level(float(r_start["muc_nuoc_hon_dau"]))),
-            )
-        elif r_next:
-            return TideRecord(
-                thoi_diem=r_next["thoi_diem"],
-                muc_nuoc_hon_dau=float(r_next["muc_nuoc_hon_dau"]),
-                muc_nuoc_egm2008=float(r_next["muc_nuoc_egm2008"]),
-                canh_bao_muc=r_next.get("canh_bao_muc", classify_warning_level(float(r_next["muc_nuoc_hon_dau"]))),
-            )
-
-        return None
+        mgr = cls()
+        res = mgr.lookup_tide_by_departure_time_ologn(target_time, db_manager=db_manager)
+        return TideRecord(
+            thoi_diem=res.departure_time,
+            muc_nuoc_hon_dau=res.muc_nuoc_hon_dau,
+            muc_nuoc_egm2008=res.muc_nuoc_egm2008,
+            canh_bao_muc=res.canh_bao_muc,
+        )
 
     @staticmethod
     def get_daily_peaks(
@@ -279,3 +464,4 @@ class TideScheduleManager:
             },
             "total_records": len(day_records),
         }
+
