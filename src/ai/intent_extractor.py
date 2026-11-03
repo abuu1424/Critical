@@ -1,40 +1,40 @@
 """
 src/ai/intent_extractor.py
-Module boc tach thuc the bang Gemini 3.8 Flash (JSON Mode).
-Tuan thu chat che Hard Constraints cua Agent.md:
-- Chi boc tach thuc the tai Buoc 2 (UNDERSTAND), tuyet doi khong tim duong tai day.
-- Co timeout toi da 5s va tu dong fallback sang StaticFallbackExtractor khi loi/mat mang.
-Thanh vien phu trach: Phan Dinh Quoc (AI, Schemas & QA)
+Module bóc tách thực thể bằng Multi-Model AI (Gemini Flash Lite, Groq Llama 3.3, Auto-Cascade).
+Tuân thủ chặt chẽ Hard Constraints của Agent.md:
+- Chỉ bóc tách thực thể tại Bước 2 (UNDERSTAND), tuyệt đối không tìm đường tại đây.
+- Có timeout và tự động fallback sang StaticFallbackExtractor khi lỗi/mất mạng.
+Thành viên phụ trách: Phan Đình Quốc (AI, Schemas & QA)
 """
 
-import os
 import json
 import logging
-from typing import Optional, Any
+import os
+from typing import Any, Optional
 from dotenv import load_dotenv
 
+from src.ai.fallback_rules import StaticFallbackExtractor
+from src.ai.llm_provider import execute_llm_request
 from src.schemas.pipeline_schemas import (
     ExtractedIntent,
     RainLevel,
-    VehicleType
+    VehicleType,
 )
-from src.ai.fallback_rules import StaticFallbackExtractor
 
-# Cau hinh logging co ban
+# Cấu hình logging cơ bản
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Tai bien moi truong tu .env
+# Tải biến môi trường từ .env
 load_dotenv()
-
 
 _UNSET = object()
 
 
 class GeminiIntentExtractor:
     """
-    Boc tach thuc the su dung Gemini 3.8 Flash voi co che Structured Output JSON.
-    Tu dong Fallback xuong Rule-based khi gap su co mang hoac het quota.
+    Bóc tách thực thể sử dụng Gemini & Groq AI với cơ chế Structured Output JSON & Auto-Cascade.
+    Tự động Fallback xuống Rule-based khi gặp sự cố mạng hoặc hết quota.
     """
 
     SYSTEM_PROMPT = """
@@ -70,63 +70,55 @@ Luu y:
     def __init__(self, api_key: Any = _UNSET, model_name: Optional[str] = None):
         load_dotenv(override=True)
         self.api_key = os.getenv("GEMINI_API_KEY") if api_key is _UNSET else api_key
-        self.display_model_name = os.getenv("GEMINI_DISPLAY_MODEL", "Gemini 3.8 Flash")
-        self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
-        # Ánh xạ endpoint tối ưu tốc độ cho Google AI Studio: dùng flash-lite phản hồi siêu tốc (<1.5s)
-        if "3.8" in str(self.model_name).lower():
-            self.api_endpoint = os.getenv("GEMINI_API_ENDPOINT", "gemini-3.5-flash-lite")
-        else:
-            self.api_endpoint = self.model_name
+        self.display_model_name = os.getenv("GEMINI_DISPLAY_MODEL", "Gemini 3.5 Flash Lite")
+        self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        self.api_endpoint = os.getenv("GEMINI_API_ENDPOINT", "gemini-3.5-flash-lite")
         self.model = None
-        self._init_gemini()
 
-    def _init_gemini(self):
-        """Khoi tao Google Generative AI SDK voi REST transport de tranh loi chan mang/gRPC."""
-        if not self.api_key:
-            logger.warning("[AI] GEMINI_API_KEY khong tim thay trong moi truong. Se su dung Fallback Rules.")
-            return
-
-        try:
-            import google.generativeai as genai
-            genai.configure(api_key=self.api_key, transport="rest")
-            self.model = genai.GenerativeModel(
-                model_name=self.api_endpoint,
-                system_instruction=self.SYSTEM_PROMPT,
-                generation_config={"response_mime_type": "application/json"}
-            )
-            logger.info(f"[AI] Da khoi tao thanh cong {self.display_model_name} (API endpoint: {self.api_endpoint})")
-        except Exception as e:
-            logger.warning(f"[AI] Khong the khoi tao Gemini SDK: {e}. Se su dung Fallback Rules.")
-            self.model = None
-
-    def extract_intent(self, raw_query: str, timeout: float = 15.0) -> ExtractedIntent:
+    def extract_intent(
+        self,
+        raw_query: str,
+        timeout: float = 15.0,
+        model_choice: Optional[str] = None,
+        groq_api_key: Optional[str] = None,
+    ) -> ExtractedIntent:
         """
-        Boc tach cau hoi. Uu tien Gemini AI, neu loi hoac vuot qua timeout thi tu dong Fallback ve Regex.
+        Bóc tách câu hỏi. Ưu tiên Multi-Model AI (Gemini/Groq với Auto-Cascade),
+        nếu lỗi hoặc hết quota thì tự động Fallback về Regex.
         """
         if not raw_query or not raw_query.strip():
             return StaticFallbackExtractor.extract(raw_query)
 
-        # Neu khong co SDK hoac model chua khoi tao -> Fallback ngay
-        if not self.model:
+        # Nếu không có API key -> Fallback ngay lập tức (0ms)
+        if not self.api_key and not groq_api_key and not os.getenv("GROQ_API_KEY"):
             return StaticFallbackExtractor.extract(raw_query)
 
-        try:
-            # Goi API voi request options timeout
-            response = self.model.generate_content(
-                raw_query,
-                request_options={"timeout": timeout}
-            )
-            
-            # Parse ket qua JSON
-            data = json.loads(response.text.strip())
+        active_choice = model_choice or self.model_name or "auto"
 
-            # Ep kieu RainLevel va VehicleType an toan
-            rain_str = data.get("rain_level", "medium").lower()
+        try:
+            res = execute_llm_request(
+                prompt=raw_query,
+                system_prompt=self.SYSTEM_PROMPT,
+                json_mode=True,
+                model_choice=active_choice,
+                gemini_api_key=self.api_key,
+                groq_api_key=groq_api_key,
+                timeout=timeout,
+            )
+
+            if res.is_fallback or not res.json_data:
+                logger.warning("[AI Extractor] LLM không trả về JSON hợp lệ. Đang chuyển sang Fallback tĩnh...")
+                return StaticFallbackExtractor.extract(raw_query)
+
+            data = res.json_data
+
+            # Ép kiểu RainLevel và VehicleType an toàn
+            rain_str = str(data.get("rain_level", "medium")).lower()
             rain_val = RainLevel.MEDIUM
             if rain_str in [r.value for r in RainLevel]:
                 rain_val = RainLevel(rain_str)
 
-            vehicle_str = data.get("vehicle_type", "scooter").lower()
+            vehicle_str = str(data.get("vehicle_type", "scooter")).lower()
             vehicle_val = VehicleType.SCOOTER
             if vehicle_str in [v.value for v in VehicleType]:
                 vehicle_val = VehicleType(vehicle_str)
@@ -136,7 +128,7 @@ Luu y:
             destination = data.get("destination") or fallback_intent.destination
             is_report = bool(data.get("is_community_report", False))
 
-            # Nếu người dùng đã cung cấp cả Điểm đi và Điểm đến hoặc hỏi đường thì luôn ưu tiên tìm đường
+            # Nếu người dùng đã cung cấp cả Điểm đi và Điểm đến thì luôn ưu tiên tìm đường
             if (origin and destination) or not fallback_intent.is_community_report:
                 if origin and destination:
                     is_report = False
@@ -154,20 +146,33 @@ Luu y:
                 report_location=data.get("report_location"),
                 report_flood_status=data.get("report_flood_status"),
                 confidence=0.95,
-                extraction_source="llm"
+                extraction_source="llm",
             )
 
         except Exception as e:
-            logger.warning(f"[AI] Lỗi khi gọi Gemini AI ({type(e).__name__}: {e}). Đang tự động chuyển sang Fallback tĩnh...")
+            logger.warning(
+                f"[AI] Lỗi khi gọi AI ({type(e).__name__}: {e}). Đang tự động chuyển sang Fallback tĩnh..."
+            )
             return StaticFallbackExtractor.extract(raw_query)
 
-    def extract(self, raw_query: str, force_fallback: bool = False, timeout: float = 15.0) -> ExtractedIntent:
+    def extract(
+        self,
+        raw_query: str,
+        force_fallback: bool = False,
+        timeout: float = 15.0,
+        model_choice: Optional[str] = None,
+        groq_api_key: Optional[str] = None,
+    ) -> ExtractedIntent:
         """Alias tương thích cho Pipeline Orchestrator."""
         if force_fallback:
             return StaticFallbackExtractor.extract(raw_query)
-        return self.extract_intent(raw_query, timeout=timeout)
+        return self.extract_intent(
+            raw_query,
+            timeout=timeout,
+            model_choice=model_choice,
+            groq_api_key=groq_api_key,
+        )
 
 
 # Alias backward-compatible cho pipeline_orchestrator
 IntentExtractor = GeminiIntentExtractor
-

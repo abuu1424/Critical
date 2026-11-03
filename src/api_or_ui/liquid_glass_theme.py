@@ -475,6 +475,18 @@ def inject_liquid_glass_css() -> None:
             border-radius: 999px;
         }
 
+        .chat-badge-pill {
+            font-size: 0.65rem;
+            font-weight: 600;
+            color: #0F766E;
+            background: #E6FFFA;
+            border: 1px solid #B2F5EA;
+            padding: 0.1rem 0.4rem;
+            border-radius: 999px;
+            margin-left: 0.35rem;
+            display: inline-block;
+        }
+
         .chat-viewport {
             max-height: 210px;
             overflow-y: auto;
@@ -951,11 +963,16 @@ def render_chat_history(messages: List[ChatMessage]) -> None:
                 if msg.route_summary
                 else ""
             )
+            badge_html = (
+                f'<span class="chat-badge-pill">{html.escape(msg.badge)}</span>'
+                if msg.badge
+                else ""
+            )
             bubbles_html.append(
                 f'<div class="chat-row assistant">'
                 f'<div class="chat-bubble assistant">'
                 f'<div class="chat-meta">'
-                f'<span>🤖 FloodAware AI</span><span>{msg.timestamp}</span>'
+                f'<span>🤖 FloodAware AI</span>{badge_html}<span>{msg.timestamp}</span>'
                 f"</div>"
                 f"<div>{safe_text}</div>"
                 f"{summary_html}"
