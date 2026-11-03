@@ -50,3 +50,5 @@ data/processed/*.graphml
 
 # Mac OS metadata
 .DS_Store
+data/runtime/
+data/runtime/
