@@ -1,12 +1,13 @@
 """
 src/api_or_ui/chat_assistant.py
 Bộ trợ lý hội thoại đa lượt (Multi-turn Chat Assistant) cho giao diện Web Apple Liquid Glass.
-Hỗ trợ:
+Hỗ trợ Multi-Model AI (Gemini Flash Lite, Groq Llama 3.3 70B, Auto-Cascade):
 1. Trò chuyện tự nhiên (Chào hỏi: "xin chào", hỏi thăm tình hình: "hôm nay ntn", thời tiết, thủy triều, hướng dẫn sử dụng).
 2. Tự động kích hoạt Pipeline 7 bước (FloodPipelineOrchestrator) khi người dùng hỏi lộ trình hoặc báo cáo ngập,
    đồng thời cập nhật Bản đồ 2D/3D, Mặt cắt OpenRouteService và Biểu đồ Thủy triều theo thời gian thực.
 """
 
+import html
 import os
 import re
 from dataclasses import dataclass
@@ -14,9 +15,10 @@ from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 from dotenv import load_dotenv
 
+from src.ai.llm_provider import execute_llm_request
 from src.api_or_ui.pipeline_orchestrator import FloodPipelineOrchestrator, PipelineExecutionTrace
 from src.deterministic.spatial_utils import strip_vietnamese_accents
-from src.schemas.pipeline_schemas import RainLevel, RouteBranch, VehicleType
+from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch, VehicleType
 
 
 @dataclass
@@ -102,65 +104,12 @@ def is_conversational_greeting_or_status(raw_text: str) -> bool:
     return False
 
 
-def generate_conversational_reply(
-    raw_query: str,
-    active_rain: RainLevel = RainLevel.MEDIUM,
-    active_vehicle: VehicleType = VehicleType.SCOOTER,
-    force_fallback: bool = False,
+def _get_static_conversational_reply(
+    norm: str,
+    rain_status: str,
+    vehicle_status: str,
 ) -> str:
-    """
-    Sinh câu trả lời trò chuyện tự nhiên, thân thiện cho các câu chào hỏi, hỏi thăm hôm nay thế nào.
-    Kết hợp thông tin thực tế về tình hình thủy triều trạm Phú An & mưa tại Quận 7, Quận 8, Nhà Bè.
-    """
-    norm = strip_vietnamese_accents(raw_query)
-
-    rain_desc_map = {
-        RainLevel.NONE: "Trời khô ráo, không mưa (Hệ số rủi ro mưa γ = 0.0)",
-        RainLevel.LIGHT: "Mưa nhỏ rải rác (Hệ số rủi ro mưa γ = 0.5)",
-        RainLevel.MEDIUM: "Mưa vừa (Hệ số rủi ro mưa γ = 1.0)",
-        RainLevel.HEAVY: "Mưa rất to, cảnh báo ngập diện rộng (Hệ số rủi ro mưa γ = 2.0)",
-    }
-    vehicle_desc_map = {
-        VehicleType.SCOOTER: "Xe tay ga (Ngưỡng ngập an toàn: 15cm)",
-        VehicleType.MOTORBIKE: "Xe số / Côn tay (Ngưỡng ngập an toàn: 25cm)",
-        VehicleType.CAR: "Ô tô con (Ngưỡng ngập an toàn: 45cm)",
-    }
-
-    rain_status = rain_desc_map.get(active_rain, "Mưa vừa")
-    vehicle_status = vehicle_desc_map.get(active_vehicle, "Xe tay ga (15cm)")
-
-    if not force_fallback:
-        load_dotenv(override=True)
-        api_key = os.getenv("GEMINI_API_KEY")
-        endpoint = os.getenv("GEMINI_API_ENDPOINT", "gemini-3.5-flash-lite")
-        if api_key:
-            try:
-                import warnings
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", FutureWarning)
-                    import google.generativeai as genai
-                genai.configure(api_key=api_key, transport="rest")
-                model = genai.GenerativeModel(endpoint)
-                prompt = f"""
-Bạn là Trợ lý AI Thông minh "Flood-Aware Route Assistant" (Chuyên gia Tìm đường Tránh ngập 3D tại Quận 7, Quận 8 và Nhà Bè - TP.HCM).
-Người dùng vừa nhắn trong khung chat: "{raw_query}"
-
-Thông tin hệ thống hôm nay:
-- Trạng thái thời tiết đang cấu hình: {rain_status}
-- Phương tiện đang chọn: {vehicle_status}
-- Mực nước trạm Phú An (Sông Sài Gòn): ~1.48m (Xấp xỉ Báo động II khi kết hợp mưa).
-- Các tuyến rốn ngập cần lưu ý: Nguyễn Hữu Thọ, Huỳnh Tấn Phát, Trần Xuân Soạn (độ trũng lòng chảo 35–120cm).
-- Các đại lộ cốt nền cao an toàn: Nguyễn Thị Thập, Nguyễn Văn Linh, Nguyễn Lương Bằng, Tạ Quang Bửu.
-
-Hãy trả lời tự nhiên, ấm áp, súc tích (khoảng 3-4 câu tiếng Việt), giải đáp đúng ý người dùng và gợi ý họ nhập Điểm đi -> Điểm đến để bạn tìm lộ trình tránh ngập tối ưu.
-"""
-                res = model.generate_content(prompt, request_options={"timeout": 10.0})
-                if res and res.text and res.text.strip():
-                    return res.text.strip()
-            except Exception:
-                pass
-
-    # Fallback trò chuyện thông minh tức thì (0ms)
+    """Fallback trò chuyện thông minh tức thì (0ms) khi offline hoặc không có API key."""
     if any(k in norm for k in ["hom nay", "ntn", "the nao", "thoi tiet", "tinh hinh", "sao roi", "trieu cuong"]):
         return (
             f"Chào bạn! 👋 Tình hình giao thông & thủy văn **hôm nay tại khu vực Nam Sài Gòn (Quận 7, Quận 8, Nhà Bè)** như sau:\n\n"
@@ -183,12 +132,95 @@ Hãy trả lời tự nhiên, ấm áp, súc tích (khoảng 3-4 câu tiếng Vi
     )
 
 
+def generate_conversational_reply(
+    raw_query: str,
+    active_rain: RainLevel = RainLevel.MEDIUM,
+    active_vehicle: VehicleType = VehicleType.SCOOTER,
+    force_fallback: bool = False,
+    model_choice: str = "auto",
+    groq_api_key: Optional[str] = None,
+) -> str:
+    """
+    Sinh câu trả lời trò chuyện tự nhiên, thân thiện cho các câu chào hỏi, hỏi thăm hôm nay thế nào.
+    Trả về string phản hồi để giữ tính tương thích 100%.
+    """
+    reply, _ = generate_conversational_reply_with_badge(
+        raw_query=raw_query,
+        active_rain=active_rain,
+        active_vehicle=active_vehicle,
+        force_fallback=force_fallback,
+        model_choice=model_choice,
+        groq_api_key=groq_api_key,
+    )
+    return reply
+
+
+def generate_conversational_reply_with_badge(
+    raw_query: str,
+    active_rain: RainLevel = RainLevel.MEDIUM,
+    active_vehicle: VehicleType = VehicleType.SCOOTER,
+    force_fallback: bool = False,
+    model_choice: str = "auto",
+    groq_api_key: Optional[str] = None,
+) -> Tuple[str, str]:
+    """
+    Sinh câu trả lời hội thoại kèm badge hiển thị tên model và độ trễ thực tế.
+    """
+    norm = strip_vietnamese_accents(raw_query)
+
+    rain_desc_map = {
+        RainLevel.NONE: "Trời khô ráo, không mưa (Hệ số rủi ro mưa γ = 0.0)",
+        RainLevel.LIGHT: "Mưa nhỏ rải rác (Hệ số rủi ro mưa γ = 0.5)",
+        RainLevel.MEDIUM: "Mưa vừa (Hệ số rủi ro mưa γ = 1.0)",
+        RainLevel.HEAVY: "Mưa rất to, cảnh báo ngập diện rộng (Hệ số rủi ro mưa γ = 2.0)",
+    }
+    vehicle_desc_map = {
+        VehicleType.SCOOTER: "Xe tay ga (Ngưỡng ngập an toàn: 15cm)",
+        VehicleType.MOTORBIKE: "Xe số / Côn tay (Ngưỡng ngập an toàn: 25cm)",
+        VehicleType.CAR: "Ô tô con (Ngưỡng ngập an toàn: 45cm)",
+    }
+
+    rain_status = rain_desc_map.get(active_rain, "Mưa vừa")
+    vehicle_status = vehicle_desc_map.get(active_vehicle, "Xe tay ga (15cm)")
+
+    if not force_fallback:
+        prompt = f"""
+Bạn là Trợ lý AI Thông minh "FloodAware" (Chuyên gia Tìm đường Tránh ngập 3D tại Quận 7, Quận 8 và Nhà Bè - TP.HCM).
+Người dùng vừa nhắn trong khung chat: "{raw_query}"
+
+Thông tin hệ thống hôm nay:
+- Trạng thái thời tiết đang cấu hình: {rain_status}
+- Phương tiện đang chọn: {vehicle_status}
+- Mực nước trạm Phú An (Sông Sài Gòn): ~1.48m (Xấp xỉ Báo động II khi kết hợp mưa).
+- Các tuyến rốn ngập cần lưu ý: Nguyễn Hữu Thọ, Huỳnh Tấn Phát, Trần Xuân Soạn (độ trũng lòng chảo 35–120cm).
+- Các đại lộ cốt nền cao an toàn: Nguyễn Thị Thập, Nguyễn Văn Linh, Nguyễn Lương Bằng, Tạ Quang Bửu.
+
+Hãy trả lời tự nhiên, ấm áp, súc tích (khoảng 3-4 câu tiếng Việt), giải đáp đúng ý người dùng và gợi ý họ nhập Điểm đi -> Điểm đến để bạn tìm lộ trình tránh ngập tối ưu.
+"""
+        res = execute_llm_request(
+            prompt=prompt,
+            system_prompt="Bạn là Trợ lý AI Thông minh FloodAware tại TP.HCM. Trả lời thân thiện, ngắn gọn và hữu ích.",
+            json_mode=False,
+            model_choice=model_choice,
+            groq_api_key=groq_api_key,
+            timeout=10.0,
+        )
+        if not res.is_fallback and res.text:
+            return res.text, res.badge_text
+
+    static_text = _get_static_conversational_reply(norm, rain_status, vehicle_status)
+    return static_text, "🛡️ Offline Fallback • 0ms"
+
+
 def process_user_chat_turn(
     raw_query: str,
     orchestrator: FloodPipelineOrchestrator,
     override_rain: Optional[RainLevel] = None,
     override_vehicle: Optional[VehicleType] = None,
     force_fallback: bool = False,
+    model_choice: str = "auto",
+    known_intent: Optional[ExtractedIntent] = None,
+    groq_api_key: Optional[str] = None,
 ) -> Tuple[ChatMessage, Optional[PipelineExecutionTrace]]:
     """
     Xử lý 1 lượt tin nhắn từ khung chat:
@@ -199,19 +231,21 @@ def process_user_chat_turn(
     eff_rain = override_rain or RainLevel.MEDIUM
     eff_vehicle = override_vehicle or VehicleType.SCOOTER
 
-    if is_conversational_greeting_or_status(raw_query):
-        reply_text = generate_conversational_reply(
+    if is_conversational_greeting_or_status(raw_query) and known_intent is None:
+        reply_text, badge_text = generate_conversational_reply_with_badge(
             raw_query=raw_query,
             active_rain=eff_rain,
             active_vehicle=eff_vehicle,
             force_fallback=force_fallback,
+            model_choice=model_choice,
+            groq_api_key=groq_api_key,
         )
         return (
             ChatMessage(
                 role="assistant",
                 content=reply_text,
                 timestamp=now_str,
-                badge="✨ Trò chuyện Thông minh • Gemini 3.8 Flash",
+                badge=badge_text,
                 branch_code="CHAT",
             ),
             None,
@@ -222,6 +256,9 @@ def process_user_chat_turn(
         override_rain_level=override_rain,
         override_vehicle_type=override_vehicle,
         force_fallback=force_fallback,
+        model_choice=model_choice,
+        known_intent=known_intent,
+        groq_api_key=groq_api_key,
     )
 
     branch_labels: Dict[RouteBranch, str] = {

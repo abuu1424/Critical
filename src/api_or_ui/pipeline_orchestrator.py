@@ -66,9 +66,14 @@ class FloodPipelineOrchestrator:
         override_vehicle_type: Optional[VehicleType] = None,
         force_fallback: bool = False,
         out_map_path: Optional[str] = "data/processed/route_comparison.html",
+        model_choice: str = "auto",
+        known_intent: Optional[ExtractedIntent] = None,
+        groq_api_key: Optional[str] = None,
     ) -> PipelineExecutionTrace:
         """
         Thực thi toàn bộ 7 bước Pipeline từ câu hỏi tiếng Việt của người dùng.
+        Hỗ trợ Multi-Model AI (Gemini Flash Lite, Groq Llama 3.3, Auto-Cascade).
+        Khi known_intent được cung cấp (từ Form Sidebar), Bước 2 bỏ qua gọi LLM để tối ưu quota và tốc độ.
         """
         timings = {}
 
@@ -78,13 +83,26 @@ class FloodPipelineOrchestrator:
         timings["1_request_ms"] = round((time.perf_counter() - t0) * 1000, 2)
 
         # [BƯỚC 2: UNDERSTAND]
-        t1 = time.perf_counter()
-        intent = self.intent_extractor.extract(user_req.raw_query, force_fallback=force_fallback)
-        if override_rain_level is not None:
-            intent.rain_level = override_rain_level
-        if override_vehicle_type is not None:
-            intent.vehicle_type = override_vehicle_type
-        timings["2_understand_ms"] = round((time.perf_counter() - t1) * 1000, 2)
+        if known_intent is not None:
+            intent = known_intent
+            if override_rain_level is not None:
+                intent.rain_level = override_rain_level
+            if override_vehicle_type is not None:
+                intent.vehicle_type = override_vehicle_type
+            timings["2_understand_ms"] = 0.0
+        else:
+            t1 = time.perf_counter()
+            intent = self.intent_extractor.extract(
+                user_req.raw_query,
+                force_fallback=force_fallback,
+                model_choice=model_choice,
+                groq_api_key=groq_api_key,
+            )
+            if override_rain_level is not None:
+                intent.rain_level = override_rain_level
+            if override_vehicle_type is not None:
+                intent.vehicle_type = override_vehicle_type
+            timings["2_understand_ms"] = round((time.perf_counter() - t1) * 1000, 2)
 
         # [BƯỚC 3: ROUTE & GEOCODING]
         t2 = time.perf_counter()
@@ -154,6 +172,8 @@ class FloodPipelineOrchestrator:
             origin_name=intent.origin,
             dest_name=intent.destination,
             force_fallback=force_fallback,
+            model_choice=model_choice,
+            groq_api_key=groq_api_key,
         )
         timings["7_respond_ms"] = round((time.perf_counter() - t5) * 1000, 2)
 
