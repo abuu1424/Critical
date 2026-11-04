@@ -289,6 +289,26 @@ def test_router_accepts_flood_report_with_depth(router):
     assert decision.report_data is not None
     assert decision.report_data["location_name"] == "Lê Văn Lương"
     assert decision.report_data["flood_status"] == "deep"
+    assert isinstance(decision.report_data["flood_status"], str)
+    assert decision.report_data["water_depth_cm"] == 35.0
+
+    # Do sau phai di xuyen qua cau tra loi tieng Viet cho nguoi dung
+    answer = generate_response_fallback(decision)
+    assert "35cm" in answer
+    assert "ngập sâu" in answer
+
+
+def test_router_rejects_report_location_too_short(router):
+    """Vi tri bao cao chi 1 ky tu khong du de dinh vi -> hoi lai thay vi crash schema."""
+    intent = ExtractedIntent(
+        is_community_report=True,
+        report_location="A",
+        report_flood_status="deep",
+    )
+    decision = router.route(intent)
+
+    assert decision.branch == RouteBranch.CLARIFY
+    assert decision.reason_code == "MISSING_REPORT_LOCATION"
 
 
 def test_router_asks_for_location_when_report_has_no_place(router):
