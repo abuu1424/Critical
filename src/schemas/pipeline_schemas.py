@@ -7,7 +7,7 @@ Thanh vien phu trach: Phan Dinh Quoc (AI, Schemas & QA)
 
 from enum import Enum
 from typing import List, Optional, Tuple, Dict, Any
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 
 
 class RainLevel(str, Enum):
@@ -47,6 +47,44 @@ class RouteBranch(str, Enum):
     REPORT = "report"     # Vong lap phan hoi cong dong: bao cao diem ngap moi
 
 
+# Nguong phan loai muc do ngap khi nguoi dung bao cao (don vi: cm)
+SHALLOW_MAX_DEPTH_CM = 20.0
+MAX_REPORT_DEPTH_CM = 200.0
+
+
+class FloodReportStatus(str, Enum):
+    """
+    Muc do ngap do nguoi dung bao cao tai nhanh REPORT.
+
+    Quy uoc phan loai (deterministic):
+    - DRY     : water_depth_cm <= 0
+    - SHALLOW : 0 < water_depth_cm <= 20 (xap xi "ngap nua banh")
+    - DEEP    : water_depth_cm > 20      (xap xi "lut banh" / "chet may")
+    """
+    DRY = "dry"
+    SHALLOW = "shallow"
+    DEEP = "deep"
+
+    @property
+    def default_depth_cm(self) -> float:
+        """Do sau dai dien (cm) khi nguoi dung chi mo ta bang loi, khong neu so."""
+        return {
+            FloodReportStatus.DRY: 0.0,
+            FloodReportStatus.SHALLOW: 20.0,
+            FloodReportStatus.DEEP: 40.0,
+        }[self]
+
+    @classmethod
+    def from_depth_cm(cls, depth_cm: float) -> "FloodReportStatus":
+        """Suy muc do ngap tu do sau do duoc (cm). Ham thuan tuy, tat dinh."""
+        if depth_cm <= 0.0:
+            return cls.DRY
+        if depth_cm <= SHALLOW_MAX_DEPTH_CM:
+            return cls.SHALLOW
+        return cls.DEEP
+
+
+
 class UserRequest(BaseModel):
     """Dau vao tu nguoi dung."""
     model_config = ConfigDict(extra="ignore")
@@ -69,9 +107,161 @@ class ExtractedIntent(BaseModel):
     is_valid_traffic_query: bool = Field(default=True, description="Co phai cau hoi chi duong hop le")
     is_community_report: bool = Field(default=False, description="Nguoi dung dang bao cao/phan hoi diem ngap")
     report_location: Optional[str] = Field(None, description="Vi tri ngap duoc bao cao")
-    report_flood_status: Optional[str] = Field(None, description="'dry', 'shallow', 'deep'")
+    report_flood_status: Optional[FloodReportStatus] = Field(
+        None, description="Muc do ngap: 'dry', 'shallow', 'deep'"
+    )
+    report_depth_cm: Optional[float] = Field(
+        None,
+        ge=0.0,
+        le=MAX_REPORT_DEPTH_CM,
+        description="Do sau ngap do nguoi dung neu (cm), vd: 'ngap 30cm' -> 30.0",
+    )
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     extraction_source: str = Field("llm", description="'llm' hoac 'rule_based_fallback'")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_report_fields(cls, data: Any) -> Any:
+        """
+        Dam bao 3 field REPORT luon nhat quan khi is_community_report = true:
+        - Co `report_depth_cm` -> suy lai `report_flood_status` tu do sau.
+        - Chi co `report_flood_status` -> dien `report_depth_cm` dai dien.
+        - Gia tri do sau ngoai [0, 200] cm -> bo qua (coi nhu khong co so lieu).
+        Khong dong vao cau hoi tim duong thong thuong (is_community_report = false).
+        """
+        if not isinstance(data, dict):
+            return data
+
+        # Report fields chi co nghia khi is_community_report = true.
+        # Voi cau hoi tim duong thong thuong, xoa sach de tranh du lieu "mo coi".
+        if not data.get("is_community_report"):
+            payload = dict(data)
+            payload["report_location"] = None
+            payload["report_flood_status"] = None
+            payload["report_depth_cm"] = None
+            return payload
+
+        payload = dict(data)
+        depth = payload.get("report_depth_cm")
+        status = payload.get("report_flood_status")
+
+        depth_value: Optional[float] = None
+        if depth is not None:
+            try:
+                depth_value = float(str(depth).replace(",", "."))
+            except (TypeError, ValueError):
+                depth_value = None
+            if depth_value is not None and not (0.0 <= depth_value <= MAX_REPORT_DEPTH_CM):
+                depth_value = None
+
+        if depth_value is not None:
+            payload["report_depth_cm"] = depth_value
+            payload["report_flood_status"] = FloodReportStatus.from_depth_cm(depth_value)
+        else:
+            payload["report_depth_cm"] = None
+            if status is not None:
+                try:
+                    status_value = (
+                        status
+                        if isinstance(status, FloodReportStatus)
+                        else FloodReportStatus(str(status).strip().lower())
+                    )
+                except ValueError:
+                    # LLM tra ve gia tri la -> coi nhu khong co, de tang tren xu ly tiep
+                    status_value = None
+                if status_value is not None:
+                    payload["report_flood_status"] = status_value
+                    payload["report_depth_cm"] = status_value.default_depth_cm
+                else:
+                    payload["report_flood_status"] = None
+
+        return payload
+
+
+# Tap field ma LLM (buoc UNDERSTAND) duoc phep dien.
+# Dung cho test parity prompt <-> schema: moi field trong tap nay bat buoc
+# phai xuat hien trong SYSTEM_PROMPT cua intent_extractor.
+AI_EXTRACTABLE_FIELDS = frozenset(
+    {
+        "origin",
+        "destination",
+        "rain_level",
+        "vehicle_type",
+        "tide_level",
+        "departure_time",
+        "asks_absolute_guarantee",
+        "is_valid_traffic_query",
+        "is_community_report",
+        "report_location",
+        "report_flood_status",
+        "report_depth_cm",
+    }
+)
+
+
+class FloodReport(BaseModel):
+    """
+    Hop dong du lieu chuan cho nhanh REPORT (vong lap phan hoi cong dong).
+
+    Quy tac chuan hoa (tat dinh, uu tien so do do duoc):
+    1. Co `water_depth_cm` -> suy `status` tu do sau (so lieu thang mo ta bang loi).
+    2. Chi co `status` -> dien `water_depth_cm` bang gia tri dai dien cua muc do.
+    3. Do sau <= 0 -> DRY; (0, 20] -> SHALLOW; > 20 -> DEEP.
+    """
+    model_config = ConfigDict(extra="ignore")
+
+    location_name: str = Field(
+        ..., min_length=2, max_length=200, description="Doan duong/khu vuc dang ngap"
+    )
+    status: FloodReportStatus = Field(..., description="Muc do ngap da chuan hoa")
+    water_depth_cm: float = Field(..., ge=0.0, le=MAX_REPORT_DEPTH_CM, description="Do sau ngap (cm)")
+    confidence: float = Field(default=0.9, ge=0.0, le=1.0)
+    source: str = Field("llm", description="'llm' hoac 'rule_based_fallback'")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_depth_and_status(cls, data: Any) -> Any:
+        """Chuan hoa cheo giua `status` va `water_depth_cm` truoc khi validate."""
+        if not isinstance(data, dict):
+            return data
+
+        payload = dict(data)
+        raw_aliases = {"water_depth_cm", "report_depth_cm", "depth_cm"}
+        depth = next((payload[key] for key in raw_aliases if payload.get(key) is not None), None)
+        status = payload.get("status", payload.get("report_flood_status"))
+
+        depth_value: Optional[float] = None
+        if depth is not None:
+            try:
+                depth_value = float(str(depth).replace(",", "."))
+            except (TypeError, ValueError):
+                depth_value = None
+
+        if depth_value is not None:
+            # So lieu do duoc la nguon su that: suy status tu depth.
+            payload["water_depth_cm"] = depth_value
+            payload["status"] = FloodReportStatus.from_depth_cm(depth_value)
+        elif status is not None:
+            status_value = (
+                status if isinstance(status, FloodReportStatus) else FloodReportStatus(str(status).lower())
+            )
+            payload["status"] = status_value
+            payload["water_depth_cm"] = status_value.default_depth_cm
+
+        payload.pop("report_depth_cm", None)
+        payload.pop("depth_cm", None)
+        payload.pop("report_flood_status", None)
+        return payload
+
+    @property
+    def status_label(self) -> str:
+        """Nhan hien thi ngan gon dung cho cau tra loi tieng Viet."""
+        return {
+            FloodReportStatus.DRY: "kho rao",
+            FloodReportStatus.SHALLOW: "ngap nhe",
+            FloodReportStatus.DEEP: "ngap sau (nguy co chet may)",
+        }[self.status]
+
 
 
 class RoutingDecision(BaseModel):
