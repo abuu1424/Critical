@@ -105,6 +105,10 @@ class PathSegmentProfile(BaseModel):
     average_risk_score: float = Field(..., ge=0.0, le=1.0)
     max_sink_depth_m: float = Field(..., ge=0.0)
     elevation_profile: List[ElevationPoint] = Field(default_factory=list)
+    turn_by_turn_steps: List[str] = Field(
+        default_factory=list,
+        description="Danh sach chi dan tung chang giong Google Maps (Turn-by-Turn GPS Navigation)"
+    )
 
 
 class ComputationResult(BaseModel):

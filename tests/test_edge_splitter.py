@@ -82,6 +82,26 @@ class TestEdgeSplitter(unittest.TestCase):
             self.assertEqual(segments[i].v, segments[i + 1].u)
             self.assertEqual(segments[i].sub_edge_id, f"99999_seg{i}")
 
+    def test_split_single_edge_with_linestring_geometry(self):
+        """Cạnh có WKT LineString uốn cong phải được cắt bám khít theo hình học mặt đường (shapely.ops.substring)."""
+        curved_wkt = "LINESTRING (106.701271 10.742587, 106.696004 10.742735, 106.696083 10.741249)"
+        edge_data = {
+            "length_m": 650.0,
+            "name": "Đường D1 - KDC Him Lam (Cao ráo)",
+            "osmid": "himlam_d1",
+            "geometry": curved_wkt,
+        }
+        segments = self.splitter.split_single_edge(
+            u="HIM_LAM_D1",
+            v="NGUYEN_THI_THAP_LE_VAN_LUONG",
+            u_coords=(10.742587, 106.701271),
+            v_coords=(10.741249, 106.696083),
+            edge_data=edge_data,
+        )
+        self.assertGreaterEqual(len(segments), 8)
+        for seg in segments:
+            self.assertIn("LINESTRING", seg.attributes.get("geometry", ""))
+
     def test_subdivide_graph(self):
         """Kiểm tra chia nhỏ toàn bộ đồ thị NetworkX bảo toàn tính liên thông."""
         g = nx.DiGraph()
@@ -96,7 +116,7 @@ class TestEdgeSplitter(unittest.TestCase):
 
         # Cạnh ngắn N2 -> N3 vẫn giữ nguyên liên thông
         self.assertTrue(nx.has_path(sub_g, "N1", "N3"))
-        
+
         # Đồ thị mới phải có nhiều nút và nhiều cạnh hơn do chia nhỏ N1 -> N2
         self.assertGreater(sub_g.number_of_nodes(), g.number_of_nodes())
         self.assertGreater(sub_g.number_of_edges(), g.number_of_edges())

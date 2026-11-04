@@ -5,6 +5,8 @@ Bao quat cac nhiem vu:
 - Thu Hai: OSMNetworkDownloader (cau truc, bbox, do thi synthetic)
 - Thu Ba: OSMAttributeCleaner va bang road_master(road_id, osmid, name, type)
 - Thu Tu: Bang routing_edges, chi muc parent_road_id, khoa ngoai 1-N va truy van Join
+- Thu Nam: Nap toan bo du lieu doan cat vao SQLite (khong trung sub_edge_id) & Truy van nap do thi sieu nhe vao RAM < 100ms
+- Thu Sau: Kiem tra tinh toan ven du lieu (Data Integrity) giua CSDL SQLite va do thi NetworkX
 """
 
 import os
@@ -15,6 +17,17 @@ import networkx as nx
 from src.database.osm_downloader import OSMNetworkDownloader, DEFAULT_Q7_NHABE_BBOX
 from src.database.osm_cleaner import OSMAttributeCleaner
 from src.database.db_manager import DatabaseManager
+from src.database.data_integrity_checker import DataIntegrityChecker
+from src.database.pipeline_data_builder import run_pipeline
+from src.database.tide_lookup import (
+    TideScheduleManager,
+    TideRecord,
+    TideLookupResult,
+    classify_warning_level,
+    convert_hon_dau_to_egm2008,
+    HON_DAU_TO_EGM2008_OFFSET,
+)
+from src.database.google_maps_service import GoogleMapsService
 
 
 # =========================================================================
@@ -114,20 +127,23 @@ def temp_db(tmp_path):
     db_file = str(tmp_path / "test_flood_route.db")
     db_mgr = DatabaseManager(db_path=db_file)
     db_mgr.init_db(drop_existing=True)
-    return db_mgr
+    yield db_mgr
+    db_mgr.close()
 
 
 def test_database_table_creation_and_indexes(temp_db):
-    """Kiem tra su ton tai cua cac bang va chi muc bat buoc (parent_road_id)."""
+    """Kiem tra su ton tai cua cac bang va chi muc bat buoc (parent_road_id & covering index)."""
     with temp_db.get_connection() as conn:
         cursor = conn.cursor()
 
-        # Kiem tra bang road_master
+        # Kiem tra bang road_master, routing_edges, routing_nodes
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='road_master';")
         assert cursor.fetchone() is not None
 
-        # Kiem tra bang routing_edges
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='routing_edges';")
+        assert cursor.fetchone() is not None
+
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='routing_nodes';")
         assert cursor.fetchone() is not None
 
         # Kiem tra cac cot trong road_master (road_id, osmid, name, type)
@@ -146,14 +162,16 @@ def test_database_table_creation_and_indexes(temp_db):
         assert "length" in edge_cols
         assert "elevation" in edge_cols
 
-        # Kiem tra chi muc bat buoc idx_routing_edges_parent_road_id
+        # Kiem tra chi muc bat buoc idx_routing_edges_parent_road_id va covering index
         cursor.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_routing_edges_parent_road_id';")
+        assert cursor.fetchone() is not None
+
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_routing_edges_lightweight_ram';")
         assert cursor.fetchone() is not None
 
 
 def test_foreign_key_constraint_enforcement(temp_db):
     """Kiem tra tinh rang buoc toan ven khoa ngoai (Foreign Key Constraint)."""
-    # Thu them routing_edges voi parent_road_id khong ton tai
     with pytest.raises(sqlite3.IntegrityError):
         with temp_db.get_connection() as conn:
             cursor = conn.cursor()
@@ -166,12 +184,10 @@ def test_foreign_key_constraint_enforcement(temp_db):
 
 def test_foreign_key_cascade_deletion(temp_db):
     """Kiem tra tinh nang ON DELETE CASCADE khi xoa road_master."""
-    # 1. Them con duong vao road_master
     roads = [{"osmid": "osm_99", "name": "Duong Thu Nghiem", "type": "residential", "maxspeed": 40}]
     mapping = temp_db.insert_road_master_batch(roads)
     parent_id = mapping[("osm_99", "Duong Thu Nghiem", "residential")]
 
-    # 2. Them phan doan con vao routing_edges
     sub_edges = [
         {"sub_edge_id": "osm_99_seg0", "parent_road_id": parent_id, "u": "n1", "v": "-1", "length": 75.0, "elevation": 2.1},
         {"sub_edge_id": "osm_99_seg1", "parent_road_id": parent_id, "u": "-1", "v": "n2", "length": 75.0, "elevation": 2.0}
@@ -182,7 +198,6 @@ def test_foreign_key_cascade_deletion(temp_db):
     assert stats["total_roads_in_master"] == 1
     assert stats["total_routing_sub_edges"] == 2
 
-    # 3. Xoa duong khoi road_master -> routing_edges tu dong bi xoa theo CASCADE
     with temp_db.get_connection() as conn:
         conn.execute("DELETE FROM road_master WHERE road_id = ?", (parent_id,))
         conn.commit()
@@ -217,7 +232,6 @@ def test_reverse_lookup_sql_join(temp_db):
     ]
     temp_db.insert_routing_edges_batch(sub_edges)
 
-    # Thuc hien Reverse Lookup
     lookup = temp_db.reverse_lookup_road("osm_nht_seg0")
     assert lookup is not None
     assert lookup["road_name"] == "Nguyen Huu Tho"
@@ -228,9 +242,12 @@ def test_reverse_lookup_sql_join(temp_db):
     assert lookup["parent_road_id"] == parent_id
 
 
-def test_fast_query_performance(temp_db):
-    """Kiem tra hieu nang doc toan bo do thi vao RAM duoi 100ms."""
-    # Tao 100 con duong va 500 doan cat con
+# =========================================================================
+# 4. KIỂM THỬ MODULE THỨ NĂM: Nạp 100% đoạn cắt & Truy vấn đồ thị siêu nhẹ < 100ms
+# =========================================================================
+
+def test_fast_query_performance_and_covering_index(temp_db):
+    """Kiem tra truy van nap do thi sieu nhe vao RAM duoi 100ms va su dung Covering Index."""
     roads = [
         {"osmid": f"osm_{i}", "name": f"Duong Thu Nghiem {i}", "type": "residential", "maxspeed": 40}
         for i in range(100)
@@ -252,7 +269,258 @@ def test_fast_query_performance(temp_db):
             })
     temp_db.insert_routing_edges_batch(edges)
 
+    # Kiem tra EXPLAIN QUERY PLAN xac nhan SQLite dung COVERING INDEX idx_routing_edges_lightweight_ram
+    with temp_db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+        EXPLAIN QUERY PLAN
+        SELECT u, v, length, elevation, sink_depth, risk_score, sub_edge_id, parent_road_id
+        FROM routing_edges INDEXED BY idx_routing_edges_lightweight_ram
+        """)
+        plan_details = " ".join(str(row["detail"]) for row in cursor.fetchall())
+        assert "COVERING INDEX idx_routing_edges_lightweight_ram" in plan_details
+
+    ram_data, ram_ms = temp_db.load_lightweight_graph_into_ram()
+    assert ram_data["num_edges"] == 500
+    assert ram_ms < 100.0
+
     rows, elapsed_ms = temp_db.load_graph_edges_fast()
     assert len(rows) == 500
-    assert elapsed_ms < 100.0  # Hieu nang cuc nhanh, < 100ms
+    assert elapsed_ms < 100.0
 
+
+# =========================================================================
+# 5. KIỂM THỬ MODULE THỨ SÁU: Data Integrity giữa SQLite và NetworkX
+# =========================================================================
+
+def test_data_integrity_checker_passes_100_percent(tmp_path):
+    """Kiem tra pipeline nap 100% doan cat (khong ghi de canh 2 chieu cung osmid) va dat 6/6 bai test Data Integrity."""
+    raw_graph_file = str(tmp_path / "synthetic_q7.graphml")
+    db_file = str(tmp_path / "integrity_test.db")
+
+    G_raw = OSMNetworkDownloader.create_synthetic_q7_graph()
+    nx.write_graphml(G_raw, raw_graph_file)
+
+    db_mgr = run_pipeline(raw_graph_path=raw_graph_file, db_path=db_file)
+    try:
+        expected_sub_G = DataIntegrityChecker.build_expected_subdivided_graph(G_raw)
+        checker = DataIntegrityChecker(db_manager=db_mgr)
+        report = checker.verify_all(expected_sub_G)
+
+        assert report.passed_all is True
+        assert report.passed_checks == 7
+        assert report.total_checks == 7
+        assert report.ram_load_ms < 100.0
+        assert len(report.anomalies) == 0
+    finally:
+        db_mgr.close()
+
+
+def test_data_integrity_checker_detects_corruption(tmp_path):
+    """Kiem tra DataIntegrityChecker phat hien ngay lap tuc khi CSDL SQLite bi thieu canh hoac sai lech chieu dai."""
+    raw_graph_file = str(tmp_path / "synthetic_q7_corrupt.graphml")
+    db_file = str(tmp_path / "integrity_corrupt.db")
+
+    G_raw = OSMNetworkDownloader.create_synthetic_q7_graph()
+    nx.write_graphml(G_raw, raw_graph_file)
+
+    db_mgr = run_pipeline(raw_graph_path=raw_graph_file, db_path=db_file)
+    try:
+        expected_sub_G = DataIntegrityChecker.build_expected_subdivided_graph(G_raw)
+
+        # Gia lap su co mat 1 doan cat trong SQLite
+        with db_mgr.get_connection() as conn:
+            conn.execute("DELETE FROM routing_edges WHERE edge_id = 1;")
+            conn.commit()
+        db_mgr.close()
+
+        checker = DataIntegrityChecker(db_manager=db_mgr)
+        report = checker.verify_all(expected_sub_G)
+
+        assert report.passed_all is False
+        assert len(report.anomalies) > 0
+    finally:
+        db_mgr.close()
+
+
+# =========================================================================
+# 6. KIỂM THỬ MODULE LỊCH TRIỀU TRẠM PHÚ AN (tide_schedule & tide_lookup)
+# =========================================================================
+
+def test_tide_warning_levels_and_egm2008_conversion():
+    """Kiem tra phan cap 5 muc canh bao trieu cuong va cong thuc bu tinh Z = H + C (C = -0.18m)."""
+    # 1. Cong thuc EGM2008
+    assert convert_hon_dau_to_egm2008(1.60) == 1.42
+    assert convert_hon_dau_to_egm2008(1.70) == 1.52
+    assert convert_hon_dau_to_egm2008(1.00) == 0.82
+    assert convert_hon_dau_to_egm2008(0.50, offset=-0.18) == 0.32
+
+    # 2. Phan cap canh bao
+    assert classify_warning_level(1.35) == "Bình thường"
+    assert classify_warning_level(1.40) == "Báo động I"
+    assert classify_warning_level(1.49) == "Báo động I"
+    assert classify_warning_level(1.50) == "Báo động II"
+    assert classify_warning_level(1.59) == "Báo động II"
+    assert classify_warning_level(1.60) == "Báo động III"
+    assert classify_warning_level(1.69) == "Báo động III"
+    assert classify_warning_level(1.70) == "Trên Báo động III"
+    assert classify_warning_level(1.78) == "Trên Báo động III"
+
+
+def test_tide_records_generation_and_csv(tmp_path):
+    """Kiem tra khoi tao du lieu lich trieu ban nhat trieu khong deu tram Phu An va ghi file CSV."""
+    csv_file = str(tmp_path / "test_tide_phu_an.csv")
+    mgr = TideScheduleManager(csv_path=csv_file)
+    created_path = mgr.ensure_csv_file_exists()
+    assert os.path.exists(created_path)
+
+    records = mgr.read_csv_records()
+    assert len(records) == 768  # 32 ngay x 24 gio
+    # Kiem tra dong dau tien va cuoi cung
+    assert records[0]["thoi_diem"] == "2026-10-20 00:00:00"
+    assert records[-1]["thoi_diem"] == "2026-11-20 23:00:00"
+
+    # Kiem tra moc trieu cuong thang 10 & 11 dat nguong tren Bao dong III
+    max_h = max(r["muc_nuoc_hon_dau"] for r in records)
+    assert max_h >= 1.70
+
+
+def test_tide_schedule_db_batch_insert_and_retrieval(tmp_path):
+    """Kiem tra nap CSV vao bang tide_schedule SQLite va tra cuu theo thoi diem."""
+    db_file = str(tmp_path / "test_tide.db")
+    csv_file = str(tmp_path / "tide_phu_an.csv")
+
+    mgr = TideScheduleManager(csv_path=csv_file)
+    mgr.ensure_csv_file_exists()
+
+    db_mgr = DatabaseManager(db_path=db_file)
+    db_mgr.init_db()
+
+    # Nap vao SQLite
+    inserted = mgr.load_csv_to_sqlite(db_mgr)
+    assert inserted == 768
+
+    stats = db_mgr.get_db_stats()
+    assert stats["total_tide_records"] == 768
+
+    # Tra cuu chinh xac thoi diem
+    row = db_mgr.get_tide_at_time("2026-10-20 00:00:00")
+    assert row is not None
+    assert row["thoi_diem"] == "2026-10-20 00:00:00"
+    assert abs(row["muc_nuoc_egm2008"] - (row["muc_nuoc_hon_dau"] - 0.18)) < 0.015
+
+    # Tra cuu cua so du bao 24 gio
+    window = db_mgr.get_tide_forecast_window("2026-10-20 00:00:00", "2026-10-20 23:00:00")
+    assert len(window) == 24
+    assert window[0]["thoi_diem"] == "2026-10-20 00:00:00"
+    assert window[-1]["thoi_diem"] == "2026-10-20 23:00:00"
+
+
+def test_tide_interpolation_and_daily_peaks(tmp_path):
+    """Kiem tra noi suy tuyen tinh muc nuoc khi co phut le va tim dinh/chan trieu trong ngay."""
+    db_file = str(tmp_path / "test_tide_interp.db")
+    csv_file = str(tmp_path / "tide_interp.csv")
+
+    mgr = TideScheduleManager(csv_path=csv_file)
+    mgr.ensure_csv_file_exists()
+
+    db_mgr = DatabaseManager(db_path=db_file)
+    db_mgr.init_db()
+    mgr.load_csv_to_sqlite(db_mgr)
+
+    # 1. Noi suy thoi diem phut le: 2026-10-20 17:30:00
+    r_exact_17 = db_mgr.get_tide_at_time("2026-10-20 17:00:00")
+    r_exact_18 = db_mgr.get_tide_at_time("2026-10-20 18:00:00")
+    assert r_exact_17 is not None and r_exact_18 is not None
+
+    interp_rec = TideScheduleManager.get_water_level_at("2026-10-20 17:30:00", db_mgr)
+    assert interp_rec is not None
+    expected_mid = round((r_exact_17["muc_nuoc_hon_dau"] + r_exact_18["muc_nuoc_hon_dau"]) / 2.0, 2)
+    assert abs(interp_rec.muc_nuoc_hon_dau - expected_mid) <= 0.02
+
+    # 2. Tim dinh trieu cao nhat va chan trieu thap nhat trong ngay
+    peaks = TideScheduleManager.get_daily_peaks("2026-10-28", db_mgr)
+    assert peaks["total_records"] == 24
+    assert peaks["max_record"] is not None
+    assert peaks["min_record"] is not None
+    assert peaks["max_record"]["muc_nuoc_hon_dau"] > peaks["min_record"]["muc_nuoc_hon_dau"]
+
+
+def test_tide_lookup_by_departure_time_ologn(tmp_path):
+    """
+    [Nhiệm vụ Văn Hải]: Kiểm thử hàm tra cứu triều theo giờ xuất phát đạt độ phức tạp O(log N)
+    và công thức quy đổi Geoid EGM2008: Z = H + C (C = -0.18m).
+    """
+    db_file = str(tmp_path / "test_ologn.db")
+    csv_file = str(tmp_path / "tide_ologn.csv")
+
+    mgr = TideScheduleManager(csv_path=csv_file)
+    mgr.ensure_csv_file_exists()
+
+    db_mgr = DatabaseManager(db_path=db_file)
+    db_mgr.init_db()
+    mgr.load_csv_to_sqlite(db_mgr)
+
+    # 1. Tra cứu giờ chẵn: 2026-10-28 17:00:00 (Binary Search O(log N))
+    res_exact = mgr.lookup_tide_by_departure_time_ologn("2026-10-28 17:00:00", db_manager=db_mgr)
+    assert res_exact.complexity == "O(log N)"
+    assert res_exact.is_interpolated is False
+    assert abs(res_exact.muc_nuoc_egm2008 - (res_exact.muc_nuoc_hon_dau - 0.18)) < 0.015
+    assert res_exact.departure_time == "2026-10-28 17:00:00"
+
+    # 2. Tra cứu giờ có phút lẻ: 2026-10-28 17:35:00 (Nội suy giữa 17:00 và 18:00)
+    res_odd = mgr.lookup_tide_by_departure_time_ologn("2026-10-28 17:35:00", db_manager=db_mgr)
+    assert res_odd.is_interpolated is True
+    assert res_odd.floor_record is not None
+    assert res_odd.ceiling_record is not None
+    assert res_odd.floor_record["thoi_diem"] == "2026-10-28 17:00:00"
+    assert res_odd.ceiling_record["thoi_diem"] == "2026-10-28 18:00:00"
+    # Kiểm tra bảo toàn công thức Z = H + C
+    assert abs(res_odd.muc_nuoc_egm2008 - (res_odd.muc_nuoc_hon_dau - 0.18)) < 0.015
+
+    # 3. Tra cứu bằng SQLite B-Tree Index O(log N)
+    db_res = db_mgr.get_tide_by_departure_time_ologn("2026-10-28 17:35:00")
+    assert db_res is not None
+    assert db_res["complexity"] == "O(log N) SQLite B-Tree Index"
+    assert db_res["is_interpolated"] is True
+    assert abs(db_res["muc_nuoc_hon_dau"] - res_odd.muc_nuoc_hon_dau) <= 0.02
+
+    # 4. Kiểm chứng hiệu năng thực nghiệm: Tra cứu 1000 lượt mất dưới 100ms (< 0.1ms/lượt)
+    bench = mgr.benchmark_lookup_performance(n_queries=1000)
+    assert bench["total_queries"] == 1000
+    assert bench["avg_microseconds_per_lookup"] < 100.0  # Dưới 100 microseconds
+    assert bench["sub_millisecond_compliant"] is True
+
+
+def test_google_maps_service_tiles_and_deep_link():
+    """Kiểm thử dịch vụ Google Maps (Tile URLs, Deep Links, Fallback Geocode)."""
+    # 1. Kiểm tra cấu hình lớp bản đồ Google Maps
+    road_layer = GoogleMapsService.get_tile_layer("roadmap")
+    assert "mt1.google.com" in road_layer["tiles"]
+    assert "lyrs=m" in road_layer["tiles"]
+    assert road_layer["attr"] == "Google Maps"
+
+    sat_layer = GoogleMapsService.get_tile_layer("satellite")
+    assert "lyrs=s" in sat_layer["tiles"]
+
+    hybrid_layer = GoogleMapsService.get_tile_layer("hybrid")
+    assert "lyrs=y" in hybrid_layer["tiles"]
+
+    terrain_layer = GoogleMapsService.get_tile_layer("terrain")
+    assert "lyrs=p" in terrain_layer["tiles"]
+
+    # 2. Tạo đường link Google Maps Navigation Deep Link
+    orig = (10.740447, 106.700887)  # Lotte Mart Q7
+    dest = (10.728704, 106.694347)  # RMIT
+    wps = [(10.741249, 106.696083), (10.735000, 106.695000)]
+    deep_link = GoogleMapsService.generate_directions_url(orig, dest, waypoints=wps)
+
+    assert "https://www.google.com/maps/dir/?api=1" in deep_link
+    assert "origin=10.740447,106.700887" in deep_link
+    assert "destination=10.728704,106.694347" in deep_link
+    assert "waypoints=" in deep_link
+
+    # 3. Định vị địa danh với Fallback ngoại tuyến an toàn
+    coords = GoogleMapsService.geocode("Lotte Mart Quận 7", use_fallback=True)
+    assert coords is not None
+    assert abs(coords[0] - 10.740447) < 1e-4

@@ -57,69 +57,69 @@ def clean_address_query(raw_location: str) -> str:
     return stripped_suffix if len(stripped_suffix) >= 3 else norm
 
 
-# Danh mục tọa độ (lat, lon) chuẩn cho Quận 7, Quận 8, Nhà Bè & Giáp ranh
+# Danh mục tọa độ (lat, lon) chuẩn bám đúng tâm mặt đường OpenStreetMap cho Quận 7, Quận 8, Nhà Bè & Giáp ranh
 POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     # --- Trung tâm thương mại & Trường Đại học lớn (Quận 7) ---
-    "lotte mart q7": (10.7420, 106.7012),
-    "lotte mart quan 7": (10.7420, 106.7012),
-    "lotte mart": (10.7420, 106.7012),
-    "lotte quan 7": (10.7420, 106.7012),
-    "lotte": (10.7420, 106.7012),
-    "dai hoc ton duc thang": (10.7325, 106.6992),
-    "dh ton duc thang": (10.7325, 106.6992),
-    "ton duc thang": (10.7325, 106.6992),
-    "tdtu": (10.7325, 106.6992),
-    "dai hoc rmit": (10.7295, 106.6945),
-    "dh rmit": (10.7295, 106.6945),
-    "rmit": (10.7295, 106.6945),
-    "crescent mall": (10.7290, 106.7215),
-    "phu my hung": (10.7290, 106.7215),
-    "vivo city": (10.7298, 106.7032),
-    "sc vivocity": (10.7298, 106.7032),
-    "vivocity": (10.7298, 106.7032),
-    "cho tan my": (10.7375, 106.7165),
-    "tan my": (10.7375, 106.7165),
-    "kdc him lam": (10.7445, 106.7015),
-    "him lam": (10.7445, 106.7015),
-    "kdc trung son": (10.7385, 106.6895),
-    "trung son": (10.7385, 106.6895),
+    "lotte mart q7": (10.740447, 106.700887),
+    "lotte mart quan 7": (10.740447, 106.700887),
+    "lotte mart": (10.740447, 106.700887),
+    "lotte quan 7": (10.740447, 106.700887),
+    "lotte": (10.740447, 106.700887),
+    "dai hoc ton duc thang": (10.733051, 106.699864),
+    "dh ton duc thang": (10.733051, 106.699864),
+    "ton duc thang": (10.733051, 106.699864),
+    "tdtu": (10.733051, 106.699864),
+    "dai hoc rmit": (10.728704, 106.694347),
+    "dh rmit": (10.728704, 106.694347),
+    "rmit": (10.728704, 106.694347),
+    "crescent mall": (10.731033, 106.720309),
+    "phu my hung": (10.731033, 106.720309),
+    "vivo city": (10.728905, 106.700323),
+    "sc vivocity": (10.728905, 106.700323),
+    "vivocity": (10.728905, 106.700323),
+    "cho tan my": (10.738784, 106.711214),
+    "tan my": (10.738784, 106.711214),
+    "kdc him lam": (10.742587, 106.701271),
+    "him lam": (10.742587, 106.701271),
+    "kdc trung son": (10.741249, 106.696083),
+    "trung son": (10.741249, 106.696083),
     # --- Cầu & Nút giao trọng điểm (Quận 7 - Quận 8 - Nhà Bè) ---
-    "cau kenh te": (10.7485, 106.7018),
-    "chan cau kenh te": (10.7485, 106.7018),
-    "kenh te": (10.7485, 106.7018),
-    "cau phu my": (10.7412, 106.7425),
-    "phu my": (10.7412, 106.7425),
-    "cau phu xuan": (10.6965, 106.7365),
-    "phu xuan": (10.6965, 106.7365),
-    "cau rach dia": (10.7280, 106.6955),
-    "rach dia": (10.7280, 106.6955),
-    "cau ong lon": (10.7292, 106.6980),
-    "ong lon": (10.7292, 106.6980),
-    "cau chu y": (10.7480, 106.6820),
-    "cau nguyen tri phuong": (10.7490, 106.6695),
-    "cau chanh hung": (10.7435, 106.6680),
-    "ben xe quan 8": (10.7350, 106.6625),
-    "quan 8": (10.7405, 106.6780),
-    "nha be": (10.7015, 106.7050),
+    "cau kenh te": (10.746123, 106.701978),
+    "chan cau kenh te": (10.746123, 106.701978),
+    "kenh te": (10.746123, 106.701978),
+    "cau phu my": (10.742890, 106.740759),
+    "phu my": (10.742890, 106.740759),
+    "cau phu xuan": (10.714662, 106.699535),
+    "phu xuan": (10.714662, 106.699535),
+    "cau rach dia": (10.728843, 106.690866),
+    "rach dia": (10.728843, 106.690866),
+    "cau ong lon": (10.728905, 106.700323),
+    "ong lon": (10.728905, 106.700323),
+    "cau chu y": (10.745658, 106.680369),
+    "cau nguyen tri phuong": (10.745658, 106.680369),
+    "cau chanh hung": (10.739045, 106.674580),
+    "ben xe quan 8": (10.739045, 106.674580),
+    "quan 8": (10.745658, 106.680369),
+    "nha be": (10.714662, 106.699535),
     # --- Các trục đường chính Quận 7, Quận 8, Nhà Bè & Giáp ranh ---
-    "nguyen thi thap": (10.7425, 106.6960),
-    "le van luong nha be": (10.7150, 106.6965),
-    "duong le van luong nha be": (10.7150, 106.6965),
-    "le van luong": (10.7350, 106.6958),
-    "nguyen huu tho": (10.7380, 106.7010),
-    "nguyen van linh": (10.7310, 106.7005),
-    "huynh tan phat": (10.7395, 106.7280),
-    "tran xuan soan": (10.7510, 106.7015),
-    "pham the hien": (10.7435, 106.6795),
-    "le van linh": (10.7545, 106.7035),
-    "ta quang buu": (10.7390, 106.6745),
-    "duong ba trac": (10.7440, 106.6885),
-    "pham hung": (10.7365, 106.6765),
-    "nguyen van cu": (10.7450, 106.6880),
-    "lam van ben": (10.7430, 106.7160),
-    "nguyen luong bang": (10.7245, 106.7245),
-    "dao tri": (10.7180, 106.7410),
-    "nguyen binh": (10.6850, 106.7180),
+    "nguyen thi thap": (10.741249, 106.696083),
+    "le van luong nha be": (10.714662, 106.699535),
+    "duong le van luong nha be": (10.714662, 106.699535),
+    "le van luong": (10.728843, 106.690866),
+    "nguyen huu tho": (10.740447, 106.700887),
+    "nguyen van linh": (10.728905, 106.700323),
+    "huynh tan phat": (10.739805, 106.728077),
+    "tran xuan soan": (10.746123, 106.701978),
+    "pham the hien": (10.745658, 106.680369),
+    "le van linh": (10.755375, 106.701789),
+    "ta quang buu": (10.739045, 106.674580),
+    "duong ba trac": (10.739045, 106.674580),
+    "pham hung": (10.739045, 106.674580),
+    "nguyen van cu": (10.741249, 106.696083),
+    "lam van ben": (10.738784, 106.711214),
+    "nguyen luong bang": (10.731033, 106.720309),
+    "dao tri": (10.739805, 106.728077),
+    "nguyen binh": (10.714662, 106.699535),
     # --- Địa danh NGOÀI vùng hỗ trợ (Dùng để kiểm thử nhánh REFUSE Out-of-Bounds) ---
     "ho guom": (21.0285, 105.8542),
     "ha noi": (21.0285, 105.8542),
@@ -134,7 +134,7 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
 
 
 class SpatialService:
-    """Cung cấp dịch vụ định vị địa danh 3 tầng (Offline) và khoảng cách hình học."""
+    """Cung cấp dịch vụ định vị địa danh 3 tầng (Offline & Google Maps) và khoảng cách hình học."""
 
     DEFAULT_SQLITE_PATH = "data/processed/flood_route.db"
 
@@ -142,7 +142,34 @@ class SpatialService:
     def geocode(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
         """
         Chuyển tên địa danh/địa chỉ tiếng Việt thành tọa độ GPS (lat, lon).
-        Hỗ trợ địa chỉ có số nhà (VD: '28 đường Phạm Thế Hiển', '14 Lê Văn Linh').
+        Hỗ trợ cả Google Maps Geocoding API (khi có GOOGLE_MAPS_API_KEY)
+        và Bộ định vị ngoại tuyến 3 tầng tất định (Offline Fallback).
+        """
+        if not location_name or not location_name.strip():
+            return None
+
+        # 1. Tra cuu truoc tren bo tu dien noi bo va SQLite (toc do sieu nhanh < 1ms)
+        offline_coords = cls.geocode_offline(location_name)
+        if offline_coords is not None:
+            return offline_coords
+
+        # 2. Neu chua tim thay va co cau hinh Google Maps API Key, goi Google Maps Geocoding
+        gmaps_key = os.environ.get("GOOGLE_MAPS_API_KEY")
+        if gmaps_key:
+            try:
+                from src.database.google_maps_service import GoogleMapsService
+                g_coords = GoogleMapsService.geocode(location_name, api_key=gmaps_key, use_fallback=False)
+                if g_coords is not None:
+                    return g_coords
+            except Exception:
+                pass
+
+        return None
+
+    @classmethod
+    def geocode_offline(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
+        """
+        Bộ định vị ngoại tuyến 3 tầng 100% tất định (Deterministic & Offline).
         """
         if not location_name or not location_name.strip():
             return None

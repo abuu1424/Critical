@@ -36,21 +36,27 @@ def print_trace(trace) -> None:
 
     if trace.computation:
         c = trace.computation
-        print("\n[BƯỚC 4 & 5: COMPUTE & REASON] Dijkstra 2 tuyến trên đồ thị Quận 7 (đã cắt cạnh 50-100m):")
+        print("\n[BƯỚC 4 & 5: COMPUTE & REASON] Dijkstra 2 tuyến trên đồ thị Quận 7 (đã cắt cạnh 50-100m & bám khít LineString):")
         print(
             f" -> Tuyến ngắn nhất (P_short):  {c.shortest_path.total_length_m}m "
             f"| Rủi ro ngập TB: {c.shortest_path.average_risk_score*100:.0f}% "
-            f"| Độ trũng max: {c.shortest_path.max_sink_depth_m}m"
+            f"| Độ trũng max: {c.shortest_path.max_sink_depth_m}m "
+            f"| Số điểm uốn GPS: {len(c.shortest_path.coordinates)}"
         )
         print(
             f" -> Tuyến tránh ngập (P_safe):  {c.flood_aware_path.total_length_m}m "
             f"| Rủi ro ngập TB: {c.flood_aware_path.average_risk_score*100:.0f}% "
-            f"| Độ trũng max: {c.flood_aware_path.max_sink_depth_m}m"
+            f"| Độ trũng max: {c.flood_aware_path.max_sink_depth_m}m "
+            f"| Số điểm uốn GPS: {len(c.flood_aware_path.coordinates)}"
         )
         print(
             f" -> So sánh đánh đổi:           Đi xa hơn +{c.distance_overhead_m}m (+{c.distance_overhead_percent}%) "
             f"| Giảm {c.risk_reduction_percent}% rủi ro ngập"
         )
+        if c.flood_aware_path.turn_by_turn_steps:
+            print(" -> Chỉ dẫn từng chặng (Turn-by-Turn GPS Navigation):")
+            for step in c.flood_aware_path.turn_by_turn_steps:
+                print(f"    {step}")
         print(f" -> Thời gian chạy Dijkstra:    {trace.final_response.execution_time_ms.get('4_5_compute_reason_ms', 0)} ms")
 
     if trace.verification:
@@ -76,14 +82,12 @@ def main() -> None:
 
     orchestrator = FloodPipelineOrchestrator()
 
-    # Neu truyen cau hoi qua tham so dong lenh -> chay 1 lan roi thoat
     if len(sys.argv) > 1:
         query = " ".join(sys.argv[1:])
         trace = orchestrator.run(query)
         print_trace(trace)
         return
 
-    # Vong lap nhap cau hoi tu do tu phia nguoi dung
     while True:
         try:
             user_query = input("\n👉 Nhập câu hỏi của bạn: ").strip()

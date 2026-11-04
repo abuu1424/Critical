@@ -178,8 +178,6 @@ class StaticFallbackExtractor:
             origin, destination = cls._extract_origin_destination(query)
 
         # 4. Quyết định xem đây có phải là Báo cáo cộng đồng (REPORT) hay không:
-        #    - Nếu có cả origin & destination HOẶC có cụm từ hỏi đường ('đi ngả nào', 'chỉ đường', 'làm sao để đi'...)
-        #      và KHÔNG bắt đầu bằng 'Báo cáo:' -> Chắc chắn là HỎI ĐƯỜNG (is_report = False).
         has_flood_status_words = any(kw in lower_query for kw in cls.FLOOD_STATUS_KEYWORDS)
         is_routing_query = (bool(origin and destination) or has_routing_phrase) and not has_explicit_report_prefix
         is_report = (has_explicit_report_prefix or has_flood_status_words) and not is_routing_query
@@ -311,7 +309,6 @@ class StaticFallbackExtractor:
             for loc in sorted(cls.KNOWN_LOCATIONS, key=len, reverse=True):
                 idx = lower_q.find(loc.lower())
                 if idx != -1:
-                    # Tránh thêm địa danh con trùng vị trí với địa danh dài hơn đã bắt
                     if not any(abs(idx - existing_idx) < 5 for existing_idx, _ in found_locs):
                         found_locs.append((idx, loc))
             found_locs.sort(key=lambda x: x[0])
@@ -339,7 +336,7 @@ def generate_response_fallback(
 ) -> str:
     """
     Sinh câu trả lời tiếng Việt tự nhiên bằng mẫu tĩnh (100% không phụ thuộc LLM)
-    cho cả 5 nhánh của DeterministicRouter.
+    cho cả 5 nhánh của DeterministicRouter, kèm bảng Chỉ dẫn từng chặng (Turn-by-Turn GPS).
     """
     if decision.branch == RouteBranch.REFUSE:
         return f"⛔ [TỪ CHỐI YÊU CẦU] {decision.refusal_reason}"
@@ -382,5 +379,9 @@ def generate_response_fallback(
             f"- **Tuyến ngắn nhất ($P_{{short}}$):** dài **{short_len:.0f}m** nhưng đi qua vùng trũng có rủi ro ngập trung bình **{short_risk:.0f}%** (độ trũng cực đại {computation.shortest_path.max_sink_depth_m}m).\n"
             f"- **Tuyến khuyến nghị tránh ngập ($P_{{safe}}$):** dài **{safe_len:.0f}m** (đi vòng thêm **+{computation.distance_overhead_m:.0f}m**, tương đương **+{computation.distance_overhead_percent:.1f}%** quãng đường) nhưng kéo rủi ro ngập xuống còn **{safe_risk:.0f}%** (giảm **{computation.risk_reduction_percent:.1f}%** nguy cơ ngập)."
         )
+
+    if getattr(computation.flood_aware_path, "turn_by_turn_steps", None):
+        steps_md = "\n".join(f"  {s}" for s in computation.flood_aware_path.turn_by_turn_steps)
+        body += f"\n\n🧭 **Chỉ dẫn từng chặng (Turn-by-Turn GPS Navigation):**\n{steps_md}"
 
     return warn_prefix + body

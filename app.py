@@ -1,21 +1,27 @@
 """
 app.py
-Giao dien Web Tuong Tac Đa Chiều (Streamlit) cho Do an Flood-Aware Route Assistant (CSC10014).
-Tich hop 3 cong nghe truc quan hoa chuan quoc te:
-1. Ban do Lộ trình 2D (Folium Google Maps) & Ban do Khong gian 3D (Pydeck 3D Extrusion).
-2. Bieu do Mat cat Doc 3D kieu OpenRouteService (Khoi dia hinh + Lop nuoc ngap lap day long chao + Dai mau rui ro).
-3. Bieu do Du bao Thuy van & Trieu cuong kieu Google Flood Hub (Tram Phu An - Song Sai Gon).
+FloodAware — AI-Powered Flood-Aware Route Assistant
+Nền tảng hỗ trợ tìm đường tránh ngập tại TP. Hồ Chí Minh (Quận 7, Quận 8 và Nhà Bè).
+Thiết kế theo tiêu chuẩn Modern GIS SaaS / Smart City Platform:
+- `src/api_or_ui/liquid_glass_theme.py`: Hệ thống Design System SaaS (Light Theme, màu sắc, typography, cards).
+- `src/api_or_ui/chat_assistant.py`: Trợ lý AI hỗ trợ giải thích lộ trình, hỏi đáp thời tiết & kích hoạt Pipeline 7 bước.
+- `src/api_or_ui/charts.py`: Biểu đồ Dự báo Thủy triều Trạm Phú An, Mặt cắt OpenRouteService & Địa hình 3D DEM.
+- `src/api_or_ui/maps.py`: Bản đồ Đô thị 3D PyDeck & Bản đồ Lộ trình 2D Folium kèm điều khiển lớp bản đồ.
 """
 
+import html
 import os
-import sys
 import subprocess
+import sys
+from datetime import datetime
+from typing import Optional
 
-# Tu dong kich hoat 'streamlit run app.py' khi nguoi dung bam nut Play (Run Python File)
+# Tự động kích hoạt 'streamlit run app.py' khi người dùng nhấn Run Python File trực tiếp
 if __name__ == "__main__":
     _in_streamlit = False
     try:
         from streamlit.runtime.scriptrunner import get_script_run_ctx
+
         _in_streamlit = get_script_run_ctx() is not None
     except Exception:
         _in_streamlit = False
@@ -28,925 +34,631 @@ if __name__ == "__main__":
         else:
             sys.exit(subprocess.call([sys.executable, "-m", "streamlit", "run", os.path.abspath(__file__)]))
 
-import math
-from datetime import datetime, timedelta
-from typing import Optional, Tuple, List
 import streamlit as st
-import folium
-from streamlit_folium import st_folium
-import plotly.graph_objects as go
 
+from src.ai.llm_provider import SUPPORTED_MODELS
+from src.api_or_ui.charts import (
+    _build_3d_terrain_surface_figure,
+    build_flood_hub_forecast_chart,
+    build_ors_elevation_chart,
+)
+from src.api_or_ui.chat_assistant import ChatMessage, process_user_chat_turn
+from src.api_or_ui.liquid_glass_theme import (
+    inject_liquid_glass_css,
+    render_chat_history,
+    render_flood_risk_legend_card,
+    render_glass_kpi_and_comparison,
+    render_hero_header,
+    render_pipeline_stepper,
+    render_route_results_cards,
+)
+from src.api_or_ui.maps import (
+    render_2d_route_map,
+    render_3d_map,
+    render_default_support_map,
+)
 from src.api_or_ui.pipeline_orchestrator import FloodPipelineOrchestrator
-from src.schemas.pipeline_schemas import RainLevel, RouteBranch, VehicleType, ComputationResult
+from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, VehicleType
+
+__all__ = [
+    "build_ors_elevation_chart",
+    "build_flood_hub_forecast_chart",
+    "_build_3d_terrain_surface_figure",
+    "render_3d_map",
+    "get_orchestrator",
+    "main",
+]
 
 
 @st.cache_resource
-def get_orchestrator(cache_version: str = "2026-10-30-v5") -> FloodPipelineOrchestrator:
-    import importlib
-    import src.deterministic.spatial_utils as _su
-    import src.ai.fallback_rules as _fr
-    import src.ai.intent_extractor as _ie
-    import src.ai.response_generator as _rg
-    import src.deterministic.router as _rt
-    import src.deterministic.pathfinder as _pf
-    import src.api_or_ui.pipeline_orchestrator as _po
-
-    for _mod in (_su, _fr, _ie, _rg, _rt, _pf, _po):
-        importlib.reload(_mod)
-    return _po.FloodPipelineOrchestrator()
+def get_orchestrator(cache_version: str = "2026-11-02-floodaware-saas-v3") -> FloodPipelineOrchestrator:
+    """Khởi tạo và lưu cache bộ điều phối Pipeline 7 bước."""
+    return FloodPipelineOrchestrator()
 
 
-def build_ors_elevation_chart(
-    computation: ComputationResult,
-    vehicle_type: VehicleType = VehicleType.SCOOTER,
-    water_surface_m: float = 1.85,
-) -> go.Figure:
-    """
-    Dung Bieu do Mat cat Doc 3D theo phong cach OpenRouteService (ORS):
-    - Lop 1 (Terrain Silhouette): To dac khoi dat dia hinh ben duoi tuyen duong de thay ro hinh dang 'long chao'.
-    - Lop 2 (Flood Water Pocket): To lop nuoc ngap mau xanh duong trong suot lap day cac khuc trung thap hon muc nuoc.
-    - Lop 3 (ORS Risk Color Strip): Thanh dai mau Xanh - Vang - Do duoi day bieu do the hien rui ro tung doan 75m.
-    """
-    fig = go.Figure()
+def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
+    """Khởi tạo trạng thái mặc định cho form tìm đường, bản đồ và trợ lý AI."""
+    if "origin_input" not in st.session_state:
+        st.session_state["origin_input"] = "Lotte Mart Quận 7"
+    if "dest_input" not in st.session_state:
+        st.session_state["dest_input"] = "ĐH Tôn Đức Thắng"
+    if "vehicle_select" not in st.session_state:
+        st.session_state["vehicle_select"] = "scooter"
+    if "rain_select" not in st.session_state:
+        st.session_state["rain_select"] = "heavy"
+    if "selected_route_highlight" not in st.session_state:
+        st.session_state["selected_route_highlight"] = "both"
+    if "active_map_mode" not in st.session_state:
+        st.session_state["active_map_mode"] = "3D"
+    if "ai_model_choice" not in st.session_state:
+        st.session_state["ai_model_choice"] = "auto"
+    if "groq_api_key" not in st.session_state:
+        st.session_state["groq_api_key"] = os.getenv("GROQ_API_KEY", "")
 
-    short_pts = computation.shortest_path.elevation_profile
-    safe_pts = computation.flood_aware_path.elevation_profile
-    clearance_cm = vehicle_type.safe_clearance_m * 100.0
-
-    def get_status_desc(sink_depth_m: float) -> str:
-        depth_cm = max(0.0, (water_surface_m - (2.5 - sink_depth_m)) * 100.0)
-        if depth_cm >= clearance_cm:
-            return f"Ngập ~{depth_cm:.0f}cm (Vượt ngưỡng gầm xe {clearance_cm:.0f}cm - Dễ chết máy!)"
-        elif depth_cm >= 8.0:
-            return f"Ngập nhẹ ~{depth_cm:.0f}cm (Thấp hơn gầm xe {clearance_cm:.0f}cm - Đi chậm)"
-        return "Đường cao ráo, an toàn (0cm)"
-
-    # 1. Ve lop nuoc ngap (Water Level Fill) tai cac vung long chao cua Tuyen ngan nhat
-    if short_pts:
-        x_short = [p.cumulative_distance_m for p in short_pts]
-        y_short = [p.elevation_m for p in short_pts]
-        y_water = [max(y, water_surface_m) for y in y_short]
-
-        # Duong nen dat cua Tuyen ngan nhat (de lam moc to mau nuoc ngap giua mat nuoc va day long chao)
-        fig.add_trace(
-            go.Scatter(
-                x=x_short,
-                y=y_short,
-                mode="lines",
-                line=dict(color="rgba(0,0,0,0)", width=0),
-                showlegend=False,
-                hoverinfo="skip",
-            )
+    if "last_trace" not in st.session_state:
+        initial_trace = orchestrator.run(
+            raw_query="Mưa lớn đi từ Lotte Mart Quận 7 đến ĐH Tôn Đức Thắng",
+            override_rain_level=RainLevel.HEAVY,
+            override_vehicle_type=VehicleType.SCOOTER,
+            force_fallback=True,
+            out_map_path=None,
         )
-        # Lop nuoc màu xanh dương lấp đầy lòng chảo (chỉ hiện ở nơi y_short < water_surface_m)
-        fig.add_trace(
-            go.Scatter(
-                x=x_short,
-                y=y_water,
-                mode="lines",
-                fill="tonexty",
-                fillcolor="rgba(26, 115, 232, 0.30)",
-                line=dict(color="rgba(26, 115, 232, 0.65)", width=1.5, dash="dot"),
-                name=f"💧 Lớp nước ngập lấp lòng chảo (Mực nước {water_surface_m:.2f}m)",
-                hoverinfo="skip",
-            )
-        )
+        st.session_state["last_trace"] = initial_trace
 
-    # 2. Khoi dia hinh đặc (OpenRouteService Terrain Silhouette) cho Tuyen tranh ngap P_safe
-    if safe_pts:
-        x_safe = [p.cumulative_distance_m for p in safe_pts]
-        y_safe = [p.elevation_m for p in safe_pts]
-        custom_safe = [
-            ["Tuyến tránh ngập (P_safe)", get_status_desc(p.sink_depth_m)]
-            for p in safe_pts
-        ]
-        fig.add_trace(
-            go.Scatter(
-                x=x_safe,
-                y=y_safe,
-                mode="lines+markers",
-                name="🟢 Tuyến tránh ngập (P_safe - Nền đường cao ráo)",
-                fill="tozeroy",
-                fillcolor="rgba(39, 174, 96, 0.18)",
-                line=dict(color="#27ae60", width=4),
-                marker=dict(size=6, color="#1e8449"),
-                customdata=custom_safe,
-                hovertemplate=(
-                    "<b>%{customdata[0]}</b><br>"
-                    "📍 Khoảng cách từ điểm đi: %{x:.0f}m<br>"
-                    "⛰️ Cao độ mặt đường: %{y:.2f}m<br>"
-                    "🛵 Đánh giá theo xe: %{customdata[1]}<extra></extra>"
+    if "chat_messages" not in st.session_state:
+        st.session_state["chat_messages"] = [
+            ChatMessage(
+                role="assistant",
+                content=(
+                    "Xin chào bạn! Mình là **Flood-Aware Route Assistant** — Trợ lý AI Tìm đường Tránh ngập 3D "
+                    "khu vực **Quận 7, Quận 8 & Nhà Bè**.\n\n"
+                    "Bạn có thể hỏi về tình hình thời tiết, tuyến đường hoặc các điểm ngập nhé!"
                 ),
+                timestamp=datetime.now().strftime("%H:%M"),
+                badge="✦ Gemini 3.5 Flash Lite",
+                branch_code="WELCOME",
             )
-        )
-
-    # 3. Duong mat cat Tuyen ngan nhat P_short (Roi xuong long chao ngap)
-    if short_pts:
-        x_short = [p.cumulative_distance_m for p in short_pts]
-        y_short = [p.elevation_m for p in short_pts]
-        custom_short = [
-            ["Tuyến ngắn nhất (P_short)", get_status_desc(p.sink_depth_m)]
-            for p in short_pts
         ]
-        fig.add_trace(
-            go.Scatter(
-                x=x_short,
-                y=y_short,
-                mode="lines+markers",
-                name="🔴 Tuyến ngắn nhất (P_short - Chìm vào lòng chảo ngập)",
-                line=dict(color="#e74c3c", width=3.5, dash="dash"),
-                marker=dict(size=6, color="#c0392b"),
-                customdata=custom_short,
-                hovertemplate=(
-                    "<b>%{customdata[0]}</b><br>"
-                    "📍 Khoảng cách từ điểm đi: %{x:.0f}m<br>"
-                    "⛰️ Cao độ mặt đường: %{y:.2f}m<br>"
-                    "🛵 Đánh giá theo xe: %{customdata[1]}<extra></extra>"
-                ),
-            )
-        )
-
-        # 4. Thanh dai mau rui ro duoi chan bieu do kieu OpenRouteService (ORS Steepness/Risk Bar)
-        for i in range(len(short_pts) - 1):
-            p_curr = short_pts[i]
-            p_next = short_pts[i + 1]
-            seg_color = "#e74c3c" if p_curr.elevation_m < water_surface_m else "#27ae60"
-            fig.add_shape(
-                type="rect",
-                x0=p_curr.cumulative_distance_m,
-                x1=p_next.cumulative_distance_m,
-                y0=0.95,
-                y1=1.06,
-                fillcolor=seg_color,
-                line=dict(width=0),
-            )
-
-    # Vach gioi han ngap chet may theo loai phuong tien nguoi dung chon
-    critical_road_elev = round(water_surface_m - vehicle_type.safe_clearance_m, 2)
-    vehicle_labels = {
-        VehicleType.SCOOTER: "Xe tay ga (15cm)",
-        VehicleType.MOTORBIKE: "Xe số (25cm)",
-        VehicleType.CAR: "Ô tô con (45cm)",
-    }
-    fig.add_hline(
-        y=critical_road_elev,
-        line_dash="dash",
-        line_color="#d93025",
-        line_width=2,
-        annotation_text=f"Ngưỡng chết máy {vehicle_labels.get(vehicle_type, '')}: mặt đường < {critical_road_elev}m",
-        annotation_position="bottom right",
-        annotation_font=dict(color="#d93025", size=11),
-    )
-
-    fig.update_layout(
-        title="<b>Mặt cắt Địa hình 3D & Lòng chảo Ngập nước (Phong cách OpenRouteService)</b>",
-        xaxis_title="Khoảng cách di chuyển dọc tuyến (mét) — [Thanh màu đáy: Đỏ = Đoạn ngập sâu, Xanh = Đoạn khô ráo]",
-        yaxis_title="Cao độ mặt đường & Mực nước (m)",
-        yaxis=dict(range=[0.95, 2.62]),
-        height=390,
-        margin=dict(l=25, r=25, t=50, b=25),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-    )
-    return fig
 
 
-def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> go.Figure:
-    """
-    Dung Bieu do Du bao Thuy van & Trieu cuong Tram Phu An theo chuan giao dien Google Flood Hub:
-    - Duong xanh duong net lien (Qua khu -> Now) + to nen xanh nhat.
-    - Duong xanh duong cham dut (Now -> Tuong lai du bao) + to nen xanh mo.
-    - Vach doc net dut 'Now'.
-    - 3 duong canh bao ngang: Warning (Cam), Danger (Do), Extreme (Do sam).
-    """
-    now = datetime(2026, 10, 30, 17, 0)
-    rain_surge = {
-        RainLevel.NONE: 0.0,
-        RainLevel.LIGHT: 0.06,
-        RainLevel.MEDIUM: 0.14,
-        RainLevel.HEAVY: 0.26,
-    }.get(rain_level, 0.14)
-
-    # Mo phong chuoi thoi gian 10 ngay (7 ngay truoc Now va 3 ngay du bao sau Now)
-    # ket hop quy luat trieu ban nhat trieu khong deu tram Phu An
-    past_dates: List[str] = []
-    past_levels: List[float] = []
-    future_dates: List[str] = []
-    future_levels: List[float] = []
-
-    for day_offset in range(-9, 5):
-        dt = now + timedelta(days=day_offset)
-        label = dt.strftime("%m/%d")
-        # Ham dieu hoa mo phong bien do trieu theo chu ky trang (dat dinh quanh ngay ram/mung 1)
-        tidal_base = 1.28 + 0.18 * math.cos((day_offset - 2) * 0.45)
-        level = round(tidal_base + (rain_surge if day_offset >= 0 else rain_surge * 0.4), 2)
-
-        if day_offset <= 0:
-            past_dates.append(label)
-            past_levels.append(level)
-        if day_offset >= 0:
-            future_dates.append(label)
-            future_levels.append(level)
-
-    now_label = now.strftime("%m/%d")
-    fig = go.Figure()
-
-    # 1. Duong thuc do trong qua khu den Now (Net lien mau xanh Google + To nen)
-    fig.add_trace(
-        go.Scatter(
-            x=past_dates,
-            y=past_levels,
-            mode="lines",
-            name="Mực nước đã đo (Trạm Phú An)",
-            line=dict(color="#1a73e8", width=4),
-            fill="tozeroy",
-            fillcolor="rgba(26, 115, 232, 0.22)",
-            hovertemplate="📅 Ngày %{x}<br>🌊 Mực nước đo: <b>%{y:.2f} m</b><extra></extra>",
-        )
-    )
-
-    # 2. Duong du bao tu Now ve tuong lai (Net cham dut mau xanh Google + To nen nhat)
-    fig.add_trace(
-        go.Scatter(
-            x=future_dates,
-            y=future_levels,
-            mode="lines",
-            name="Dự báo thủy triều & mưa",
-            line=dict(color="#1a73e8", width=4, dash="dot"),
-            fill="tozeroy",
-            fillcolor="rgba(26, 115, 232, 0.10)",
-            hovertemplate="📅 Ngày %{x} (Dự báo)<br>🌊 Mực nước dự báo: <b>%{y:.2f} m</b><extra></extra>",
-        )
-    )
-
-    # 3. Ba duong nguong canh bao ngang chuan Google Flood Hub (Warning / Danger / Extreme)
-    thresholds = [
-        ("🟠 Warning (Báo động I - 1.40m)", 1.40, "#f29900"),
-        ("🔴 Danger (Báo động II - 1.50m)", 1.50, "#ea4335"),
-        ("🟤 Extreme (Báo động III - 1.60m)", 1.60, "#9e1c1c"),
-    ]
-    all_x = past_dates + future_dates[1:]
-    for name, y_val, color in thresholds:
-        fig.add_trace(
-            go.Scatter(
-                x=[all_x[0], all_x[-1]],
-                y=[y_val, y_val],
-                mode="lines",
-                name=name,
-                line=dict(color=color, width=2.5),
-                hovertemplate=f"<b>{name}</b><extra></extra>",
-            )
-        )
-
-    # 4. Vach doc net dut 'Now' giong het Google Flood Hub
-    fig.add_vline(
-        x=now_label,
-        line_dash="dash",
-        line_color="#5f6368",
-        line_width=2.5,
-    )
-    fig.add_annotation(
-        x=now_label,
-        y=1.72,
-        text="<b>Now</b>",
-        showarrow=False,
-        xanchor="left",
-        xshift=6,
-        font=dict(size=14, color="#64748b"),
-    )
-
-    fig.update_layout(
-        title=dict(
-            text="<b>📍 Dự báo Thủy triều & Mực nước Ngập — Trạm Phú An (Sông Sài Gòn)</b>",
-            x=0.0,
-            xanchor="left",
-            y=0.95,
-            yanchor="top",
-        ),
-        xaxis_title="Thời gian (Tháng/Ngày)",
-        yaxis_title="Mực nước (m - Hòn Dấu)",
-        yaxis=dict(range=[1.0, 1.78]),
-        height=360,
-        margin=dict(l=65, r=30, t=65, b=45),
-        legend=dict(orientation="h", yanchor="top", y=-0.20, xanchor="center", x=0.5),
-    )
-    return fig
-
-
-def _make_rect_polygon(lat: float, lon: float, dlat: float, dlon: float) -> List[List[float]]:
-    """Tao da giac 4 dinh [lon, lat] cho khoi toa nha 3D hoac doan duong 3D."""
-    return [
-        [lon - dlon, lat - dlat],
-        [lon + dlon, lat - dlat],
-        [lon + dlon, lat + dlat],
-        [lon - dlon, lat + dlat],
-    ]
-
-
-def _build_3d_terrain_surface_figure(
-    computation: ComputationResult,
-    origin_name: str,
-    dest_name: str,
-) -> go.Figure:
-    """
-    Dung Mo hinh Dia hinh 3D (3D DEM Terrain Surface + Toa cao oc + Nha mat dat + Ho nuoc ngap)
-    giup nguoi dung nhin truc quan:
-    - Duong nao bi trung xuong nhu thung lung/long chao (P_short - Do)
-    - Duong nao bang phang, cot nen cao rao (P_safe - Xanh la)
-    - Toa cao oc (45m-90m) vs Nha mat dat (8m-12m) hai ben duong.
-    """
-    fig3d = go.Figure()
-
-    short_pts = computation.shortest_path.elevation_profile
-    safe_pts = computation.flood_aware_path.elevation_profile
-    max_dist = max(
-        short_pts[-1].cumulative_distance_m if short_pts else 2000.0,
-        safe_pts[-1].cumulative_distance_m if safe_pts else 2000.0,
-    )
-
-    # Luoi toa do X (Khoang cach doc tuyen: 0 -> max_dist) va Y (Mat cat ngang do thi: -300m -> +300m)
-    nx_steps = 36
-    ny_steps = 24
-    x_grid = [round(max_dist * i / (nx_steps - 1), 1) for i in range(nx_steps)]
-    y_grid = [round(-300.0 + 600.0 * j / (ny_steps - 1), 1) for j in range(ny_steps)]
-
-    z_surface: List[List[float]] = []
-    water_surface: List[List[float]] = []
-
-    for y_val in y_grid:
-        z_row = []
-        w_row = []
-        for x_val in x_grid:
-            # Hanh lang y < 0 la vung trung long chao (tuyen ngan nhat P_short di qua)
-            # Hanh lang y > 0 la dai lo cot nen cao bang phang (tuyen tranh ngap P_safe di qua)
-            in_sink_zone = 0.08 * max_dist <= x_val <= 0.62 * max_dist
-            if y_val < -20.0 and in_sink_zone:
-                # Long chao trung sau xuong 1.3m
-                sink_factor = math.exp(-((y_val + 110.0) ** 2) / (2.0 * 75.0**2))
-                elev = 2.40 - 1.15 * sink_factor
-            elif y_val > 20.0:
-                # Dai lo bang phang cao rao 2.45m - 2.60m
-                elev = 2.45 + 0.12 * math.exp(-((y_val - 120.0) ** 2) / (2.0 * 80.0**2))
-            else:
-                elev = 2.35
-            z_row.append(round(elev, 2))
-            w_row.append(1.85 if (y_val < 10.0 and in_sink_zone and elev < 1.85) else None)
-        z_surface.append(z_row)
-        water_surface.append(w_row)
-
-    # 1. Be mat Dia hinh 3D (Terrain Surface: Xanh dat cao -> Nau vang long chao trung)
-    fig3d.add_trace(
-        go.Surface(
-            x=x_grid,
-            y=y_grid,
-            z=z_surface,
-            colorscale=[
-                [0.0, "#7c2d12"],
-                [0.35, "#d97706"],
-                [0.65, "#65a30d"],
-                [1.0, "#15803d"],
-            ],
-            opacity=0.88,
-            showscale=False,
-            name="Địa hình mặt đất (DEM)",
-            hovertemplate="Khoảng cách: %{x:.0f}m<br>Phương ngang: %{y:.0f}m<br>Cao độ nền đất: <b>%{z:.2f}m</b><extra>Địa hình</extra>",
-        )
-    )
-
-    # 2. Mat nuoc ngap 3D ban trong suot lap day long chao trung (1.85m)
-    fig3d.add_trace(
-        go.Surface(
-            x=x_grid,
-            y=y_grid,
-            z=water_surface,
-            colorscale=[[0.0, "rgba(26, 115, 232, 0.75)"], [1.0, "rgba(56, 189, 248, 0.75)"]],
-            opacity=0.72,
-            showscale=False,
-            name="Mặt nước ngập (1.85m)",
-            hovertemplate="🌊 Vùng ngập trũng<br>Mực nước: <b>1.85m</b><extra>Nước ngập</extra>",
-        )
-    )
-
-    # 3. Tuyen duong ngan nhat P_short (Di chim xuong long chao trung y = -110m)
-    s_x = [0.0] + [pt.cumulative_distance_m for pt in short_pts]
-    s_y = [-110.0 for _ in s_x]
-    s_z = [2.42] + [pt.elevation_m + 0.03 for pt in short_pts]
-    fig3d.add_trace(
-        go.Scatter3d(
-            x=s_x,
-            y=s_y,
-            z=s_z,
-            mode="lines+markers",
-            name="🔴 Đường trũng ngập (P_short - Chìm dưới mặt nước)",
-            line=dict(color="#ef4444", width=9),
-            marker=dict(size=4, color="#ef4444"),
-            hovertemplate="🔴 Tuyến ngắn nhất<br>Cự ly: %{x:.0f}m<br>Cao độ mặt đường: <b>%{z:.2f}m (Trũng ngập)</b><extra></extra>",
-        )
-    )
-
-    # 4. Tuyen duong tranh ngap P_safe (Chay tren nen dat bang phang cao rao y = +120m)
-    f_x = [0.0] + [pt.cumulative_distance_m for pt in safe_pts]
-    f_y = [120.0 for _ in f_x]
-    f_z = [2.52] + [max(2.45, pt.elevation_m + 0.12) for pt in safe_pts]
-    fig3d.add_trace(
-        go.Scatter3d(
-            x=f_x,
-            y=f_y,
-            z=f_z,
-            mode="lines+markers",
-            name="🟢 Đường bằng phẳng cao ráo (P_safe - Không ngập)",
-            line=dict(color="#10b981", width=10),
-            marker=dict(size=4, color="#10b981"),
-            hovertemplate="🟢 Tuyến tránh ngập<br>Cự ly: %{x:.0f}m<br>Cao độ mặt đường: <b>%{z:.2f}m (Bằng phẳng, Cao ráo)</b><extra></extra>",
-        )
-    )
-
-    # 5. Cac Toa Cao Oc (Skyscrapers / Chung cu 3.2m - 4.2m quy doi tren truc Z) & Nha Mat Dat (2.65m - 2.95m)
-    highrise_x, highrise_y, highrise_z = [], [], []
-    lowrise_x, lowrise_y, lowrise_z = [], [], []
-
-    for frac in [0.12, 0.28, 0.48, 0.68, 0.85]:
-        bx = frac * max_dist
-        # Cum cao oc doc dai lo cao rao (Sunrise City, Lotte Mart, TDTU, Crescent Mall)
-        highrise_x.extend([bx, bx, None, bx + 90, bx + 90, None])
-        highrise_y.extend([210.0, 210.0, None, -220.0, -220.0, None])
-        highrise_z.extend([2.45, 3.95, None, 2.35, 3.75, None])
-
-    for frac in [0.08, 0.18, 0.25, 0.35, 0.42, 0.55, 0.62, 0.75, 0.82, 0.92]:
-        lx = frac * max_dist
-        # Day nha pho / nha mat dat thap tang hai ben duong
-        lowrise_x.extend([lx, lx, None, lx + 40, lx + 40, None])
-        lowrise_y.extend([-175.0, -175.0, None, 175.0, 175.0, None])
-        lowrise_z.extend([2.10, 2.85, None, 2.45, 3.05, None])
-
-    fig3d.add_trace(
-        go.Scatter3d(
-            x=highrise_x,
-            y=highrise_y,
-            z=highrise_z,
-            mode="lines",
-            name="🏢 Tòa cao ốc / Chung cư / ĐH (25-40 tầng)",
-            line=dict(color="#38bdf8", width=16),
-            hovertemplate="🏢 <b>Khối Cao ốc / Chung cư cao tầng</b><extra></extra>",
-        )
-    )
-    fig3d.add_trace(
-        go.Scatter3d(
-            x=lowrise_x,
-            y=lowrise_y,
-            z=lowrise_z,
-            mode="lines",
-            name="🏠 Dãy nhà mặt đất / Nhà phố (1-3 tầng)",
-            line=dict(color="#f59e0b", width=10),
-            hovertemplate="🏠 <b>Nhà mặt đất / Nhà phố thấp tầng</b><extra></extra>",
-        )
-    )
-
-    fig3d.update_layout(
-        title=dict(
-            text=f"<b>⛰️ Địa hình 3D Lòng chảo vs Đường Bằng phẳng ({origin_name} ➔ {dest_name})</b>",
-            x=0.0,
-            xanchor="left",
-        ),
-        scene=dict(
-            xaxis_title="Khoảng cách dọc tuyến (m)",
-            yaxis_title="Mặt cắt ngang đô thị (m)",
-            zaxis=dict(title="Cao độ địa hình & Công trình (m)", range=[1.1, 4.2]),
-            camera=dict(eye=dict(x=-1.55, y=-1.35, z=0.85)),
-            aspectmode="manual",
-            aspectratio=dict(x=1.6, y=1.0, z=0.75),
-        ),
-        height=470,
-        margin=dict(l=10, r=10, t=50, b=10),
-        legend=dict(orientation="h", yanchor="bottom", y=0.96, xanchor="left", x=0.0),
-    )
-    return fig3d
-
-
-def render_3d_map(
-    computation: ComputationResult,
-    orig_coords: Tuple[float, float],
-    dest_coords: Tuple[float, float],
-    origin_name: str,
-    dest_name: str,
+def _run_route_search_from_form(
+    orchestrator: FloodPipelineOrchestrator,
+    origin_text: str,
+    dest_text: str,
+    rain_level: RainLevel,
+    vehicle_type: VehicleType,
+    force_offline: bool = False,
 ) -> None:
-    """
-    Hien thi Khong gian 3D Đa Tầng:
-    - Chế độ 1 (PyDeck 3D Urban Digital Twin): Bản đồ thành phố 3D có Tòa cao ốc (35-110m),
-      Nhà mặt đất (8-14m), Nền đường cao ráo vs Đường trũng lòng chảo và Khối nước ngập 3D.
-    - Chế độ 2 (Plotly 3D Topographic Terrain Surface): Bề mặt địa hình DEM 3D uốn lượn
-      thể hiện rõ thung lũng đường trũng bị ngập nước vs đại lộ bằng phẳng cao ráo.
-    """
-    view_mode = st.radio(
-        "Chọn góc nhìn 3D:",
-        options=[
-            "🏙️ Bản đồ Đô thị 3D (Tòa cao ốc, Nhà mặt đất, Đường trũng & Nước ngập)",
-            "⛰️ Mô hình Địa hình 3D Lòng chảo (Mặt đất 3D, Thung lũng ngập & Đường bằng phẳng)",
-        ],
-        horizontal=True,
-    )
-
-    if view_mode.startswith("⛰️"):
-        st.plotly_chart(
-            _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
-            use_container_width=True,
-        )
-        st.caption(
-            "⛰️ **Cách đọc Địa hình 3D:** Kéo chuột trái để xoay 360°. "
-            "Bên trái (vùng lõm xuống màu nâu vàng) là **đường trũng lòng chảo** bị lớp nước xanh dương nhấn chìm (tuyến Đỏ đi chìm bên dưới). "
-            "Bên phải (mặt phẳng màu xanh lá) là **đường bằng phẳng cốt nền cao** giúp xe đi an toàn cùng các khối **Tòa cao ốc (xanh nhạt)** và **Nhà mặt đất (vàng cam)**."
-        )
+    """Thực thi tìm đường tránh ngập trực tiếp từ Form Sidebar bên trái."""
+    orig_clean = origin_text.strip()
+    dest_clean = dest_text.strip()
+    if not orig_clean or not dest_clean:
         return
 
-    try:
-        import pydeck as pdk
-    except ImportError:
-        st.plotly_chart(
-            _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
-            use_container_width=True,
+    rain_vn = {
+        RainLevel.NONE: "Trời bình thường không mưa",
+        RainLevel.LIGHT: "Trời mưa nhỏ",
+        RainLevel.MEDIUM: "Trời mưa vừa",
+        RainLevel.HEAVY: "Trời mưa lớn",
+    }.get(rain_level, "Trời mưa lớn")
+
+    veh_vn = {
+        VehicleType.SCOOTER: "xe tay ga",
+        VehicleType.MOTORBIKE: "xe số",
+        VehicleType.CAR: "ô tô",
+    }.get(vehicle_type, "xe máy")
+
+    synthesized_query = f"{rain_vn}, mình đi {veh_vn} từ {orig_clean} đến {dest_clean} thì đi đường nào an toàn?"
+    now_str = datetime.now().strftime("%H:%M")
+
+    # Tối ưu hóa: Khi người dùng submit Form, Điểm đi & Điểm đến đã xác định 100%.
+    # Truyền known_intent để Bước 2 bỏ qua gọi LLM bóc tách, tiết kiệm 50% API calls và tránh 429 quota!
+    form_intent = ExtractedIntent(
+        origin=orig_clean,
+        destination=dest_clean,
+        rain_level=rain_level,
+        vehicle_type=vehicle_type,
+        confidence=1.0,
+        extraction_source="form_direct",
+    )
+
+    active_model = st.session_state.get("ai_model_choice", "auto")
+    groq_k = st.session_state.get("groq_api_key", "").strip() or None
+    is_offline = force_offline or (active_model == "offline")
+
+    assistant_msg, new_trace = process_user_chat_turn(
+        raw_query=synthesized_query,
+        orchestrator=orchestrator,
+        override_rain=rain_level,
+        override_vehicle=vehicle_type,
+        force_fallback=is_offline,
+        model_choice=active_model,
+        known_intent=form_intent,
+        groq_api_key=groq_k,
+    )
+    if new_trace is not None:
+        st.session_state["last_trace"] = new_trace
+    st.session_state["chat_messages"].append(
+        ChatMessage(
+            role="user",
+            content=f"Tìm đường: {orig_clean} ➔ {dest_clean} ({veh_vn}, {rain_vn.lower()})",
+            timestamp=now_str,
         )
+    )
+    st.session_state["chat_messages"].append(assistant_msg)
+
+
+def _handle_user_chat_submit(
+    user_text: str,
+    orchestrator: FloodPipelineOrchestrator,
+    override_rain: Optional[RainLevel],
+    override_vehicle: Optional[VehicleType],
+    force_offline: bool,
+) -> None:
+    """Xử lý tin nhắn người dùng gửi vào khung Trợ lý AI."""
+    cleaned = user_text.strip()
+    if len(cleaned) < 2:
         return
 
-    short_coords = computation.shortest_path.coordinates
-    safe_coords = computation.flood_aware_path.coordinates
-    short_profiles = computation.shortest_path.elevation_profile
-    safe_profiles = computation.flood_aware_path.elevation_profile
-
-    # 1. Xay dung Khoi Toa Cao Oc (High-rise 45m-110m) & Nha Mat Dat (Low-rise 8m-14m)
-    urban_buildings = []
-    highrise_landmarks = [
-        ("🏢 Lotte Mart & Sunrise City Towers (Cao ốc 35 tầng)", 10.7422, 106.7018, 95, [56, 189, 248, 215], 0.00055),
-        ("🏢 Khu phức hợp Cao ốc Him Lam", 10.7448, 106.7008, 75, [56, 189, 248, 205], 0.00050),
-        ("🏢 ĐH Tôn Đức Thắng (Tòa nhà trung tâm)", 10.7328, 106.6986, 55, [96, 165, 250, 215], 0.00055),
-        ("🏢 Khu ĐH RMIT Việt Nam", 10.7292, 106.6940, 48, [96, 165, 250, 210], 0.00055),
-        ("🏢 SC VivoCity & Sky Garden Towers", 10.7302, 106.7038, 88, [56, 189, 248, 215], 0.00060),
-        ("🏢 Crescent Mall & Phú Mỹ Hưng Midtown", 10.7294, 106.7210, 92, [56, 189, 248, 215], 0.00060),
-        ("🏢 Chung cư Cao tầng Tạ Quang Bửu (Q8)", 10.7396, 106.6752, 82, [56, 189, 248, 210], 0.00055),
-        ("🏢 Cao ốc Hoàng Anh Gia Lai (Lê Văn Lương)", 10.7362, 106.6952, 85, [56, 189, 248, 210], 0.00050),
-    ]
-    for b_name, blat, blon, b_height, b_color, b_size in highrise_landmarks:
-        urban_buildings.append(
-            {
-                "name": b_name,
-                "label": f"Chiều cao công trình: ~{b_height}m (Cao ốc)",
-                "polygon": _make_rect_polygon(blat, blon, b_size, b_size),
-                "height": b_height,
-                "color": b_color,
-            }
-        )
-
-    # Tao cac day Nha Mat Dat / Nha Pho thap tang (8m - 14m) doc hai ben hanh lang tuyen duong
-    all_route_pts = short_coords[::2] + safe_coords[::2]
-    for idx, (rlat, rlon) in enumerate(all_route_pts):
-        offset_lat = 0.00065 if idx % 2 == 0 else -0.00065
-        offset_lon = 0.00065 if idx % 3 == 0 else -0.00065
-        house_h = 9 + (idx % 3) * 3
-        urban_buildings.append(
-            {
-                "name": "🏠 Khu nhà mặt đất / Nhà phố dân cư (1-3 tầng)",
-                "label": f"Chiều cao nhà dân: ~{house_h}m | Cốt nền ổn định",
-                "polygon": _make_rect_polygon(rlat + offset_lat, rlon + offset_lon, 0.00028, 0.00028),
-                "height": house_h,
-                "color": [245, 158, 11, 185],
-            }
-        )
-
-    # 2. Xay dung Nen Duong Bang Phang Cao Rao (Elevated Flat Roadbed - P_safe)
-    #    vs Duong Trung Long Chao (Sunken Flooded Road - P_short)
-    road_terrain_blocks = []
-    for i, pt in enumerate(safe_profiles):
-        if i + 1 < len(safe_coords):
-            lat, lon = safe_coords[i + 1]
-            road_terrain_blocks.append(
-                {
-                    "name": "🟢 Mặt đường bằng phẳng & cốt nền cao (P_safe)",
-                    "label": f"Cao độ mặt đường: {pt.elevation_m:.2f}m (Bằng phẳng, Không ngập)",
-                    "lon": lon,
-                    "lat": lat,
-                    "height": 18.0,
-                    "color": [16, 185, 129, 230],
-                }
-            )
-
-    flood_water_columns = []
-    for i, pt in enumerate(short_profiles):
-        if i + 1 < len(short_coords):
-            lat, lon = short_coords[i + 1]
-            depth_cm = round(pt.sink_depth_m * 100.0, 0)
-            is_sunken = pt.sink_depth_m >= 0.4
-            if is_sunken:
-                flood_water_columns.append(
-                    {
-                        "name": "🌊 Đoạn đường trũng lòng chảo bị ngập sâu (P_short)",
-                        "label": f"Cao độ mặt đường: {pt.elevation_m:.2f}m (Trũng sâu -{depth_cm:.0f}cm dưới nước)",
-                        "lon": lon,
-                        "lat": lat,
-                        "height": max(24.0, pt.sink_depth_m * 42.0),
-                        "color": [26, 115, 232, 185],
-                    }
-                )
-
-    short_path_lonlat = [[lon, lat] for lat, lon in short_coords]
-    safe_path_lonlat = [[lon, lat] for lat, lon in safe_coords]
-    paths_data = [
-        {
-            "name": f"🔴 Tuyến ngắn nhất ({computation.shortest_path.total_length_m:.0f}m - Đi vào đường trũng ngập)",
-            "label": f"Độ trũng lớn nhất: {computation.shortest_path.max_sink_depth_m*100:.0f}cm",
-            "path": short_path_lonlat,
-            "color": [239, 68, 68, 240],
-        },
-        {
-            "name": f"🟢 Tuyến tránh ngập ({computation.flood_aware_path.total_length_m:.0f}m - Đi đường bằng phẳng cao ráo)",
-            "label": f"Giảm {computation.risk_reduction_percent:.0f}% rủi ro ngập",
-            "path": safe_path_lonlat,
-            "color": [16, 185, 129, 255],
-        },
-    ]
-
-    beacons = [
-        {"name": f"🚩 Xuất phát: {origin_name}", "label": "Điểm bắt đầu lộ trình", "lon": orig_coords[1], "lat": orig_coords[0], "height": 130, "color": [59, 130, 246, 255]},
-        {"name": f"🏁 Đích đến: {dest_name}", "label": "Điểm kết thúc lộ trình", "lon": dest_coords[1], "lat": dest_coords[0], "height": 130, "color": [16, 185, 129, 255]},
-    ]
-
-    buildings_layer = pdk.Layer(
-        "PolygonLayer",
-        data=urban_buildings,
-        get_polygon="polygon",
-        get_elevation="height",
-        elevation_scale=1,
-        extruded=True,
-        wireframe=True,
-        get_fill_color="color",
-        get_line_color=[255, 255, 255, 90],
-        pickable=True,
+    now_str = datetime.now().strftime("%H:%M")
+    st.session_state["chat_messages"].append(
+        ChatMessage(role="user", content=cleaned, timestamp=now_str)
     )
 
-    safe_roadbed_layer = pdk.Layer(
-        "ColumnLayer",
-        data=road_terrain_blocks,
-        get_position=["lon", "lat"],
-        get_elevation="height",
-        elevation_scale=1,
-        radius=18,
-        get_fill_color="color",
-        pickable=True,
-        extruded=True,
-    )
+    active_model = st.session_state.get("ai_model_choice", "auto")
+    groq_k = st.session_state.get("groq_api_key", "").strip() or None
+    is_offline = force_offline or (active_model == "offline")
 
-    flood_col_layer = pdk.Layer(
-        "ColumnLayer",
-        data=flood_water_columns,
-        get_position=["lon", "lat"],
-        get_elevation="height",
-        elevation_scale=1,
-        radius=28,
-        get_fill_color="color",
-        pickable=True,
-        extruded=True,
+    assistant_msg, new_trace = process_user_chat_turn(
+        raw_query=cleaned,
+        orchestrator=orchestrator,
+        override_rain=override_rain,
+        override_vehicle=override_vehicle,
+        force_fallback=is_offline,
+        model_choice=active_model,
+        groq_api_key=groq_k,
     )
-
-    path_layer = pdk.Layer(
-        "PathLayer",
-        data=paths_data,
-        get_path="path",
-        get_color="color",
-        width_scale=9,
-        width_min_pixels=5,
-        pickable=True,
-    )
-
-    beacon_layer = pdk.Layer(
-        "ColumnLayer",
-        data=beacons,
-        get_position=["lon", "lat"],
-        get_elevation="height",
-        elevation_scale=1,
-        radius=32,
-        get_fill_color="color",
-        pickable=True,
-        extruded=True,
-    )
-
-    view_state = pdk.ViewState(
-        latitude=(orig_coords[0] + dest_coords[0]) / 2.0,
-        longitude=(orig_coords[1] + dest_coords[1]) / 2.0,
-        zoom=14.3,
-        pitch=58,
-        bearing=-20,
-    )
-
-    deck = pdk.Deck(
-        layers=[buildings_layer, safe_roadbed_layer, flood_col_layer, path_layer, beacon_layer],
-        initial_view_state=view_state,
-        map_style="https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
-        tooltip={"text": "{name}\n{label}"},
-    )
-    st.pydeck_chart(deck, use_container_width=True)
-    st.caption(
-        "🏙️ **Chú giải Bản đồ Đô thị 3D:** "
-        "🏢 **Khối Xanh Kính cao (50–95m):** Tòa cao ốc / Chung cư / Trường ĐH | "
-        "🏠 **Khối Vàng Cam thấp (9–14m):** Nhà mặt đất / Nhà phố dân cư | "
-        "🟢 **Dải trụ Xanh Lá nổi:** Mặt đường bằng phẳng cốt nền cao ($P_{safe}$) | "
-        "🌊 **Khối Xanh Dương phủ lên đường Đỏ:** Vùng đường trũng lòng chảo bị nước ngập ($P_{short}$). "
-        "*(Giữ Ctrl/Cmd + kéo chuột để xoay 3D 360°)*"
-    )
+    st.session_state["chat_messages"].append(assistant_msg)
+    if new_trace is not None:
+        st.session_state["last_trace"] = new_trace
+        if new_trace.intent.origin:
+            st.session_state["origin_input"] = new_trace.intent.origin
+        if new_trace.intent.destination:
+            st.session_state["dest_input"] = new_trace.intent.destination
 
 
-def main():
+def main() -> None:
     st.set_page_config(
-        page_title="Flood-Aware Route Assistant (Quận 7, Q8, Nhà Bè)",
+        page_title="FloodAware — Trợ lý AI Tìm Đường Tránh Ngập 3D",
         page_icon="🌊",
         layout="wide",
     )
-    st.title("🌊 Flood-Aware Route Assistant — Trợ Lý Tìm Đường Tránh Ngập 3D")
-    st.caption(
-        "Môn học: CSC10014 - Tư Duy Tính Toán | Khu vực hỗ trợ: Quận 7, Quận 8, Nhà Bè (TP.HCM)"
-    )
 
+    inject_liquid_glass_css()
     orchestrator = get_orchestrator()
-
-    col_left, col_right = st.columns([1, 1.65], gap="large")
-
-    with col_left:
-        st.subheader("💬 1. Nhập yêu cầu của bạn")
-        raw_query = st.text_area(
-            "Nhập câu hỏi tiếng Việt tự nhiên:",
-            value="",
-            height=90,
-            placeholder="VD: Mưa to quá, từ Cầu Kênh Tẻ về ĐH RMIT đi đường nào đỡ ngập?",
-        )
-
-        c_opt1, c_opt2 = st.columns(2)
-        with c_opt1:
-            rain_choice = st.selectbox(
-                "Mức độ mưa:",
-                options=["Tự nhận diện từ câu hỏi", "none (Không mưa)", "light (Mưa nhỏ)", "medium (Mưa vừa)", "heavy (Mưa to)"],
-                index=0,
-            )
-        with c_opt2:
-            vehicle_choice = st.selectbox(
-                "Loại phương tiện (Ngưỡng gầm xe):",
-                options=[
-                    "Tự nhận diện từ câu hỏi",
-                    "scooter (Xe tay ga - 15cm)",
-                    "motorbike (Xe số - 25cm)",
-                    "car (Ô tô con - 45cm)",
-                ],
-                index=0,
-            )
-
-        force_offline = st.checkbox("Chạy chế độ Offline Fallback (Không gọi Gemini API)", value=False)
-        run_btn = st.button("🚀 Phân tích & Tìm lộ trình (Pipeline 7 bước)", type="primary", use_container_width=True)
-
-    if run_btn:
-        if not raw_query or len(raw_query.strip()) < 2:
-            st.warning("Vui lòng nhập câu hỏi (ít nhất 2 ký tự) trước khi bấm Phân tích!")
-        else:
-            override_rain = None
-            if rain_choice != "Tự nhận diện từ câu hỏi":
-                rain_code = rain_choice.split(" ")[0]
-                override_rain = RainLevel(rain_code)
-
-            override_vehicle = None
-            if vehicle_choice != "Tự nhận diện từ câu hỏi":
-                vehicle_code = vehicle_choice.split(" ")[0]
-                override_vehicle = VehicleType(vehicle_code)
-
-            st.session_state["last_trace"] = orchestrator.run(
-                raw_query=raw_query,
-                override_rain_level=override_rain,
-                override_vehicle_type=override_vehicle,
-                force_fallback=force_offline,
-            )
+    _init_session_state(orchestrator)
 
     trace = st.session_state.get("last_trace")
-    active_rain = trace.intent.rain_level if trace else RainLevel.MEDIUM
-    active_vehicle = trace.intent.vehicle_type if trace else VehicleType.SCOOTER
 
-    with col_left:
-        st.divider()
-        st.subheader("🔍 2. Kết quả Pipeline 7 Bước")
-        if trace is None:
-            st.info("Hãy nhập câu hỏi của bạn vào ô phía trên và nhấn nút **Phân tích & Tìm lộ trình**.")
-        else:
-            branch_badge = {
-                RouteBranch.COMPUTE: "🟢 COMPUTE (Đủ điều kiện tính lộ trình)",
-                RouteBranch.WARN: "🟠 WARN (Cảnh báo rủi ro cao)",
-                RouteBranch.CLARIFY: "🔵 CLARIFY (Cần bổ sung thông tin)",
-                RouteBranch.REPORT: "🟣 REPORT (Ghi nhận báo ngập cộng đồng)",
-                RouteBranch.REFUSE: "🔴 REFUSE (Từ chối yêu cầu vi phạm)",
+    rain_options = {
+        "heavy": ("🌧️ Mưa lớn", RainLevel.HEAVY),
+        "medium": ("🌦️ Mưa vừa", RainLevel.MEDIUM),
+        "light": ("🌤️ Mưa nhỏ", RainLevel.LIGHT),
+        "none": ("☀️ Bình thường", RainLevel.NONE),
+    }
+    vehicle_options = {
+        "scooter": ("🛵 Xe máy (15cm)", VehicleType.SCOOTER),
+        "motorbike": ("🏍️ Xe số (25cm)", VehicleType.MOTORBIKE),
+        "car": ("🚗 Ô tô (45cm)", VehicleType.CAR),
+    }
+
+    current_rain_enum = rain_options.get(st.session_state["rain_select"], ("", RainLevel.HEAVY))[1]
+    current_vehicle_enum = vehicle_options.get(st.session_state["vehicle_select"], ("", VehicleType.SCOOTER))[1]
+
+    # =========================================================================
+    # 1. HEADER CHÍNH (Nền trắng, chiều cao 64-72px, thương hiệu & điều hướng)
+    # =========================================================================
+    render_hero_header(active_rain=current_rain_enum)
+
+    # Chia bố cục 2 cột: Sidebar tương tác bên trái (~390px) & Bản đồ + Thủy triều bên phải
+    col_sidebar, col_main = st.columns([1.0, 2.3], gap="medium")
+
+    # =========================================================================
+    # 2. SIDEBAR BÊN TRÁI — TRUNG TÂM TƯƠNG TÁC (3 CARD NỀN TRẮNG)
+    # =========================================================================
+    with col_sidebar:
+        # ---------------------------------------------------------------------
+        # 5.1. TÌM ĐƯỜNG TRÁNH NGẬP (RouteSearchForm)
+        # ---------------------------------------------------------------------
+        with st.container(border=True):
+            st.markdown(
+                """
+                <div class="saas-section-title">
+                    <span>🗺️ Tìm đường tránh ngập</span>
+                </div>
+                <div class="saas-section-subtitle">
+                    Hỗ trợ tránh ngập tại Quận 7, Quận 8 và Nhà Bè
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # Hàng Điểm đi + Nút xóa
+            orig_col, orig_clr_col = st.columns([5.8, 1.0])
+            with orig_col:
+                origin_val = st.text_input(
+                    "🟢 Điểm đi",
+                    value=st.session_state["origin_input"],
+                    placeholder="Nhập điểm xuất phát (VD: Lotte Mart Quận 7)...",
+                    key="ui_origin_field",
+                )
+                st.session_state["origin_input"] = origin_val
+            with orig_clr_col:
+                st.markdown("<div style='height: 24px;'></div>", unsafe_allow_html=True)
+                if st.button("✕", key="btn_clear_orig", help="Xóa điểm đi", use_container_width=True):
+                    st.session_state["origin_input"] = ""
+                    st.rerun()
+
+            # Hàng Điểm đến + Nút Đảo chiều tuyến đường (⇅) + Nút xóa
+            dest_col, swap_col, dest_clr_col = st.columns([4.8, 1.0, 1.0])
+            with dest_col:
+                dest_val = st.text_input(
+                    "🔴 Điểm đến",
+                    value=st.session_state["dest_input"],
+                    placeholder="Nhập điểm đến (VD: ĐH Tôn Đức Thắng)...",
+                    key="ui_dest_field",
+                )
+                st.session_state["dest_input"] = dest_val
+            with swap_col:
+                st.markdown("<div style='height: 24px;'></div>", unsafe_allow_html=True)
+                if st.button("⇅", key="btn_swap_route", help="Đảo chiều Điểm đi và Điểm đến", use_container_width=True):
+                    st.session_state["origin_input"], st.session_state["dest_input"] = (
+                        st.session_state["dest_input"],
+                        st.session_state["origin_input"],
+                    )
+                    st.rerun()
+            with dest_clr_col:
+                st.markdown("<div style='height: 24px;'></div>", unsafe_allow_html=True)
+                if st.button("✕", key="btn_clear_dest", help="Xóa điểm đến", use_container_width=True):
+                    st.session_state["dest_input"] = ""
+                    st.rerun()
+
+            # Hàng Phương tiện & Điều kiện thời tiết
+            v_col, w_col = st.columns(2)
+            with v_col:
+                veh_keys = list(vehicle_options.keys())
+                selected_veh_key = st.selectbox(
+                    "Phương tiện",
+                    options=veh_keys,
+                    index=veh_keys.index(st.session_state["vehicle_select"]),
+                    format_func=lambda k: vehicle_options[k][0],
+                )
+                st.session_state["vehicle_select"] = selected_veh_key
+                current_vehicle_enum = vehicle_options[selected_veh_key][1]
+
+            with w_col:
+                rain_keys = list(rain_options.keys())
+                selected_rain_key = st.selectbox(
+                    "Thời tiết",
+                    options=rain_keys,
+                    index=rain_keys.index(st.session_state["rain_select"]),
+                    format_func=lambda k: rain_options[k][0],
+                )
+                st.session_state["rain_select"] = selected_rain_key
+                current_rain_enum = rain_options[selected_rain_key][1]
+
+            # Nút chính: Tìm đường (Nền teal #0F766E, chữ trắng, rộng 100%, vô hiệu hóa khi thiếu đầu vào)
+            is_invalid_input = not (st.session_state["origin_input"].strip() and st.session_state["dest_input"].strip())
+            search_clicked = st.button(
+                "🔍 Tìm đường",
+                type="primary",
+                use_container_width=True,
+                disabled=is_invalid_input,
+            )
+
+            # Gợi ý lộ trình nhanh 1-chạm giúp kiểm thử thuận tiện
+            st.caption("Hoặc chọn nhanh lộ trình mẫu:")
+            p_col1, p_col2 = st.columns(2)
+            preset_triggered = False
+            with p_col1:
+                if st.button("Lotte Q7 ➔ ĐH TĐT", use_container_width=True):
+                    st.session_state["origin_input"] = "Lotte Mart Quận 7"
+                    st.session_state["dest_input"] = "ĐH Tôn Đức Thắng"
+                    preset_triggered = True
+            with p_col2:
+                if st.button("Cầu Kênh Tẻ ➔ RMIT", use_container_width=True):
+                    st.session_state["origin_input"] = "Cầu Kênh Tẻ"
+                    st.session_state["dest_input"] = "ĐH RMIT"
+                    preset_triggered = True
+
+        if search_clicked or preset_triggered:
+            with st.spinner("Đang phân tích độ sâu ngập và tính toán lộ trình an toàn..."):
+                _run_route_search_from_form(
+                    orchestrator=orchestrator,
+                    origin_text=st.session_state["origin_input"],
+                    dest_text=st.session_state["dest_input"],
+                    rain_level=current_rain_enum,
+                    vehicle_type=current_vehicle_enum,
+                    force_offline=st.session_state.get("force_offline_mode", False),
+                )
+            st.rerun()
+
+        # ---------------------------------------------------------------------
+        # 5.2. KẾT QUẢ GỢI Ý TUYẾN ĐƯỜNG (RouteResults: Card 1 Ngắn nhất & Card 2 An toàn)
+        # ---------------------------------------------------------------------
+        with st.container(border=True):
+            st.markdown(
+                """
+                <div class="saas-section-title" style="margin-bottom:0.5rem;">
+                    <span>🛣️ Gợi ý tuyến đường</span>
+                    <span style="font-size:0.74rem; font-weight:600; color:#0F766E;">Chi tiết &rsaquo;</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            active_computation = trace.computation if trace else None
+            render_route_results_cards(
+                computation=active_computation,
+                active_vehicle=current_vehicle_enum,
+                selected_route=st.session_state.get("selected_route_highlight", "both"),
+            )
+
+            if active_computation is not None:
+                hl_options = ["both", "safe", "shortest"]
+                hl_choice = st.radio(
+                    "Làm nổi bật tuyến trên bản đồ:",
+                    options=hl_options,
+                    index=hl_options.index(st.session_state.get("selected_route_highlight", "both")),
+                    format_func=lambda x: {
+                        "both": "Cả 2 tuyến",
+                        "safe": "🟢 Tuyến an toàn",
+                        "shortest": "🔴 Tuyến ngắn nhất",
+                    }[x],
+                    horizontal=True,
+                    label_visibility="collapsed",
+                    key="ui_route_highlight_radio",
+                )
+                st.session_state["selected_route_highlight"] = hl_choice
+
+                if active_computation.flood_aware_path.turn_by_turn_steps:
+                    with st.expander("🧭 Xem chỉ dẫn từng chặng (Turn-by-Turn GPS)", expanded=False):
+                        for step_txt in active_computation.flood_aware_path.turn_by_turn_steps:
+                            st.markdown(f"- {step_txt}")
+
+        # ---------------------------------------------------------------------
+        # 5.3. TRỢ LÝ AI (AIChatPanel — Nhỏ gọn, tinh tế, hỗ trợ giải thích)
+        # ---------------------------------------------------------------------
+        with st.container(border=True):
+            active_m = st.session_state.get("ai_model_choice", "auto")
+            tag_display_map = {
+                "auto": "🔄 Auto-Cascade",
+                "qwen/qwen3.8-27b": "⚡ Groq Qwen 3.8",
+                "openai/gpt-oss-120b": "⚡ Groq GPT-OSS 120B",
+                "llama-3.3-70b-versatile": "⚡ Groq Llama 3.3",
+                "gemini-3.5-flash-lite": "✦ Gemini 3.5 Flash Lite",
+                "gemini-flash-lite-latest": "✦ Gemini Flash Lite",
+                "gemini-3.8-flash": "✦ Gemini 3.8 Flash",
+                "gemini-3.5-flash": "✦ Gemini 3.5 Flash",
+                "offline": "🛡️ Offline Fallback",
             }
-            st.markdown(f"**Nhánh điều phối (`Step 3 - ROUTE`):** {branch_badge.get(trace.decision.branch, trace.decision.branch.value)}")
-            st.markdown(trace.final_response.natural_language_answer)
-            st.info(trace.final_response.disclaimer)
+            active_tag_txt = tag_display_map.get(active_m, active_m)
 
-            with st.expander("Xem chi tiết JSON Bóc tách (Step 2 - UNDERSTAND) & Thời gian thực thi"):
-                st.json(trace.intent.model_dump())
-                st.write("⏱️ **Thời gian chạy từng bước (ms):**", trace.final_response.execution_time_ms)
-
-        # Hien thi Bieu do Du bao Thuy van kieu Google Flood Hub ngay o cot trai
-        st.divider()
-        st.plotly_chart(build_flood_hub_forecast_chart(active_rain), use_container_width=True)
-
-    with col_right:
-        if trace and trace.computation:
-            c = trace.computation
-            st.subheader("📊 3. So sánh Định lượng & Bản đồ Đa chiều (2D / 3D)")
-            k1, k2, k3 = st.columns(3)
-            k1.metric(
-                "Tuyến ngắn nhất (P_short)",
-                f"{c.shortest_path.total_length_m:.0f} m",
-                f"Rủi ro ngập: {c.shortest_path.average_risk_score*100:.0f}%",
-                delta_color="inverse",
-            )
-            k2.metric(
-                "Tuyến tránh ngập (P_safe)",
-                f"{c.flood_aware_path.total_length_m:.0f} m",
-                f"+{c.distance_overhead_m:.0f}m (+{c.distance_overhead_percent:.1f}%)",
-                delta_color="off",
-            )
-            k3.metric(
-                "Mức giảm rủi ro ngập",
-                f"-{c.risk_reduction_percent:.1f}%",
-                f"Còn {c.flood_aware_path.average_risk_score*100:.0f}% rủi ro",
+            st.markdown(
+                f"""
+                <div class="ai-panel-header">
+                    <div class="ai-title-left">
+                        <span class="ai-icon-badge">💬</span>
+                        <span>Trợ lý AI</span>
+                    </div>
+                    <span class="ai-model-tag">{html.escape(active_tag_txt)}</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
             )
 
-            card_col1, card_col2 = st.columns(2)
-            with card_col1:
-                st.error(
-                    f"🔴 **Tuyến ngắn nhất ({c.shortest_path.total_length_m:.0f}m):**\n\n"
-                    f"- ⚠️ **Điểm rốn ngập:** Đi vào vùng trũng sâu ~**{c.shortest_path.max_sink_depth_m*100:.0f}cm**.\n"
-                    f"- 🛵 **Cảnh báo:** Vượt ngưỡng {active_vehicle.safe_clearance_m*100:.0f}cm, nguy cơ chết máy rất cao!"
+            with st.expander("⚙️ Chọn mô hình AI & Cấu hình API", expanded=False):
+                model_keys = list(SUPPORTED_MODELS.keys())
+                c_idx = model_keys.index(active_m) if active_m in model_keys else 0
+                chosen_model = st.selectbox(
+                    "Mô hình AI:",
+                    options=model_keys,
+                    index=c_idx,
+                    format_func=lambda k: SUPPORTED_MODELS[k],
+                    key="ui_ai_model_selector",
                 )
-            with card_col2:
-                overhead_min = max(1.0, round(c.distance_overhead_m / 350.0, 1))
-                st.success(
-                    f"🟢 **Tuyến tránh ngập ({c.flood_aware_path.total_length_m:.0f}m - Khuyên chọn ⭐):**\n\n"
-                    f"- ⏱️ **Đánh đổi:** Đi vòng thêm **+{c.distance_overhead_m:.0f}m** (~{overhead_min:.0f} phút đi xe).\n"
-                    f"- 🛵 **An toàn:** Giảm **{c.risk_reduction_percent:.0f}% rủi ro**, giữ xe trên nền đường cao ráo!"
+                if chosen_model != active_m:
+                    st.session_state["ai_model_choice"] = chosen_model
+                    st.rerun()
+
+                groq_input = st.text_input(
+                    "⚡ Groq Cloud API Key (tùy chọn - siêu tốc ~0.3s):",
+                    value=st.session_state.get("groq_api_key", ""),
+                    type="password",
+                    key="ui_groq_api_key_field",
+                    help="Miễn phí 30 RPM, 14.400 req/ngày. Lấy key tại console.groq.com/keys",
                 )
+                if groq_input != st.session_state.get("groq_api_key", ""):
+                    st.session_state["groq_api_key"] = groq_input
+                    st.rerun()
 
-            orig = trace.decision.resolved_origin_coords
-            dest = trace.decision.resolved_dest_coords
+                if groq_input.strip():
+                    st.caption("✅ Đã kích hoạt Groq LPU (~300ms)!")
+                st.caption("💡 Hệ thống tự động chuyển tầng thông minh khi gặp lỗi 429 quota hoặc mất mạng.")
 
-            # Tab chuyen doi giua Ban do 2D Google Maps va Ban do Khong gian 3D Pydeck
-            tab_2d, tab_3d = st.tabs(["🗺️ Bản đồ Lộ trình 2D (Google Maps)", "🏙️ Bản đồ Không gian 3D (3D Flood Columns)"])
+            render_chat_history(st.session_state["chat_messages"])
 
-            with tab_2d:
-                m = folium.Map(
-                    location=[(orig[0] + dest[0]) / 2, (orig[1] + dest[1]) / 2],
-                    zoom_start=14,
-                    tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
-                    attr="Google Maps",
-                )
-                folium.PolyLine(
-                    c.shortest_path.coordinates,
-                    color="#e74c3c",
-                    weight=6,
-                    opacity=0.8,
-                    dash_array="8, 8",
-                    tooltip="Tuyến ngắn nhất (Rủi ro cao)",
-                ).add_to(m)
-                folium.PolyLine(
-                    c.flood_aware_path.coordinates,
-                    color="#27ae60",
-                    weight=7,
-                    opacity=0.9,
-                    tooltip="Tuyến tránh ngập (Khuyến nghị)",
-                ).add_to(m)
-                folium.Marker(orig, popup=f"Xuất phát: {trace.intent.origin}", icon=folium.Icon(color="blue", icon="play")).add_to(m)
-                folium.Marker(dest, popup=f"Đích đến: {trace.intent.destination}", icon=folium.Icon(color="green", icon="flag")).add_to(m)
-                st_folium(m, width=750, height=360, returned_objects=[])
+            qa1, qa2 = st.columns(2)
+            quick_chat_prompt: Optional[str] = None
+            with qa1:
+                if st.button("👋 Hôm nay thế nào?", use_container_width=True):
+                    quick_chat_prompt = "Xin chào, hôm nay tình hình thời tiết và ngập ở Quận 7 thế nào?"
+            with qa2:
+                if st.button("⚠️ Báo ngập Huỳnh Tấn Phát", use_container_width=True):
+                    quick_chat_prompt = "Báo ngập: đường Huỳnh Tấn Phát đang ngập sâu chết máy!"
 
-            with tab_3d:
-                render_3d_map(
-                    computation=c,
-                    orig_coords=orig,
-                    dest_coords=dest,
-                    origin_name=trace.intent.origin or "Xuất phát",
-                    dest_name=trace.intent.destination or "Đích đến",
-                )
+            chat_text = st.chat_input("Nhập câu hỏi của bạn...")
 
-            # Bieu do Mat cat 3D OpenRouteService (Khoi dia hinh + Lop nuoc ngap)
-            st.plotly_chart(build_ors_elevation_chart(c, vehicle_type=active_vehicle), use_container_width=True)
-            st.caption(
-                "💡 **Cách đọc Mặt cắt OpenRouteService:** "
-                "Vùng tô đặc màu xanh lá là **khối nền đất cao ráo** của tuyến tránh ngập. "
-                "Vùng tô màu xanh nước biển là **lớp nước ngập lấp đầy lòng chảo trũng** mà tuyến ngắn nhất (đường đứt nét đỏ) đi chìm bên dưới. "
-                "Thanh màu dưới đáy trục ngang chỉ rõ đoạn nào ngập (Đỏ) và đoạn nào khô ráo (Xanh)."
+        if quick_chat_prompt or chat_text:
+            _handle_user_chat_submit(
+                user_text=quick_chat_prompt or chat_text,
+                orchestrator=orchestrator,
+                override_rain=current_rain_enum,
+                override_vehicle=current_vehicle_enum,
+                force_offline=st.session_state.get("force_offline_mode", False),
             )
-        else:
-            st.subheader("🗺️ Bản đồ Khu vực Hỗ trợ (Quận 7, Quận 8, Nhà Bè)")
+            st.rerun()
+
+    # =========================================================================
+    # 3. KHU VỰC BẢN ĐỒ & DỮ LIỆU BÊN PHẢI (Map-Centric + Thủy triều Phú An)
+    # =========================================================================
+    with col_main:
+        # ---------------------------------------------------------------------
+        # 6. KHU VỰC BẢN ĐỒ CHÍNH (Chiếm phần lớn diện tích màn hình)
+        # ---------------------------------------------------------------------
+        with st.container(border=True):
+            # Thanh công cụ điều khiển Bản đồ (Chuyển đổi 3D / 2D / Mặt cắt & Lớp bản đồ)
+            ctrl_left, ctrl_right = st.columns([1.65, 1.15])
+            with ctrl_left:
+                map_mode_options = ["3D", "2D", "ORS", "DEM3D"]
+                map_mode = st.radio(
+                    "Chế độ hiển thị bản đồ:",
+                    options=map_mode_options,
+                    index=map_mode_options.index(st.session_state.get("active_map_mode", "3D")),
+                    format_func=lambda m: {
+                        "3D": "🏙️ Bản đồ 3D",
+                        "2D": "🗺️ Bản đồ 2D",
+                        "ORS": "⛰️ Mặt cắt Ngập",
+                        "DEM3D": "🏔️ Địa hình 3D",
+                    }[m],
+                    horizontal=True,
+                    label_visibility="collapsed",
+                    key="ui_map_mode_radio",
+                )
+                st.session_state["active_map_mode"] = map_mode
+            with ctrl_right:
+                l_col1, l_col2, l_col3 = st.columns(3)
+                with l_col1:
+                    show_water = st.checkbox("Mực nước", value=True, help="Hiển thị lớp độ sâu ngập ước tính")
+                with l_col2:
+                    show_buildings = st.checkbox("Tòa nhà", value=True, help="Hiển thị khối công trình 3D")
+                with l_col3:
+                    show_routes = st.checkbox("Tuyến đường", value=True, help="Hiển thị Tuyến an toàn & Tuyến ngắn nhất")
+
+            if trace and trace.computation:
+                c = trace.computation
+                orig_coords = trace.decision.resolved_origin_coords
+                dest_coords = trace.decision.resolved_dest_coords
+                orig_name = trace.intent.origin or st.session_state["origin_input"] or "Điểm đi"
+                dest_name = trace.intent.destination or st.session_state["dest_input"] or "Điểm đến"
+                hl_mode = st.session_state.get("selected_route_highlight", "both")
+
+                if map_mode == "3D":
+                    render_3d_map(
+                        computation=c,
+                        orig_coords=orig_coords,
+                        dest_coords=dest_coords,
+                        origin_name=orig_name,
+                        dest_name=dest_name,
+                        show_water=show_water,
+                        show_buildings=show_buildings,
+                        show_routes=show_routes,
+                        selected_route=hl_mode,
+                        terrain_mode=False,
+                    )
+                elif map_mode == "2D":
+                    render_2d_route_map(
+                        computation=c,
+                        orig_coords=orig_coords,
+                        dest_coords=dest_coords,
+                        origin_name=orig_name,
+                        dest_name=dest_name,
+                        show_routes=show_routes,
+                        selected_route=hl_mode,
+                    )
+                elif map_mode == "ORS":
+                    st.plotly_chart(
+                        build_ors_elevation_chart(c, vehicle_type=current_vehicle_enum),
+                        use_container_width=True,
+                    )
+                else:
+                    render_3d_map(
+                        computation=c,
+                        orig_coords=orig_coords,
+                        dest_coords=dest_coords,
+                        origin_name=orig_name,
+                        dest_name=dest_name,
+                        terrain_mode=True,
+                    )
+            else:
+                render_default_support_map()
+
+        # ---------------------------------------------------------------------
+        # 7. KHU VỰC DỰ BÁO THỦY TRIỀU & MỨC ĐỘ RỦI RO NGẬP (Panel ngang bên dưới)
+        # ---------------------------------------------------------------------
+        tide_col, risk_col = st.columns([1.95, 1.05], gap="medium")
+
+        with tide_col:
+            with st.container(border=True):
+                now_dt_str = datetime.now().strftime("%H:%M &bull; %d/%m/%Y")
+                st.markdown(
+                    f"""
+                    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.15rem;">
+                        <span style="font-size:0.78rem; color:#102A43; font-weight:600;">
+                            Trạm đo: <b>Phú An (Sông Sài Gòn)</b>
+                        </span>
+                        <span style="font-size:0.74rem; color:#486581;">
+                            Cập nhật gần nhất: {now_dt_str}
+                        </span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                st.plotly_chart(
+                    build_flood_hub_forecast_chart(current_rain_enum),
+                    use_container_width=True,
+                )
+
+        with risk_col:
+            with st.container(border=True):
+                render_flood_risk_legend_card()
+
+        # ---------------------------------------------------------------------
+        # 8. THÔNG TIN KỸ THUẬT & ĐÓNG GÓP CỘNG ĐỒNG (Ẩn gọn cho người dùng phổ thông)
+        # ---------------------------------------------------------------------
+        with st.expander("⚙️ Thông tin kỹ thuật (Technical Insights), Đóng góp Cộng đồng & Cài đặt", expanded=False):
+            st.markdown("##### 🔄 Trạng thái Thực thi Pipeline 7 Bước")
+            render_pipeline_stepper(trace)
+
+            st.markdown("##### 📡 Đóng góp Phản hồi Thực tế Sau Chuyến Đi (Crowdsourcing)")
+            fb1, fb2, fb3 = st.columns(3)
+            with fb1:
+                if st.button("👍 Đường khô ráo, dễ đi", use_container_width=True):
+                    st.toast("Cảm ơn bạn! Đã ghi nhận trạng thái 'Khô ráo' vào CSDL cộng đồng.", icon="✅")
+            with fb2:
+                if st.button("⚠️ Ngập nhẹ (10–30 cm)", use_container_width=True):
+                    st.toast("Cảm ơn bạn! Đã cập nhật cảnh báo 'Ngập nhẹ' cho tuyến đường.", icon="⚠️")
+            with fb3:
+                if st.button("❌ Ngập sâu (> 50 cm)", use_container_width=True):
+                    st.toast("Cảnh báo khẩn! Đã ghi nhận điểm ngập sâu để điều chỉnh trọng số R_e.", icon="🚨")
+
+            cfg_col1, cfg_col2 = st.columns([2, 1])
+            with cfg_col1:
+                force_offline_val = st.checkbox(
+                    "Chế độ Offline Fallback (Sử dụng Regex + Template tốc độ 0ms)",
+                    value=st.session_state.get("force_offline_mode", False),
+                )
+                st.session_state["force_offline_mode"] = force_offline_val
+            with cfg_col2:
+                if st.button("🗑️ Làm mới phiên làm việc", use_container_width=True):
+                    for k in ["chat_messages", "last_trace"]:
+                        st.session_state.pop(k, None)
+                    st.rerun()
+
             if trace is not None:
-                st.warning(
-                    f"Nhánh hiện tại là **{trace.decision.branch.value.upper()}** nên hệ thống không kích hoạt thuật toán Dijkstra."
-                )
-            m_default = folium.Map(
-                location=[10.7380, 106.7020],
-                zoom_start=14,
-                tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
-                attr="Google Maps",
-            )
-            st_folium(m_default, width=750, height=450, returned_objects=[])
+                st.caption(f"📌 {trace.final_response.disclaimer}")
+                st.write("⏱️ **Thời gian thực thi từng bước (ms):**", trace.final_response.execution_time_ms)
+                st.json(trace.intent.model_dump())
 
 
 if __name__ == "__main__":

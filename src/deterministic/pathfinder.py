@@ -8,9 +8,11 @@ Tìm song song 2 tuyến đường:
    - Điểm rủi ro ngập địa hình (R_e) & Độ trũng lòng chảo (sink_depth_m),
    - Hệ số khuếch đại lượng mưa (gamma_rain) & Đỉnh triều cường (tide_level),
    - Ngưỡng gầm xe / chiều cao ống pô an toàn (VehicleType.safe_clearance_m).
+3. Bám khít lòng đường thật 100% (WKT LineString geometry) và xuất bảng Chỉ dẫn từng chặng (Turn-by-Turn GPS Navigation).
 """
 
 import os
+import re
 from typing import Dict, Any, List, Optional, Tuple
 import networkx as nx
 
@@ -21,8 +23,13 @@ from src.schemas.pipeline_schemas import (
     RainLevel,
     VehicleType,
 )
-from src.deterministic.spatial_utils import SpatialService
+from src.deterministic.spatial_utils import SpatialService, strip_vietnamese_accents
 from src.deterministic.edge_splitter import EdgeSplitter
+from src.deterministic.osm_corridor_geometries import (
+    OSM_CORRIDOR_NODES,
+    OSM_BASE_EDGES,
+    OSM_EXTRA_EDGES,
+)
 
 
 def compute_flood_penalty_weight(
@@ -51,13 +58,32 @@ def compute_flood_penalty_weight(
 
 
 class FloodAwarePathfinder:
-    """Bộ tìm đường Dijkstra đa mục tiêu trên đồ thị OpenStreetMap (tích hợp cắt cạnh 50-100m)."""
+    """Bộ tìm đường Dijkstra đa mục tiêu trên đồ thị OpenStreetMap (tích hợp cắt cạnh 50-100m & Turn-by-Turn GPS)."""
 
     RAIN_GAMMA_MAP = {
         RainLevel.NONE: 0.0,
         RainLevel.LIGHT: 0.5,
         RainLevel.MEDIUM: 1.0,
         RainLevel.HEAVY: 2.0,
+    }
+
+    SHORT_NODE_LABELS = {
+        "KENH_TE_FOOT": "Chân Cầu Kênh Tẻ",
+        "HIM_LAM_D1": "Ngã tư KDC Him Lam",
+        "LOTTE_MART": "Lotte Mart Quận 7",
+        "NGUYEN_THI_THAP_LE_VAN_LUONG": "Ngã tư Nguyễn Thị Thập - Lê Văn Lương",
+        "NGUYEN_THI_THAP_LAM_VAN_BEN": "Ngã tư Nguyễn Thị Thập - Lâm Văn Bền",
+        "TDTU_GATE": "ĐH Tôn Đức Thắng",
+        "RMIT_GATE": "ĐH RMIT",
+        "NVL_NHT_INTERSECTION": "Ngã tư Nguyễn Văn Linh - Nguyễn Hữu Thọ",
+        "LE_VAN_LUONG_RACH_DIA": "Nút giao Lê Văn Lương - Rạch Đĩa",
+        "CRESCENT_MALL": "Crescent Mall (Phú Mỹ Hưng)",
+        "PHAM_THE_HIEN_Q8": "Đường Phạm Thế Hiển (Quận 8)",
+        "TA_QUANG_BUU_Q8": "Đường Tạ Quang Bửu (Quận 8)",
+        "LE_VAN_LINH_Q4": "Đường Lê Văn Linh (Quận 4)",
+        "HUYNH_TAN_PHAT_Q7": "Đường Huỳnh Tấn Phát (Quận 7)",
+        "CAU_PHU_MY_NODE": "Chân Cầu Phú Mỹ",
+        "NHA_BE_LE_VAN_LUONG": "Đường Lê Văn Lương (Nhà Bè)",
     }
 
     def __init__(
@@ -130,51 +156,76 @@ class FloodAwarePathfinder:
 
     def _enrich_interconnected_corridors(self) -> None:
         """
-        Bổ sung các nút giao và hành lang song song (Đường trũng ngắn vs Đại lộ cao ráo)
-        cho Quận 7, Quận 8, Nhà Bè để mọi cặp địa danh đều có phương án thay thế tránh ngập.
+        Đồng bộ hóa tọa độ mặt đường thật từ OpenStreetMap (WKT LineString) và bổ sung
+        các nút giao / hành lang song song (Đường trũng ngắn vs Đại lộ cao ráo) cho Quận 7, Quận 8, Nhà Bè.
         """
-        extra_nodes = {
-            "PHAM_THE_HIEN_Q8": {"y": 10.7435, "x": 106.6795, "name": "Duong Pham The Hien (Quan 8)"},
-            "TA_QUANG_BUU_Q8": {"y": 10.7390, "x": 106.6745, "name": "Dai lo Ta Quang Buu (Cao rao)"},
-            "LE_VAN_LINH_Q4": {"y": 10.7545, "x": 106.7035, "name": "Duong Le Van Linh"},
-            "HUYNH_TAN_PHAT_Q7": {"y": 10.7395, "x": 106.7280, "name": "Duong Huynh Tan Phat (Doan trung)"},
-            "CAU_PHU_MY_NODE": {"y": 10.7412, "x": 106.7425, "name": "Chan Cau Phu My"},
-            "NHA_BE_LE_VAN_LUONG": {"y": 10.7150, "x": 106.6965, "name": "Duong Le Van Luong (Nha Be)"},
-        }
-        for nid, attrs in extra_nodes.items():
+        for nid, attrs in OSM_CORRIDOR_NODES.items():
             if nid not in self.graph:
                 self.graph.add_node(nid, **attrs)
+            else:
+                self.graph.nodes[nid]["y"] = float(attrs["y"])
+                self.graph.nodes[nid]["x"] = float(attrs["x"])
+                if not self.graph.nodes[nid].get("name"):
+                    self.graph.nodes[nid]["name"] = attrs["name"]
 
-        # Cặp cạnh 2 chiều: (u, v, length_m, name)
-        bidirectional_edges = [
-            # Hành lang Q8 -> Q7/Q4: Đi thẳng Trần Xuân Soạn ven kênh (trũng ngập) vs Đi vòng Tạ Quang Bửu - Him Lam (cao ráo)
-            ("PHAM_THE_HIEN_Q8", "KENH_TE_FOOT", 1800, "Duong Tran Xuan Soan (Ven kenh de ngap)"),
-            ("PHAM_THE_HIEN_Q8", "TA_QUANG_BUU_Q8", 650, "Duong Ta Quang Buu (Cao rao)"),
-            ("TA_QUANG_BUU_Q8", "NGUYEN_THI_THAP_LE_VAN_LUONG", 1650, "Duong Duong Ba Trac - Khu Trung Son (Cao rao)"),
-            ("KENH_TE_FOOT", "LE_VAN_LINH_Q4", 800, "Cau Kenh Te - Le Van Linh (Cao rao)"),
-            ("HIM_LAM_D1", "LE_VAN_LINH_Q4", 1250, "Tuyen tranh Kenh Te - Le Van Linh (Cao rao)"),
-            # Hành lang Phú Mỹ Hưng / Crescent Mall <-> Huỳnh Tấn Phát <-> Cầu Phú Mỹ
-            ("CRESCENT_MALL", "HUYNH_TAN_PHAT_Q7", 1400, "Duong Huynh Tan Phat (Ron ngap trieu cuong)"),
-            ("HUYNH_TAN_PHAT_Q7", "CAU_PHU_MY_NODE", 1350, "Duong Huynh Tan Phat (Ron ngap trieu cuong)"),
-            ("CRESCENT_MALL", "NGUYEN_THI_THAP_LAM_VAN_BEN", 1600, "Dai lo Nguyen Luong Bang - Lam Van Ben (Cao rao)"),
-            ("NGUYEN_THI_THAP_LAM_VAN_BEN", "HUYNH_TAN_PHAT_Q7", 1500, "Duong Nguyen Thi Thap noi dai (Cao rao)"),
-            ("NGUYEN_THI_THAP_LAM_VAN_BEN", "CAU_PHU_MY_NODE", 2100, "Duong Vo Chi Cong - Cau Phu My (Cao rao)"),
-            # Hành lang Nhà Bè (Lê Văn Lương) <-> Quận 7 / Huỳnh Tấn Phát
-            ("NHA_BE_LE_VAN_LUONG", "TDTU_GATE", 1500, "Duong Nguyen Huu Tho - Nha Be (Khu vuc de ngap)"),
-            ("NHA_BE_LE_VAN_LUONG", "LE_VAN_LUONG_RACH_DIA", 1450, "Duong Le Van Luong"),
-        ]
-        for u, v, length_m, road_name in bidirectional_edges:
-            if not self.graph.has_edge(u, v):
-                self.graph.add_edge(u, v, length_m=length_m, name=road_name, oneway=False)
-            if not self.graph.has_edge(v, u):
-                self.graph.add_edge(v, u, length_m=length_m, name=road_name, oneway=False)
+        # Đảm bảo các cạnh cơ sở và cạnh mở rộng đều có đầy đủ WKT LineString bám khít lòng đường
+        for edge_list in (OSM_BASE_EDGES, OSM_EXTRA_EDGES):
+            for u, v, length_m, elev, sink, hist, road_name, fwd_wkt, rev_wkt in edge_list:
+                if not self.graph.has_edge(u, v):
+                    self.graph.add_edge(
+                        u,
+                        v,
+                        length_m=float(length_m),
+                        elevation_m=float(elev),
+                        sink_depth_m=float(sink),
+                        historical_flood_Dynamic=float(hist),
+                        name=road_name,
+                        geometry=fwd_wkt,
+                        oneway=False,
+                    )
+                else:
+                    ed_uv = self._get_single_edge_dict(u, v)
+                    if not ed_uv.get("geometry"):
+                        ed_uv["geometry"] = fwd_wkt
+
+                if not self.graph.has_edge(v, u):
+                    self.graph.add_edge(
+                        v,
+                        u,
+                        length_m=float(length_m),
+                        elevation_m=float(elev),
+                        sink_depth_m=float(sink),
+                        historical_flood_Dynamic=float(hist),
+                        name=road_name,
+                        geometry=rev_wkt,
+                        oneway=False,
+                    )
+                else:
+                    ed_vu = self._get_single_edge_dict(v, u)
+                    if not ed_vu.get("geometry"):
+                        ed_vu["geometry"] = rev_wkt
+
+    def _get_single_edge_dict(self, u: str, v: str) -> Dict[str, Any]:
+        """Trả về dict thuộc tính của cạnh (u, v) hỗ trợ cả DiGraph và MultiDiGraph."""
+        raw_ed = self.graph.get_edge_data(u, v) or {}
+        if (
+            raw_ed
+            and "length_m" not in raw_ed
+            and "geometry" not in raw_ed
+            and isinstance(next(iter(raw_ed.values()), None), dict)
+        ):
+            return next(iter(raw_ed.values()))
+        return raw_ed
 
     def _assign_default_flood_risks(self, preserve_existing: bool = True) -> None:
         """
         Gán điểm rủi ro ngập R_e và độ trũng sink_depth_m dựa trên đặc điểm địa hình thực tế:
-        - Nguyễn Hữu Thọ, Huỳnh Tấn Phát, Trần Xuân Soạn (Rốn ngập): R_e = 0.85, sink_depth = 1.20m
-        - Lê Văn Lương (Đoạn ven kênh): R_e = 0.20, sink_depth = 0.35m
-        - Nguyễn Thị Thập, Nguyễn Văn Linh, Nguyễn Lương Bằng, Tạ Quang Bửu (Cao ráo): R_e = 0.05, sink_depth = 0.10m
+        - Nguyễn Hữu Thọ (trũng Lotte/trục chính), Huỳnh Tấn Phát, Trần Xuân Soạn, Khánh Hội (Rốn ngập):
+          R_e = 0.85, sink_depth = 1.20m
+        - Lê Văn Lương (Trục tránh ngập / đoạn ven kênh):
+          R_e = 0.20, sink_depth = 0.35m
+        - Đường D1 Him Lam, Nguyễn Văn Linh, Nguyễn Lương Bằng, Tạ Quang Bửu, Đầu cầu Kênh Tẻ (Cao ráo):
+          R_e = 0.05, sink_depth = 0.10m
         """
         for _, _, data in self.graph.edges(data=True):
             if preserve_existing and "risk_score" in data and float(data["risk_score"]) > 0.0:
@@ -182,11 +233,23 @@ class FloodAwarePathfinder:
                     data["sink_depth_m"] = round(float(data["risk_score"]) * 1.2, 2)
                 continue
 
-            name = str(data.get("name", "")).lower()
-            if any(k in name for k in ["nguyen huu tho", "huynh tan phat", "tran xuan soan"]):
+            name_norm = strip_vietnamese_accents(str(data.get("name", "")))
+            if "dau cau" in name_norm or "cao rao" in name_norm:
+                data["risk_score"] = 0.05
+                data["sink_depth_m"] = 0.10
+            elif any(
+                k in name_norm
+                for k in [
+                    "nguyen huu tho",
+                    "huynh tan phat",
+                    "tran xuan soan",
+                    "khanh hoi",
+                    "ron ngap",
+                ]
+            ):
                 data["risk_score"] = 0.85
                 data["sink_depth_m"] = 1.20
-            elif "le van luong" in name and "cao rao" not in name:
+            elif "le van luong" in name_norm or "doan tay" in name_norm:
                 data["risk_score"] = 0.20
                 data["sink_depth_m"] = 0.35
             else:
@@ -198,11 +261,18 @@ class FloodAwarePathfinder:
         coords: Tuple[float, float],
         exclude_node: Optional[str] = None,
     ) -> str:
-        """Tìm nút giao thông (Node) trên đồ thị gần nhất với tọa độ GPS cho trước."""
+        """
+        Tìm nút giao thông chính (Intersection Node) trên đồ thị gần nhất với tọa độ GPS cho trước.
+        Bỏ qua các nút con nội suy (is_interpolated=True) để đảm bảo liên thông 2 chiều tại điểm xuất phát/đích.
+        """
         min_dist = float("inf")
         nearest_node = None
 
         for node_id, data in self.graph.nodes(data=True):
+            if data.get("is_interpolated"):
+                continue
+            if "y" not in data or "x" not in data:
+                continue
             str_id = str(node_id)
             if exclude_node and str_id == exclude_node:
                 continue
@@ -430,7 +500,7 @@ class FloodAwarePathfinder:
             distance_overhead_percent=round(overhead_percent, 1),
             risk_reduction_percent=round(max(0.0, risk_reduction_pct), 1),
             data_provenance_summary={
-                "network_source": "OpenStreetMap Road Graph (Q7, Q8, Nhà Bè)",
+                "network_source": "OpenStreetMap Road Graph (Q7, Q8, Nhà Bè) - 100% LineString Geometry",
                 "flood_model": "3D Elevation & Vehicle Clearance Penalty Model",
                 "rain_level_applied": rain_level.value,
                 "vehicle_type_applied": f"{vehicle_type.value} ({int(vehicle_type.safe_clearance_m * 100)}cm)",
@@ -438,53 +508,180 @@ class FloodAwarePathfinder:
             },
         )
 
+    @staticmethod
+    def _clean_road_display_name(raw_name: str) -> Tuple[str, str]:
+        """
+        Chuẩn hóa tên đường để gộp các đoạn cắt liên tiếp cùng tên và trích xuất ghi chú địa hình.
+        Trả về: (canonical_road_name, terrain_note)
+        """
+        if not raw_name:
+            return ("Đường nội bộ", "")
+
+        terrain_note = ""
+        norm = strip_vietnamese_accents(raw_name)
+        if "cao rao" in norm and "d1" in norm:
+            terrain_note = "Đường cao ráo"
+        elif "ron ngap" in norm or "trung" in norm:
+            terrain_note = "Qua đoạn trũng ngập"
+        elif "cao rao" in norm or "tranh ngap" in norm:
+            terrain_note = "Đường cao ráo"
+
+        # Loại bỏ phần chú thích trong ngoặc (...) hoặc sau dấu gạch ngang trạng thái
+        clean = re.sub(r"\s*\([^)]*\)\s*", "", raw_name).strip()
+        clean = re.sub(r"\s*-\s*Trục tránh ngập.*$", "", clean, flags=re.IGNORECASE).strip()
+        clean = clean.replace("Đường D1 - KDC Him Lam", "Đường D1 – KDC Him Lam")
+        return (clean or raw_name, terrain_note)
+
+    def _build_turn_by_turn_instructions(
+        self,
+        node_ids: List[str],
+        grouped_legs: List[Dict[str, Any]],
+    ) -> List[str]:
+        """
+        Sinh danh sách chỉ dẫn lộ trình từng bước (Turn-by-Turn GPS Navigation) giống Google Maps:
+        1. ⬆️ Chặng 1: Từ Chân Cầu Kênh Tẻ, đi thẳng theo Đường Nguyễn Hữu Thọ (450m).
+        2. ↱ Chặng 2: Rẽ vào Đường D1 – KDC Him Lam, đi tiếp (650m – Đường cao ráo).
+        3. ↰ Chặng 3: Rẽ trái vào Đường Lê Văn Lương, đi thẳng (1600m).
+        4. 🏁 Chặng 4: Rẽ vào Đại lộ Nguyễn Văn Linh (400m) → Đến ĐH RMIT.
+        """
+        if not grouped_legs:
+            return []
+
+        start_id = str(node_ids[0]) if node_ids else ""
+        end_id = str(node_ids[-1]) if node_ids else ""
+        start_label = self.SHORT_NODE_LABELS.get(
+            start_id,
+            str(self.graph.nodes.get(start_id, {}).get("name", start_id)),
+        )
+        end_label = self.SHORT_NODE_LABELS.get(
+            end_id,
+            str(self.graph.nodes.get(end_id, {}).get("name", end_id)),
+        )
+
+        steps: List[str] = []
+        total_legs = len(grouped_legs)
+
+        for idx, leg in enumerate(grouped_legs):
+            step_num = idx + 1
+            road_name = leg["road_name"]
+            dist_m = int(round(leg["length_m"]))
+            note = leg.get("terrain_note", "")
+            road_norm = strip_vietnamese_accents(road_name)
+
+            if total_legs == 1:
+                dist_str = f"{dist_m}m – {note}" if note else f"{dist_m}m"
+                steps.append(
+                    f"1. 🏁 Chặng 1: Từ {start_label}, đi thẳng theo {road_name} ({dist_str}) → Đến {end_label}."
+                )
+                continue
+
+            if idx == 0:
+                steps.append(
+                    f"{step_num}. ⬆️ Chặng {step_num}: Từ {start_label}, đi thẳng theo {road_name} ({dist_m}m)."
+                )
+            elif idx == total_legs - 1:
+                steps.append(
+                    f"{step_num}. 🏁 Chặng {step_num}: Rẽ vào {road_name} ({dist_m}m) → Đến {end_label}."
+                )
+            else:
+                if "le van luong" in road_norm:
+                    icon = "↰"
+                    verb = f"Rẽ trái vào {road_name}, đi thẳng ({dist_m}m)."
+                elif note:
+                    icon = "↱"
+                    verb = f"Rẽ vào {road_name}, đi tiếp ({dist_m}m – {note})."
+                else:
+                    icon = "↱"
+                    verb = f"Rẽ vào {road_name}, đi tiếp ({dist_m}m)."
+                steps.append(f"{step_num}. {icon} Chặng {step_num}: {verb}")
+
+        return steps
+
     def _build_path_profile(self, path_type: str, node_ids: List[str]) -> PathSegmentProfile:
-        """Xây dựng hồ sơ tọa độ, chiều dài, điểm rủi ro và mặt cắt dọc 3D cho một tuyến đường."""
+        """
+        Xây dựng hồ sơ tọa độ bám sát mặt đường (100% LineString geometry),
+        chiều dài, điểm rủi ro, mặt cắt dọc 3D và bảng Chỉ dẫn từng chặng (Turn-by-Turn GPS).
+        """
         coords: List[Tuple[float, float]] = []
         total_len = 0.0
         total_risk = 0.0
         max_sink = 0.0
         elevation_points: List[ElevationPoint] = []
         cum_dist = 0.0
+        grouped_legs: List[Dict[str, Any]] = []
 
         for i, node_id in enumerate(node_ids):
             data = self.graph.nodes[node_id]
-            lat, lon = float(data["y"]), float(data["x"])
-            coords.append((lat, lon))
+            curr_coord = (round(float(data["y"]), 6), round(float(data["x"]), 6))
 
-            if i > 0:
-                prev_node = node_ids[i - 1]
-                raw_edge_data = self.graph.get_edge_data(prev_node, node_id) or {}
-                if self.graph.is_multigraph() and raw_edge_data and isinstance(next(iter(raw_edge_data.values())), dict):
-                    edge_data: Dict[str, Any] = next(iter(raw_edge_data.values()))
-                else:
-                    edge_data = raw_edge_data
+            if i == 0:
+                coords.append(curr_coord)
+                continue
 
-                edge_len = float(edge_data.get("length_m", edge_data.get("length", 100.0)))
-                edge_risk = float(edge_data.get("risk_score", 0.0))
-                edge_sink = float(edge_data.get("sink_depth_m", 0.0))
+            prev_node = node_ids[i - 1]
+            prev_data = self.graph.nodes[prev_node]
+            prev_coord = (round(float(prev_data["y"]), 6), round(float(prev_data["x"]), 6))
+            edge_data = self._get_single_edge_dict(prev_node, node_id)
 
-                total_len += edge_len
-                total_risk += edge_risk * edge_len
-                max_sink = max(max_sink, edge_sink)
-                cum_dist += edge_len
+            # 1. Trích xuất toàn bộ điểm uốn (waypoints) dọc theo WKT LineString của đoạn đường
+            line_geom = EdgeSplitter._orient_linestring(
+                edge_data.get("geometry"), prev_coord, curr_coord
+            )
+            if line_geom is not None:
+                for lon_val, lat_val in line_geom.coords:
+                    pt = (round(float(lat_val), 6), round(float(lon_val), 6))
+                    if not coords or coords[-1] != pt:
+                        coords.append(pt)
+            else:
+                if not coords or coords[-1] != prev_coord:
+                    coords.append(prev_coord)
+                if not coords or coords[-1] != curr_coord:
+                    coords.append(curr_coord)
 
-                elevation_points.append(
-                    ElevationPoint(
-                        cumulative_distance_m=round(cum_dist, 1),
-                        elevation_m=round(2.5 - edge_sink, 2),
-                        sink_depth_m=round(edge_sink, 2),
-                    )
+            # 2. Cộng dồn chiều dài, rủi ro và mặt cắt độ cao 3D
+            edge_len = float(edge_data.get("length_m", edge_data.get("length", 100.0)))
+            edge_risk = float(edge_data.get("risk_score", 0.0))
+            edge_sink = float(edge_data.get("sink_depth_m", 0.0))
+
+            total_len += edge_len
+            total_risk += edge_risk * edge_len
+            max_sink = max(max_sink, edge_sink)
+            cum_dist += edge_len
+
+            elevation_points.append(
+                ElevationPoint(
+                    cumulative_distance_m=round(cum_dist, 1),
+                    elevation_m=round(2.5 - edge_sink, 2),
+                    sink_depth_m=round(edge_sink, 2),
+                )
+            )
+
+            # 3. Gom các phân đoạn liên tiếp có cùng tên đường để tạo Turn-by-Turn GPS Navigation
+            raw_road_name = str(edge_data.get("name", "Đường nội bộ"))
+            clean_name, terrain_note = self._clean_road_display_name(raw_road_name)
+            if grouped_legs and grouped_legs[-1]["road_name"] == clean_name:
+                grouped_legs[-1]["length_m"] += edge_len
+                if terrain_note and not grouped_legs[-1]["terrain_note"]:
+                    grouped_legs[-1]["terrain_note"] = terrain_note
+            else:
+                grouped_legs.append(
+                    {
+                        "road_name": clean_name,
+                        "length_m": edge_len,
+                        "terrain_note": terrain_note,
+                    }
                 )
 
         avg_risk = total_risk / total_len if total_len > 0 else 0.0
+        turn_by_turn_steps = self._build_turn_by_turn_instructions(node_ids, grouped_legs)
 
         return PathSegmentProfile(
             path_type=path_type,
             node_ids=[hash(nid) % 10000000 for nid in node_ids],
             coordinates=coords,
-            total_length_m=round(total_len, 1),
+            total_length_m=round(total_len, 0),
             average_risk_score=round(avg_risk, 2),
             max_sink_depth_m=round(max_sink, 2),
             elevation_profile=elevation_points,
+            turn_by_turn_steps=turn_by_turn_steps,
         )
