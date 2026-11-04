@@ -164,6 +164,66 @@ class TestFloodAwarePathfinder(unittest.TestCase):
         self.assertGreaterEqual(res.flood_aware_path.total_length_m, res.shortest_path.total_length_m)
         self.assertGreater(res.risk_reduction_percent, 50.0)
 
+    def test_tuesday_week2_dual_dijkstra_and_latency_under_50ms(self):
+        """
+        [Nhiệm vụ Thứ Ba - Tuần 2] Kiểm tra thuật toán Dijkstra tìm đồng thời cả 2 tuyến P_short và P_safe,
+        đo thời gian thực thi (Benchmark Latency) đảm bảo đạt mục tiêu < 50ms.
+        """
+        pathfinder = FloodAwarePathfinder(enable_edge_splitting=True)
+        bench = pathfinder.benchmark_dual_dijkstra_latency(
+            origin_coords=(10.7485, 106.7018),  # Chân Cầu Kênh Tẻ
+            dest_coords=(10.7295, 106.6945),    # ĐH RMIT
+            rain_level=RainLevel.HEAVY,
+            vehicle_type=VehicleType.SCOOTER,
+            iterations=10,
+        )
+        self.assertTrue(bench["meets_sla"], f"Latency vượt 50ms: {bench['avg_latency_ms']}ms")
+        self.assertLess(bench["avg_latency_ms"], 50.0)
+        self.assertGreater(bench["safe_path_length_m"], 0.0)
+        self.assertGreater(bench["shortest_path_length_m"], 0.0)
+
+    def test_wednesday_week2_calibrate_beta_and_gamma_bounded_detour_30_50_percent(self):
+        """
+        [Nhiệm vụ Thứ Tư - Tuần 2] Kiểm tra cơ chế tinh chỉnh tham số phạt beta và hệ số mưa gamma_rain
+        để đường an toàn P_safe không bị vòng quá 30% - 50% độ dài so với P_short:
+        - Tuyến 1 (A -> B trực tiếp, 1000m): R_e = 0.70, ngập nhẹ 12cm (đi được nhưng rủi ro cao).
+        - Tuyến 2 (A -> M -> B vòng vừa phải, 1380m -> +38% nằm trong [30%, 50%]): R_e = 0.25 (an toàn hợp lý).
+        - Tuyến 3 (A -> F -> B vòng quá xa, 2100m -> +110% > 50%): R_e = 0.02.
+        Nếu dùng beta=4.5, gamma=2.0 cố định: trọng số Tuyến 2 = 1380 * (1 + 2 * 1.125) = 4485 > Tuyến 3 = 2100 * (1 + 2 * 0.09) = 2478 -> Bị chọn Tuyến 3 (+110%).
+        Khi kích hoạt calibrate_beta_and_gamma: tự động hạ (beta, gamma) để chọn Tuyến 2 (1380m, +38% <= 50%)!
+        """
+        g = nx.DiGraph()
+        g.add_node("A", y=10.7420, x=106.7012)
+        g.add_node("B", y=10.7325, x=106.6992)
+        g.add_node("M", y=10.7380, x=106.6980)
+        g.add_node("F", y=10.7450, x=106.6850)
+
+        # Tuyến 1 (1000m): R_e = 0.70, water_depth_m = 0.12m (<= 0.15m nên không bị prune cứng)
+        g.add_edge("A", "B", length_m=1000.0, risk_score=0.70, sink_depth_m=0.40, water_depth_m=0.12)
+        # Tuyến 2 (1380m, +38%): R_e = 0.25, water_depth_m = 0.05m
+        g.add_edge("A", "M", length_m=690.0, risk_score=0.25, sink_depth_m=0.15, water_depth_m=0.05)
+        g.add_edge("M", "B", length_m=690.0, risk_score=0.25, sink_depth_m=0.15, water_depth_m=0.05)
+        # Tuyến 3 (2100m, +110%): R_e = 0.02, water_depth_m = 0.01m
+        g.add_edge("A", "F", length_m=1050.0, risk_score=0.02, sink_depth_m=0.05, water_depth_m=0.01)
+        g.add_edge("F", "B", length_m=1050.0, risk_score=0.02, sink_depth_m=0.05, water_depth_m=0.01)
+
+        pf = FloodAwarePathfinder(graph=g, enable_edge_splitting=False)
+        res = pf.compute_routes(
+            origin_coords=(10.7420, 106.7012),
+            dest_coords=(10.7325, 106.6992),
+            rain_level=RainLevel.HEAVY,
+            vehicle_type=VehicleType.SCOOTER,
+            beta=4.5,
+            max_detour_ratio=0.50,
+        )
+
+        self.assertAlmostEqual(res.shortest_path.total_length_m, 1000.0, places=0)
+        self.assertAlmostEqual(res.flood_aware_path.total_length_m, 1380.0, places=0)
+        self.assertLessEqual(res.distance_overhead_percent, 50.0)
+        self.assertGreaterEqual(res.distance_overhead_percent, 30.0)
+        self.assertGreater(res.risk_reduction_percent, 60.0)
+        self.assertEqual(res.data_provenance_summary["calibration_status"], "CALIBRATED_WITHIN_BOUND")
+
 
 if __name__ == "__main__":
     unittest.main()

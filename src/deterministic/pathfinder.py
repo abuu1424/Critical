@@ -13,6 +13,7 @@ Tìm song song 2 tuyến đường:
 
 import os
 import re
+import time
 from typing import Dict, Any, List, Optional, Tuple
 import networkx as nx
 
@@ -66,6 +67,12 @@ class FloodAwarePathfinder:
         RainLevel.MEDIUM: 1.0,
         RainLevel.HEAVY: 2.0,
     }
+
+    DEFAULT_BETA_PENALTY: float = 4.5
+    MAX_DETOUR_OVERHEAD_RATIO: float = 0.50
+    TARGET_ROUTING_SLA_MS: float = 50.0
+    BETA_CALIBRATION_CANDIDATES: Tuple[float, ...] = (4.5, 3.5, 2.5, 1.8, 1.2, 0.8, 0.5)
+    GAMMA_SCALE_CANDIDATES: Tuple[float, ...] = (1.0, 0.75, 0.5, 0.3)
 
     SHORT_NODE_LABELS = {
         "KENH_TE_FOOT": "Chân Cầu Kênh Tẻ",
@@ -363,6 +370,7 @@ class FloodAwarePathfinder:
         vehicle_type: VehicleType = VehicleType.SCOOTER,
         tide_level: Optional[float] = None,
         beta: float = 4.5,
+        gamma_scale: float = 1.0,
     ) -> float:
         """
         Công thức tính trọng số cạnh vật lý đa biến:
@@ -394,13 +402,140 @@ class FloodAwarePathfinder:
         else:
             vehicle_factor = 1.0
 
-        eff_gamma = max(gamma, 0.5) if (tide_level and tide_level >= 1.40) else gamma
+        base_gamma = max(gamma, 0.5) if (tide_level and tide_level >= 1.40) else gamma
+        eff_gamma = max(0.0, base_gamma * float(gamma_scale))
         return compute_flood_penalty_weight(
             length_m=length,
             risk_score=risk,
             beta=beta,
             gamma_rain=eff_gamma,
             vehicle_factor=vehicle_factor,
+        )
+
+    def _evaluate_path_length_and_risk(self, node_ids: List[str]) -> Tuple[float, float]:
+        """
+        Tính nhanh tổng chiều dài vật lý (m) và điểm rủi ro ngập trung bình có trọng số
+        của một lộ trình (node_ids) trong O(|P|) để phục vụ tinh chỉnh tham số beta & gamma_rain.
+        """
+        if len(node_ids) < 2:
+            return (0.0, 0.0)
+        total_len = 0.0
+        weighted_risk = 0.0
+        for i in range(1, len(node_ids)):
+            edge_data = self._get_single_edge_dict(node_ids[i - 1], node_ids[i])
+            seg_len = float(edge_data.get("length_m", edge_data.get("length", 100.0)))
+            seg_risk = float(edge_data.get("risk_score", 0.0))
+            total_len += seg_len
+            weighted_risk += seg_risk * seg_len
+        avg_risk = weighted_risk / total_len if total_len > 0 else 0.0
+        return (total_len, avg_risk)
+
+    def calibrate_beta_and_gamma(
+        self,
+        start_node: str,
+        end_node: str,
+        search_graph: nx.Graph,
+        shortest_node_ids: List[str],
+        rain_level: RainLevel,
+        vehicle_type: VehicleType = VehicleType.SCOOTER,
+        tide_level: Optional[float] = None,
+        initial_beta: float = DEFAULT_BETA_PENALTY,
+        max_detour_ratio: float = MAX_DETOUR_OVERHEAD_RATIO,
+    ) -> Tuple[List[str], float, float, str]:
+        """
+        [Nhiệm vụ Thứ Tư - Tuần 2] Tinh chỉnh tham số phạt beta và hệ số mưa gamma_rain
+        để lộ trình an toàn P_safe giảm thiểu rủi ro ngập nhưng không bị vòng quá 30% - 50%
+        độ dài so với lộ trình ngắn nhất P_short (tức L(P_safe) <= (1 + max_detour_ratio) * L(P_short)).
+
+        Trả về: (best_node_ids, applied_beta, applied_gamma_rain, calibration_status)
+        """
+        shortest_len_m, shortest_risk = self._evaluate_path_length_and_risk(shortest_node_ids)
+        base_gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
+        if tide_level and tide_level >= 1.40:
+            base_gamma = max(base_gamma, 0.5)
+
+        def make_weight_fn(beta_val: float, g_scale: float):
+            def weight_fn(u, v, d):
+                if self.graph.is_multigraph() and d and isinstance(next(iter(d.values())), dict):
+                    return min(
+                        self._compute_edge_weight(
+                            edge_data=attr,
+                            rain_level=rain_level,
+                            vehicle_type=vehicle_type,
+                            tide_level=tide_level,
+                            beta=beta_val,
+                            gamma_scale=g_scale,
+                        )
+                        for attr in d.values()
+                    )
+                return self._compute_edge_weight(
+                    edge_data=d,
+                    rain_level=rain_level,
+                    vehicle_type=vehicle_type,
+                    tide_level=tide_level,
+                    beta=beta_val,
+                    gamma_scale=g_scale,
+                )
+            return weight_fn
+
+        # Bước 1: Tìm đường với bộ tham số mặc định (initial_beta, gamma_scale=1.0)
+        initial_path = nx.shortest_path(
+            search_graph,
+            source=start_node,
+            target=end_node,
+            weight=make_weight_fn(initial_beta, 1.0),
+        )
+        init_len_m, init_risk = self._evaluate_path_length_and_risk(initial_path)
+
+        if shortest_len_m <= 0.0:
+            return (initial_path, round(initial_beta, 2), round(base_gamma, 2), "OPTIMAL_WITHIN_BOUND")
+
+        init_detour_ratio = (init_len_m - shortest_len_m) / shortest_len_m
+        if init_detour_ratio <= max_detour_ratio + 1e-6:
+            return (initial_path, round(initial_beta, 2), round(base_gamma, 2), "OPTIMAL_WITHIN_BOUND")
+
+        # Bước 2: Nếu đường vòng > max_detour_ratio (50%), quét lưới giảm dần (beta, gamma_scale)
+        # để tìm tuyến trung gian có rủi ro thấp hơn P_short nhưng độ vòng <= max_detour_ratio (30% - 50%).
+        best_bounded_path: Optional[List[str]] = None
+        best_bounded_risk: float = float("inf")
+        best_bounded_beta: float = initial_beta
+        best_bounded_gamma: float = base_gamma
+
+        for g_scale in self.GAMMA_SCALE_CANDIDATES:
+            for beta_cand in self.BETA_CALIBRATION_CANDIDATES:
+                if beta_cand == initial_beta and g_scale == 1.0:
+                    continue
+                cand_path = nx.shortest_path(
+                    search_graph,
+                    source=start_node,
+                    target=end_node,
+                    weight=make_weight_fn(beta_cand, g_scale),
+                )
+                cand_len_m, cand_risk = self._evaluate_path_length_and_risk(cand_path)
+                detour_ratio = (cand_len_m - shortest_len_m) / shortest_len_m
+
+                if detour_ratio <= max_detour_ratio + 1e-6 and cand_risk < shortest_risk - 1e-6:
+                    if cand_risk < best_bounded_risk:
+                        best_bounded_risk = cand_risk
+                        best_bounded_path = cand_path
+                        best_bounded_beta = beta_cand
+                        best_bounded_gamma = base_gamma * g_scale
+
+        if best_bounded_path is not None:
+            return (
+                best_bounded_path,
+                round(best_bounded_beta, 2),
+                round(best_bounded_gamma, 2),
+                "CALIBRATED_WITHIN_BOUND",
+            )
+
+        # Bước 3: Nếu mọi đường tránh ngập đều bắt buộc dài hơn 50% (ví dụ đường ngắn hơn đã bị tỉa vì ngập sâu),
+        # ưu tiên giữ tuyến an toàn nhất và báo trạng thái SAFETY_PRIORITIZED_OVER_BOUND.
+        return (
+            initial_path,
+            round(initial_beta, 2),
+            round(base_gamma, 2),
+            "SAFETY_PRIORITIZED_OVER_BOUND",
         )
 
     def compute_routes(
@@ -411,14 +546,18 @@ class FloodAwarePathfinder:
         vehicle_type: VehicleType = VehicleType.SCOOTER,
         tide_level: Optional[float] = None,
         enable_pruning: bool = True,
+        beta: float = DEFAULT_BETA_PENALTY,
+        max_detour_ratio: float = MAX_DETOUR_OVERHEAD_RATIO,
     ) -> ComputationResult:
         """
-        Chạy thuật toán Dijkstra tìm song song 2 tuyến:
-        - shortest_path (P_short): Ngắn nhất về khoảng cách trên đồ thị gốc
-        - flood_aware_path (P_safe): Áp dụng Tỉa cạnh (Edge Pruning) theo ngưỡng gầm xe + Trọng số phạt W_e.
-          Nếu tỉa cạnh làm đứt hoàn toàn mọi đường nối (NetworkXNoPath), tự động kích hoạt
-          Nới lỏng an toàn (Safety Relaxation) trên đồ thị gốc.
+        [Nhiệm vụ Thứ Ba & Thứ Tư - Tuần 2]
+        Chạy thuật toán Dijkstra tìm đồng thời 2 tuyến (mục tiêu thời gian chạy < 50ms):
+        - shortest_path (P_short): Ngắn nhất về khoảng cách trên đồ thị gốc.
+        - flood_aware_path (P_safe): Áp dụng Tỉa cạnh (Edge Pruning) theo ngưỡng gầm xe + Trọng số phạt W_e
+          kèm cơ chế Tinh chỉnh (beta, gamma_rain) để hạn chế đường vòng vượt quá 30% - 50%.
         """
+        t_start = time.perf_counter()
+
         start_node = self.find_nearest_node(origin_coords)
         end_node = self.find_nearest_node(dest_coords)
 
@@ -431,29 +570,13 @@ class FloodAwarePathfinder:
                 return min(float(attr.get("length_m", attr.get("length", 100.0))) for attr in d.values())
             return float(d.get("length_m", d.get("length", 100.0)))
 
-        def flood_weight(u, v, d):
-            if self.graph.is_multigraph() and d and isinstance(next(iter(d.values())), dict):
-                return min(
-                    self._compute_edge_weight(
-                        edge_data=attr,
-                        rain_level=rain_level,
-                        vehicle_type=vehicle_type,
-                        tide_level=tide_level,
-                    )
-                    for attr in d.values()
-                )
-            return self._compute_edge_weight(
-                edge_data=d,
-                rain_level=rain_level,
-                vehicle_type=vehicle_type,
-                tide_level=tide_level,
-            )
-
         shortest_node_ids = nx.shortest_path(
             self.graph, source=start_node, target=end_node, weight=shortest_weight
         )
 
         pruning_status = "DISABLED"
+        active_search_graph: nx.Graph = self.graph
+
         if enable_pruning:
             pruned_graph = self.get_pruned_graph_view(
                 rain_level=rain_level,
@@ -461,23 +584,50 @@ class FloodAwarePathfinder:
                 tide_level=tide_level,
             )
             try:
-                flood_node_ids = nx.shortest_path(
-                    pruned_graph, source=start_node, target=end_node, weight=flood_weight
+                # Kiểm tra tính liên thông trên đồ thị đã tỉa và tinh chỉnh (beta, gamma_rain)
+                flood_node_ids, applied_beta, applied_gamma, calibration_status = self.calibrate_beta_and_gamma(
+                    start_node=start_node,
+                    end_node=end_node,
+                    search_graph=pruned_graph,
+                    shortest_node_ids=shortest_node_ids,
+                    rain_level=rain_level,
+                    vehicle_type=vehicle_type,
+                    tide_level=tide_level,
+                    initial_beta=beta,
+                    max_detour_ratio=max_detour_ratio,
                 )
                 pruning_status = "STRICT_PRUNED"
             except (nx.NetworkXNoPath, nx.NodeNotFound):
                 # Cơ chế Nới lỏng an toàn (Safety Relaxation): khi mọi nhánh đều vượt ngưỡng gầm xe
-                flood_node_ids = nx.shortest_path(
-                    self.graph, source=start_node, target=end_node, weight=flood_weight
+                flood_node_ids, applied_beta, applied_gamma, calibration_status = self.calibrate_beta_and_gamma(
+                    start_node=start_node,
+                    end_node=end_node,
+                    search_graph=self.graph,
+                    shortest_node_ids=shortest_node_ids,
+                    rain_level=rain_level,
+                    vehicle_type=vehicle_type,
+                    tide_level=tide_level,
+                    initial_beta=beta,
+                    max_detour_ratio=max_detour_ratio,
                 )
                 pruning_status = "RELAXED_FALLBACK"
         else:
-            flood_node_ids = nx.shortest_path(
-                self.graph, source=start_node, target=end_node, weight=flood_weight
+            flood_node_ids, applied_beta, applied_gamma, calibration_status = self.calibrate_beta_and_gamma(
+                start_node=start_node,
+                end_node=end_node,
+                search_graph=active_search_graph,
+                shortest_node_ids=shortest_node_ids,
+                rain_level=rain_level,
+                vehicle_type=vehicle_type,
+                tide_level=tide_level,
+                initial_beta=beta,
+                max_detour_ratio=max_detour_ratio,
             )
 
         shortest_profile = self._build_path_profile("shortest", shortest_node_ids)
         flood_profile = self._build_path_profile("flood_aware", flood_node_ids)
+
+        routing_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 3)
 
         distance_overhead = flood_profile.total_length_m - shortest_profile.total_length_m
         overhead_percent = (
@@ -505,8 +655,58 @@ class FloodAwarePathfinder:
                 "rain_level_applied": rain_level.value,
                 "vehicle_type_applied": f"{vehicle_type.value} ({int(vehicle_type.safe_clearance_m * 100)}cm)",
                 "pruning_status": pruning_status,
+                "applied_beta": str(applied_beta),
+                "applied_gamma_rain": str(applied_gamma),
+                "calibration_status": calibration_status,
+                "routing_latency_ms": f"{routing_latency_ms:.3f}",
+                "meets_50ms_sla": str(routing_latency_ms < self.TARGET_ROUTING_SLA_MS),
             },
         )
+
+    def benchmark_dual_dijkstra_latency(
+        self,
+        origin_coords: Tuple[float, float],
+        dest_coords: Tuple[float, float],
+        rain_level: RainLevel = RainLevel.HEAVY,
+        vehicle_type: VehicleType = VehicleType.SCOOTER,
+        tide_level: Optional[float] = None,
+        iterations: int = 10,
+    ) -> Dict[str, Any]:
+        """
+        [Nhiệm vụ Thứ Ba - Tuần 2] Đo thời gian thực thi (Benchmark Latency) của thuật toán
+        Dijkstra tìm đồng thời 2 tuyến P_short và P_safe qua nhiều lần chạy lặp.
+        Mục tiêu SLA: thời gian trung bình < 50ms.
+        """
+        runs = max(1, int(iterations))
+        latencies_ms: List[float] = []
+        last_result: Optional[ComputationResult] = None
+
+        for _ in range(runs):
+            t0 = time.perf_counter()
+            last_result = self.compute_routes(
+                origin_coords=origin_coords,
+                dest_coords=dest_coords,
+                rain_level=rain_level,
+                vehicle_type=vehicle_type,
+                tide_level=tide_level,
+            )
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            latencies_ms.append(elapsed_ms)
+
+        avg_ms = sum(latencies_ms) / len(latencies_ms)
+        max_ms = max(latencies_ms)
+        min_ms = min(latencies_ms)
+
+        return {
+            "iterations": runs,
+            "avg_latency_ms": round(avg_ms, 3),
+            "min_latency_ms": round(min_ms, 3),
+            "max_latency_ms": round(max_ms, 3),
+            "target_sla_ms": self.TARGET_ROUTING_SLA_MS,
+            "meets_sla": avg_ms < self.TARGET_ROUTING_SLA_MS,
+            "shortest_path_length_m": last_result.shortest_path.total_length_m if last_result else 0.0,
+            "safe_path_length_m": last_result.flood_aware_path.total_length_m if last_result else 0.0,
+        }
 
     @staticmethod
     def _clean_road_display_name(raw_name: str) -> Tuple[str, str]:
