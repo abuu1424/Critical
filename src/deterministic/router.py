@@ -13,6 +13,8 @@ Tuyệt đối không gọi LLM tại đây (Agent.md Hard Constraint).
 from typing import Optional, Tuple
 from src.schemas.pipeline_schemas import (
     ExtractedIntent,
+    FloodReport,
+    FloodReportStatus,
     RainLevel,
     RouteBranch,
     RoutingDecision,
@@ -95,22 +97,29 @@ class DeterministicRouter:
             intent.origin and intent.origin.strip() and intent.destination and intent.destination.strip()
         )
         if intent.is_community_report and not has_both_endpoints:
-            report_loc = intent.report_location or intent.origin
-            if not report_loc or not report_loc.strip():
+            report_loc = (intent.report_location or intent.origin or "").strip()
+            if len(report_loc) < 2:
                 return RoutingDecision(
                     branch=RouteBranch.CLARIFY,
                     reason_code="MISSING_REPORT_LOCATION",
                     clarification_prompt="Cam on ban muon chia se tinh trang ngap. Ban co the cho biet cu the doan duong hoac khu vuc nao dang ngap khong?",
                 )
 
-            status = intent.report_flood_status or "shallow"
+            # Chuan hoa bao cao qua hop dong FloodReport (mot nguon su that duy nhat)
+            report = FloodReport(
+                location_name=report_loc,
+                status=intent.report_flood_status or FloodReportStatus.SHALLOW,
+                water_depth_cm=intent.report_depth_cm,
+                source=intent.extraction_source,
+            )
             return RoutingDecision(
                 branch=RouteBranch.REPORT,
                 reason_code="COMMUNITY_FLOOD_REPORT_ACCEPTED",
                 report_ack_message="Cam on ban da chia se tinh trang ngap! Thong tin da duoc ghi nhan de ho tro cap nhat ban do cho cong dong.",
                 report_data={
-                    "location_name": report_loc,
-                    "flood_status": status,
+                    "location_name": report.location_name,
+                    "flood_status": report.status.value,
+                    "water_depth_cm": report.water_depth_cm,
                     "coords": geocoded_origin,
                 },
             )

@@ -8,6 +8,9 @@ import re
 from typing import Optional, Tuple
 from src.schemas.pipeline_schemas import (
     ExtractedIntent,
+    FloodReport,
+    FloodReportStatus,
+    MAX_REPORT_DEPTH_CM,
     RainLevel,
     RouteBranch,
     VehicleType,
@@ -137,7 +140,19 @@ class StaticFallbackExtractor:
         "chet may",
         "ngập bánh",
         "ngap banh",
+        "nửa bánh",
+        "nua banh",
+        "lút bánh",
+        "lut banh",
         "nước chảy rất xiết",
+        "hết ngập",
+        "het ngap",
+        "rút hết",
+        "rut het",
+        "đã rút",
+        "da rut",
+        "khô ráo",
+        "kho rao",
     ]
 
     @classmethod
@@ -178,27 +193,66 @@ class StaticFallbackExtractor:
             origin, destination = cls._extract_origin_destination(query)
 
         # 4. Quyết định xem đây có phải là Báo cáo cộng đồng (REPORT) hay không:
-        has_flood_status_words = any(kw in lower_query for kw in cls.FLOOD_STATUS_KEYWORDS)
+        norm_query = strip_vietnamese_accents(lower_query)
+        detected_depth_cm = cls._extract_report_depth_cm(norm_query)
+        has_flood_status_words = (
+            any(kw in lower_query for kw in cls.FLOOD_STATUS_KEYWORDS)
+            or detected_depth_cm is not None
+        )
         is_routing_query = (bool(origin and destination) or has_routing_phrase) and not has_explicit_report_prefix
         is_report = (has_explicit_report_prefix or has_flood_status_words) and not is_routing_query
 
         report_loc = None
         report_status = None
+        report_depth_cm = None
         if is_report:
-            if any(w in lower_query for w in ["ngập sâu", "chết máy", "ngập nặng", "nửa bánh", "nước chảy rất xiết"]):
-                report_status = "deep"
-            elif any(w in lower_query for w in ["khô", "rút hết", "tạnh"]):
-                report_status = "dry"
+            # 1. Uu tien so lieu do sau nguoi dung noi ro (cm / m / tac)
+            report_depth_cm = detected_depth_cm
+            if report_depth_cm is not None:
+                report_status = FloodReportStatus.from_depth_cm(report_depth_cm)
+            # 2. Chi mo ta bang loi -> suy muc do ngap tu cum tu
+            elif any(
+                w in norm_query
+                for w in ["ngap sau", "ngap nang", "lut banh", "chet may", "nuoc chay rat xiet", "sau qua"]
+            ):
+                report_status = FloodReportStatus.DEEP
+            elif any(w in norm_query for w in ["nua banh", "ngap banh", "toi gam", "ngap nhe"]):
+                report_status = FloodReportStatus.SHALLOW
+            elif any(
+                w in norm_query
+                for w in [
+                    "kho rao",
+                    "het ngap",
+                    "rut het",
+                    "rut nuoc",
+                    "tanh mua",
+                    "khong con ngap",
+                    "khong ngap",
+                ]
+            ):
+                report_status = FloodReportStatus.DRY
             else:
-                report_status = "shallow"
+                report_status = FloodReportStatus.SHALLOW
 
-            norm_q = strip_vietnamese_accents(lower_query)
             for loc in sorted(cls.KNOWN_LOCATIONS, key=len, reverse=True):
-                if loc.lower() in lower_query or strip_vietnamese_accents(loc) in norm_q:
+                if loc.lower() in lower_query or strip_vietnamese_accents(loc) in norm_query:
                     report_loc = loc
                     break
             if not report_loc:
                 report_loc = origin or destination
+
+            # Chuan hoa lan cuoi qua hop dong FloodReport (mot nguon su that duy nhat)
+            if report_loc:
+                report = FloodReport(
+                    location_name=report_loc,
+                    status=report_status,
+                    water_depth_cm=report_depth_cm,
+                    confidence=0.90,
+                    source="rule_based_fallback",
+                )
+                report_loc = report.location_name
+                report_status = report.status
+                report_depth_cm = report.water_depth_cm
 
         # 5. Bóc tách mức độ mưa (RainLevel)
         rain_level = RainLevel.MEDIUM
@@ -241,9 +295,52 @@ class StaticFallbackExtractor:
             is_community_report=is_report,
             report_location=report_loc,
             report_flood_status=report_status,
+            report_depth_cm=report_depth_cm,
             confidence=0.90,
             extraction_source="rule_based_fallback",
         )
+
+    # Regex bat so do sau ngap trong cau bao cao: "30cm", "0.3m", "2 tac", "1m5"
+    DEPTH_PATTERN = re.compile(
+        r"(?P<value>\d+(?:[.,]\d+)?)\s*(?P<unit>cm|centimet|xang-ti-met|met|m|tac)\b",
+        re.IGNORECASE,
+    )
+    DEPTH_UNIT_TO_CM = {
+        "cm": 1.0,
+        "centimet": 1.0,
+        "xang-ti-met": 1.0,
+        "m": 100.0,
+        "met": 100.0,
+        "tac": 10.0,  # 1 tac = 1 dm = 10 cm
+    }
+
+    @classmethod
+    def _extract_report_depth_cm(cls, normalized_query: str) -> Optional[float]:
+        """
+        Boc tach do sau ngap (cm) tu cau tieng Viet da bo dau.
+
+        Ho tro: "30cm", "0.3m", "2 tac", "1m5" (1.5m) va tra ve None neu khong co
+        so lieu hop le trong khoang [0, 200] cm. Ham thuan tuy, 100% tat dinh.
+        """
+        # Dang viet tat "1m5" = 1.5m (pho bien trong van noi)
+        compact = re.search(r"(?P<met>\d+)\s*m\s*(?P<dec>\d)\b", normalized_query)
+        if compact:
+            depth_cm = (int(compact.group("met")) + int(compact.group("dec")) / 10.0) * 100.0
+            return round(depth_cm) if 0.0 <= depth_cm <= MAX_REPORT_DEPTH_CM else None
+
+        match = cls.DEPTH_PATTERN.search(normalized_query)
+        if not match:
+            return None
+
+        try:
+            value = float(match.group("value").replace(",", "."))
+        except ValueError:
+            return None
+
+        depth_cm = value * cls.DEPTH_UNIT_TO_CM.get(match.group("unit").lower(), 1.0)
+        if not (0.0 <= depth_cm <= MAX_REPORT_DEPTH_CM):
+            return None
+        return round(depth_cm, 1)
 
     @classmethod
     def _extract_origin_destination(cls, query: str) -> Tuple[Optional[str], Optional[str]]:
@@ -342,12 +439,22 @@ def generate_response_fallback(
         return f"⛔ [TỪ CHỐI YÊU CẦU] {decision.refusal_reason}"
 
     if decision.branch == RouteBranch.REPORT:
-        loc = (decision.report_data or {}).get("location_name", "khu vực bạn báo")
-        status = (decision.report_data or {}).get("flood_status", "shallow")
-        status_vn = "ngập sâu (nguy cơ chết máy)" if status == "deep" else "ngập nhẹ"
+        data = decision.report_data or {}
+        loc = data.get("location_name") or "khu vực bạn báo"
+        status = data.get("flood_status", FloodReportStatus.SHALLOW)
+        status_value = getattr(status, "value", status)
+        depth_cm = data.get("water_depth_cm")
+
+        status_vn = {
+            FloodReportStatus.DRY.value: "khô ráo (nước đã rút)",
+            FloodReportStatus.SHALLOW.value: "ngập nhẹ",
+            FloodReportStatus.DEEP.value: "ngập sâu (nguy cơ chết máy)",
+        }.get(status_value, "ngập nhẹ")
+        depth_text = f" - Độ sâu ước lượng: ~{float(depth_cm):.0f}cm" if depth_cm is not None else ""
+        ack = decision.report_ack_message or "Thông tin đã được ghi nhận để cập nhật bản đồ cho cộng đồng."
         return (
-            f"✅ [GHI NHẬN BÁO NGẬP] {decision.report_ack_message} "
-            f"(Vị trí: {loc} - Mức độ: {status_vn})."
+            f"✅ [GHI NHẬN BÁO NGẬP] {ack} "
+            f"(Vị trí: {loc} - Mức độ: {status_vn}{depth_text})."
         )
 
     if decision.branch == RouteBranch.CLARIFY:
