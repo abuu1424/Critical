@@ -1,5 +1,5 @@
 """
-src/api_or_ui/liquid_glass_theme.py
+src/ui/liquid_glass_theme.py
 Hệ thống Giao diện Modern GIS SaaS / Smart City Platform cho FloodAware.
 Tuân thủ thiết kế tối giản, sáng sủa, tập trung vào Bản đồ & Trải nghiệm Tìm đường tránh ngập:
 - Bảng màu chuẩn: Primary Teal (#0F766E), Hover (#115E59), Heading (#102A43), Body (#486581),
@@ -11,8 +11,8 @@ import html
 from typing import List, Optional
 import streamlit as st
 
-from src.api_or_ui.chat_assistant import ChatMessage
-from src.api_or_ui.pipeline_orchestrator import PipelineExecutionTrace
+from src.ui.chat_assistant import ChatMessage
+from src.orchestrator.pipeline_orchestrator import PipelineExecutionTrace
 from src.schemas.pipeline_schemas import ComputationResult, RainLevel, VehicleType
 
 
