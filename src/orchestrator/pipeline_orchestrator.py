@@ -91,6 +91,7 @@ class FloodPipelineOrchestrator:
         raw_query: str,
         override_rain_level: Optional[RainLevel] = None,
         override_vehicle_type: Optional[VehicleType] = None,
+        override_tide_level: Optional[float] = None,
         force_fallback: bool = False,
         out_map_path: Optional[str] = "data/processed/route_comparison.html",
         model_choice: str = "auto",
@@ -116,6 +117,8 @@ class FloodPipelineOrchestrator:
                 intent.rain_level = override_rain_level
             if override_vehicle_type is not None:
                 intent.vehicle_type = override_vehicle_type
+            if override_tide_level is not None:
+                intent.tide_level = override_tide_level
             timings["2_understand_ms"] = 0.0
         else:
             t1 = time.perf_counter()
@@ -129,7 +132,18 @@ class FloodPipelineOrchestrator:
                 intent.rain_level = override_rain_level
             if override_vehicle_type is not None:
                 intent.vehicle_type = override_vehicle_type
+            if override_tide_level is not None:
+                intent.tide_level = override_tide_level
             timings["2_understand_ms"] = round((time.perf_counter() - t1) * 1000, 2)
+
+        # Nếu có giờ khởi hành (departure_time) mà chưa có tide_level, tự động tra cứu O(log N) từ SQLite
+        if intent.tide_level is None and intent.departure_time and hasattr(self, "db_manager"):
+            try:
+                tide_row = self.db_manager.get_tide_by_departure_time_ologn(intent.departure_time)
+                if tide_row and tide_row.get("muc_nuoc_hon_dau") is not None:
+                    intent.tide_level = float(tide_row["muc_nuoc_hon_dau"])
+            except Exception:
+                pass
 
         # [BƯỚC 3: ROUTE & GEOCODING]
         t2 = time.perf_counter()
@@ -165,7 +179,11 @@ class FloodPipelineOrchestrator:
         saved_map: Optional[str] = None
 
         # [BƯỚC 4 & 5: COMPUTE & REASON] (Chỉ chạy khi nhánh là COMPUTE hoặc WARN)
-        if decision.branch in (RouteBranch.COMPUTE, RouteBranch.WARN):
+        if (
+            decision.branch in (RouteBranch.COMPUTE, RouteBranch.WARN)
+            and decision.resolved_origin_coords is not None
+            and decision.resolved_dest_coords is not None
+        ):
             t3 = time.perf_counter()
             computation = self.pathfinder.compute_routes(
                 origin_coords=decision.resolved_origin_coords,

@@ -60,6 +60,11 @@ from src.ui.maps import (
     render_default_support_map,
 )
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, VehicleType
+from src.database.demo_scenarios import (
+    SCENARIO_1_DRY_WEATHER,
+    SCENARIO_2_HEAVY_RAIN,
+    SCENARIO_3_HEAVY_RAIN_HIGH_TIDE,
+)
 
 __all__ = [
     "build_ors_elevation_chart",
@@ -129,6 +134,8 @@ def _run_route_search_from_form(
     rain_level: RainLevel,
     vehicle_type: VehicleType,
     force_offline: bool = False,
+    tide_level: Optional[float] = None,
+    departure_time: Optional[str] = None,
 ) -> None:
     """Thực thi tìm đường tránh ngập trực tiếp từ Form Sidebar bên trái."""
     orig_clean = origin_text.strip()
@@ -149,7 +156,8 @@ def _run_route_search_from_form(
         VehicleType.CAR: "ô tô",
     }.get(vehicle_type, "xe máy")
 
-    synthesized_query = f"{rain_vn}, mình đi {veh_vn} từ {orig_clean} đến {dest_clean} thì đi đường nào an toàn?"
+    tide_suffix = f" (kèm triều cường Phú An {tide_level:.2f}m)" if (tide_level and tide_level >= 1.50) else ""
+    synthesized_query = f"{rain_vn}{tide_suffix}, mình đi {veh_vn} từ {orig_clean} đến {dest_clean} thì đi đường nào an toàn?"
     now_str = datetime.now().strftime("%H:%M")
 
     # Tối ưu hóa: Khi người dùng submit Form, Điểm đi & Điểm đến đã xác định 100%.
@@ -159,6 +167,8 @@ def _run_route_search_from_form(
         destination=dest_clean,
         rain_level=rain_level,
         vehicle_type=vehicle_type,
+        tide_level=tide_level,
+        departure_time=departure_time,
         confidence=1.0,
         extraction_source="form_direct",
     )
@@ -182,7 +192,7 @@ def _run_route_search_from_form(
     st.session_state["chat_messages"].append(
         ChatMessage(
             role="user",
-            content=f"Tìm đường: {orig_clean} ➔ {dest_clean} ({veh_vn}, {rain_vn.lower()})",
+            content=f"Tìm đường: {orig_clean} ➔ {dest_clean} ({veh_vn}, {rain_vn.lower()}{tide_suffix})",
             timestamp=now_str,
         )
     )
@@ -224,8 +234,10 @@ def _handle_user_chat_submit(
         st.session_state["last_trace"] = new_trace
         if new_trace.intent.origin:
             st.session_state["origin_input"] = new_trace.intent.origin
+            st.session_state.pop("ui_origin_field", None)
         if new_trace.intent.destination:
             st.session_state["dest_input"] = new_trace.intent.destination
+            st.session_state.pop("ui_dest_field", None)
 
 
 def main() -> None:
@@ -298,6 +310,7 @@ def main() -> None:
                 st.markdown("<div style='height: 24px;'></div>", unsafe_allow_html=True)
                 if st.button("✕", key="btn_clear_orig", help="Xóa điểm đi", use_container_width=True):
                     st.session_state["origin_input"] = ""
+                    st.session_state.pop("ui_origin_field", None)
                     st.rerun()
 
             # Hàng Điểm đến + Nút Đảo chiều tuyến đường (⇅) + Nút xóa
@@ -317,11 +330,14 @@ def main() -> None:
                         st.session_state["dest_input"],
                         st.session_state["origin_input"],
                     )
+                    st.session_state.pop("ui_origin_field", None)
+                    st.session_state.pop("ui_dest_field", None)
                     st.rerun()
             with dest_clr_col:
                 st.markdown("<div style='height: 24px;'></div>", unsafe_allow_html=True)
                 if st.button("✕", key="btn_clear_dest", help="Xóa điểm đến", use_container_width=True):
                     st.session_state["dest_input"] = ""
+                    st.session_state.pop("ui_dest_field", None)
                     st.rerun()
 
             # Hàng Phương tiện & Điều kiện thời tiết
@@ -361,6 +377,8 @@ def main() -> None:
             st.caption("Hoặc chọn nhanh lộ trình mẫu:")
             p_col1, p_col2 = st.columns(2)
             preset_triggered = False
+            preset_tide_level: Optional[float] = None
+            preset_dep_time: Optional[str] = None
             with p_col1:
                 if st.button("Lotte Q7 ➔ ĐH TĐT", use_container_width=True):
                     st.session_state["origin_input"] = "Lotte Mart Quận 7"
@@ -372,7 +390,59 @@ def main() -> None:
                     st.session_state["dest_input"] = "ĐH RMIT"
                     preset_triggered = True
 
+            # Bộ 3 kịch bản demo mẫu đại diện (Nhiệm vụ Thứ Năm - Tuần 2 - Văn Hải)
+            st.caption("Hoặc chọn nhanh 3 kịch bản demo đại diện:")
+            sc_col1, sc_col2, sc_col3 = st.columns(3)
+            with sc_col1:
+                if st.button(
+                    "☀️ (1) Khô ráo",
+                    help=SCENARIO_1_DRY_WEATHER.description,
+                    use_container_width=True,
+                ):
+                    st.session_state["origin_input"] = SCENARIO_1_DRY_WEATHER.origin
+                    st.session_state["dest_input"] = SCENARIO_1_DRY_WEATHER.destination
+                    st.session_state["rain_select"] = "none"
+                    st.session_state["vehicle_select"] = "scooter"
+                    current_rain_enum = SCENARIO_1_DRY_WEATHER.rain_level
+                    current_vehicle_enum = SCENARIO_1_DRY_WEATHER.vehicle_type
+                    preset_tide_level = SCENARIO_1_DRY_WEATHER.tide_hon_dau_m
+                    preset_dep_time = SCENARIO_1_DRY_WEATHER.departure_time
+                    preset_triggered = True
+            with sc_col2:
+                if st.button(
+                    "🌧️ (2) Mưa lớn",
+                    help=SCENARIO_2_HEAVY_RAIN.description,
+                    use_container_width=True,
+                ):
+                    st.session_state["origin_input"] = SCENARIO_2_HEAVY_RAIN.origin
+                    st.session_state["dest_input"] = SCENARIO_2_HEAVY_RAIN.destination
+                    st.session_state["rain_select"] = "heavy"
+                    st.session_state["vehicle_select"] = "scooter"
+                    current_rain_enum = SCENARIO_2_HEAVY_RAIN.rain_level
+                    current_vehicle_enum = SCENARIO_2_HEAVY_RAIN.vehicle_type
+                    preset_tide_level = SCENARIO_2_HEAVY_RAIN.tide_hon_dau_m
+                    preset_dep_time = SCENARIO_2_HEAVY_RAIN.departure_time
+                    preset_triggered = True
+            with sc_col3:
+                if st.button(
+                    "🌊 (3) Mưa + Triều",
+                    help=SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.description,
+                    use_container_width=True,
+                ):
+                    st.session_state["origin_input"] = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.origin
+                    st.session_state["dest_input"] = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.destination
+                    st.session_state["rain_select"] = "heavy"
+                    st.session_state["vehicle_select"] = "scooter"
+                    current_rain_enum = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.rain_level
+                    current_vehicle_enum = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.vehicle_type
+                    preset_tide_level = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.tide_hon_dau_m
+                    preset_dep_time = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.departure_time
+                    preset_triggered = True
+
         if search_clicked or preset_triggered:
+            if preset_triggered:
+                st.session_state.pop("ui_origin_field", None)
+                st.session_state.pop("ui_dest_field", None)
             with st.spinner("Đang phân tích độ sâu ngập và tính toán lộ trình an toàn..."):
                 _run_route_search_from_form(
                     orchestrator=orchestrator,
@@ -381,6 +451,8 @@ def main() -> None:
                     rain_level=current_rain_enum,
                     vehicle_type=current_vehicle_enum,
                     force_offline=st.session_state.get("force_offline_mode", False),
+                    tide_level=preset_tide_level,
+                    departure_time=preset_dep_time,
                 )
             st.rerun()
 
