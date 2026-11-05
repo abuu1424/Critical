@@ -1,7 +1,0 @@
-# Thư viện cho giao diện (Phạm Thành Lâm). Gộp vào requirements.txt chung của nhóm.
-streamlit>=1.48
-streamlit-folium>=0.22
-folium>=0.17
-plotly>=5.20
-pydantic>=2.6
-pytest>=8.0
