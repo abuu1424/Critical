@@ -1,5 +1,5 @@
 """
-src/api_or_ui/maps.py
+src/ui/maps.py
 Module hiển thị bản đồ không gian 2D (Folium Google Maps) và 3D (PyDeck Urban Digital Twin / Plotly DEM).
 Hỗ trợ đầy đủ bộ điều khiển Lớp bản đồ (Hiển thị mực nước, Hiển thị tòa nhà, Hiển thị tuyến đường)
 và Thang màu Độ sâu ngập ước tính (cm) chuẩn thiết kế Modern GIS SaaS.
@@ -20,7 +20,7 @@ except ImportError:
     st_components = None
 
 from src.schemas.pipeline_schemas import ComputationResult
-from src.api_or_ui.charts import _build_3d_terrain_surface_figure
+from src.ui.charts import _build_3d_terrain_surface_figure
 
 
 def _render_folium_component(m: folium.Map, height: int = 430, map_key: str = "folium_map") -> None:

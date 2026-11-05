@@ -3,10 +3,11 @@ app.py
 FloodAware — AI-Powered Flood-Aware Route Assistant
 Nền tảng hỗ trợ tìm đường tránh ngập tại TP. Hồ Chí Minh (Quận 7, Quận 8 và Nhà Bè).
 Thiết kế theo tiêu chuẩn Modern GIS SaaS / Smart City Platform:
-- `src/api_or_ui/liquid_glass_theme.py`: Hệ thống Design System SaaS (Light Theme, màu sắc, typography, cards).
-- `src/api_or_ui/chat_assistant.py`: Trợ lý AI hỗ trợ giải thích lộ trình, hỏi đáp thời tiết & kích hoạt Pipeline 7 bước.
-- `src/api_or_ui/charts.py`: Biểu đồ Dự báo Thủy triều Trạm Phú An, Mặt cắt OpenRouteService & Địa hình 3D DEM.
-- `src/api_or_ui/maps.py`: Bản đồ Đô thị 3D PyDeck & Bản đồ Lộ trình 2D Folium kèm điều khiển lớp bản đồ.
+- `src/orchestrator/pipeline_orchestrator.py`: Bộ điều phối Pipeline 7 bước (Backend Core).
+- `src/ui/liquid_glass_theme.py`: Hệ thống Design System SaaS (Light Theme, màu sắc, typography, cards).
+- `src/ui/chat_assistant.py`: Trợ lý AI hỗ trợ giải thích lộ trình, hỏi đáp thời tiết & kích hoạt Pipeline 7 bước.
+- `src/ui/charts.py`: Biểu đồ Dự báo Thủy triều Trạm Phú An, Mặt cắt OpenRouteService & Địa hình 3D DEM.
+- `src/ui/maps.py`: Bản đồ Đô thị 3D PyDeck & Bản đồ Lộ trình 2D Folium kèm điều khiển lớp bản đồ.
 """
 
 import html
@@ -37,13 +38,14 @@ if __name__ == "__main__":
 import streamlit as st
 
 from src.ai.llm_provider import SUPPORTED_MODELS
-from src.api_or_ui.charts import (
+from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
+from src.ui.charts import (
     _build_3d_terrain_surface_figure,
     build_flood_hub_forecast_chart,
     build_ors_elevation_chart,
 )
-from src.api_or_ui.chat_assistant import ChatMessage, process_user_chat_turn
-from src.api_or_ui.liquid_glass_theme import (
+from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
+from src.ui.liquid_glass_theme import (
     inject_liquid_glass_css,
     render_chat_history,
     render_flood_risk_legend_card,
@@ -52,12 +54,11 @@ from src.api_or_ui.liquid_glass_theme import (
     render_pipeline_stepper,
     render_route_results_cards,
 )
-from src.api_or_ui.maps import (
+from src.ui.maps import (
     render_2d_route_map,
     render_3d_map,
     render_default_support_map,
 )
-from src.api_or_ui.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, VehicleType
 
 __all__ = [
@@ -631,16 +632,44 @@ def main() -> None:
             render_pipeline_stepper(trace)
 
             st.markdown("##### 📡 Đóng góp Phản hồi Thực tế Sau Chuyến Đi (Crowdsourcing)")
+            fb_target_road = (
+                st.session_state.get("origin_input", "Đường Nguyễn Hữu Thọ").strip()
+                or "Đường Nguyễn Hữu Thọ"
+            )
             fb1, fb2, fb3 = st.columns(3)
             with fb1:
                 if st.button("👍 Đường khô ráo, dễ đi", use_container_width=True):
-                    st.toast("Cảm ơn bạn! Đã ghi nhận trạng thái 'Khô ráo' vào CSDL cộng đồng.", icon="✅")
+                    res_fb = orchestrator.record_community_feedback(
+                        edge_or_road_name=fb_target_road,
+                        reported_status="dry",
+                        water_depth_cm=0.0,
+                    )
+                    st.toast(
+                        f"Cảm ơn bạn! Đã ghi bản ghi #{res_fb.get('feedback_id')} ('Khô ráo' - {fb_target_road}) vào bảng user_feedback SQLite.",
+                        icon="✅",
+                    )
             with fb2:
                 if st.button("⚠️ Ngập nhẹ (10–30 cm)", use_container_width=True):
-                    st.toast("Cảm ơn bạn! Đã cập nhật cảnh báo 'Ngập nhẹ' cho tuyến đường.", icon="⚠️")
+                    res_fb = orchestrator.record_community_feedback(
+                        edge_or_road_name=fb_target_road,
+                        reported_status="shallow",
+                        water_depth_cm=20.0,
+                    )
+                    st.toast(
+                        f"Đã ghi bản ghi #{res_fb.get('feedback_id')} ('Ngập nhẹ 20cm' - {fb_target_road}) vào bảng user_feedback SQLite.",
+                        icon="⚠️",
+                    )
             with fb3:
                 if st.button("❌ Ngập sâu (> 50 cm)", use_container_width=True):
-                    st.toast("Cảnh báo khẩn! Đã ghi nhận điểm ngập sâu để điều chỉnh trọng số R_e.", icon="🚨")
+                    res_fb = orchestrator.record_community_feedback(
+                        edge_or_road_name=fb_target_road,
+                        reported_status="deep",
+                        water_depth_cm=55.0,
+                    )
+                    st.toast(
+                        f"Cảnh báo khẩn! Đã ghi bản ghi #{res_fb.get('feedback_id')} ('Ngập sâu 55cm') vào user_feedback và cập nhật trọng số R_e.",
+                        icon="🚨",
+                    )
 
             cfg_col1, cfg_col2 = st.columns([2, 1])
             with cfg_col1:

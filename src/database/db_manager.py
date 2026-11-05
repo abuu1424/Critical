@@ -706,6 +706,144 @@ class DatabaseManager:
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
         return G, elapsed_ms
 
+    def insert_user_feedback(
+        self,
+        edge_sub_id: str,
+        reported_status: str,
+        water_depth_cm: Optional[float] = None,
+        consensus_threshold: int = 3,
+    ) -> Dict[str, Any]:
+        """
+        Ghi nhan phan hoi cong dong (Crowdsourcing) truc tiep vao bang user_feedback trong SQLite.
+        Ket hop co che Dong thuan Cong dong (Consensus Aggregation):
+        - Neu mot phan doan / tuyen duong nhan duoc >= consensus_threshold (mac dinh 3) bao cao
+          trung khop trang thai trong cung khung 60 phut gan nhat, he thong tu dong dieu chinh
+          diem rui ro ngap (risk_score) trong bang routing_edges.
+        """
+        clean_target = (edge_sub_id or "UNKNOWN_ROAD").strip()
+        clean_status = (reported_status or "shallow").strip().lower()
+
+        if water_depth_cm is None:
+            default_depths = {
+                "dry": 0.0,
+                "shallow": 20.0,
+                "deep": 45.0,
+            }
+            eff_depth_cm = default_depths.get(clean_status, 20.0)
+        else:
+            eff_depth_cm = max(0.0, float(water_depth_cm))
+
+        conn = self.get_connection(use_row_factory=False)
+        try:
+            with conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                CREATE TABLE IF NOT EXISTS user_feedback (
+                    feedback_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    edge_sub_id TEXT,
+                    reported_status TEXT NOT NULL,
+                    water_depth_cm REAL,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                """)
+                cursor.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_user_feedback_edge_status "
+                    "ON user_feedback(edge_sub_id, reported_status, timestamp);"
+                )
+
+                cursor.execute(
+                    """
+                    INSERT INTO user_feedback (edge_sub_id, reported_status, water_depth_cm)
+                    VALUES (?, ?, ?)
+                    """,
+                    (clean_target, clean_status, eff_depth_cm),
+                )
+                feedback_id = cursor.lastrowid
+
+                # Dem so phan hoi cung edge_sub_id & reported_status trong 60 phut gan nhat
+                cursor.execute(
+                    """
+                    SELECT COUNT(*) FROM user_feedback
+                    WHERE edge_sub_id = ?
+                      AND reported_status = ?
+                      AND timestamp >= datetime('now', '-60 minutes')
+                    """,
+                    (clean_target, clean_status),
+                )
+                recent_count = int(cursor.fetchone()[0])
+
+                consensus_reached = recent_count >= max(1, int(consensus_threshold))
+                updated_edges = 0
+
+                if consensus_reached:
+                    target_risk_map = {
+                        "deep": 0.88,
+                        "shallow": 0.50,
+                        "dry": 0.05,
+                    }
+                    new_risk = target_risk_map.get(clean_status, 0.50)
+
+                    cursor.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name='routing_edges'"
+                    )
+                    if cursor.fetchone():
+                        # 1. Thu cap nhat truc tiep theo sub_edge_id
+                        cursor.execute(
+                            "UPDATE routing_edges SET risk_score = ? WHERE sub_edge_id = ?",
+                            (new_risk, clean_target),
+                        )
+                        updated_edges += cursor.rowcount
+
+                        # 2. Neu clean_target la ten duong, cap nhat cac canh thuoc tuyen duong do
+                        if updated_edges == 0 and len(clean_target) >= 3:
+                            cursor.execute(
+                                """
+                                UPDATE routing_edges
+                                SET risk_score = ?
+                                WHERE parent_road_id IN (
+                                    SELECT road_id FROM road_master
+                                    WHERE LOWER(name) LIKE ?
+                                )
+                                """,
+                                (new_risk, f"%{clean_target.lower()}%"),
+                            )
+                            updated_edges += cursor.rowcount
+
+                return {
+                    "feedback_id": feedback_id,
+                    "edge_sub_id": clean_target,
+                    "reported_status": clean_status,
+                    "water_depth_cm": eff_depth_cm,
+                    "recent_matching_reports": recent_count,
+                    "consensus_reached": consensus_reached,
+                    "updated_routing_edges": updated_edges,
+                }
+        finally:
+            conn.close()
+
+    def get_recent_user_feedback(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """Lay danh sach phan hoi cong dong moi nhat tu bang user_feedback."""
+        conn = self.get_connection(use_row_factory=True)
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='user_feedback'"
+            )
+            if not cursor.fetchone():
+                return []
+            cursor.execute(
+                """
+                SELECT feedback_id, edge_sub_id, reported_status, water_depth_cm, timestamp
+                FROM user_feedback
+                ORDER BY feedback_id DESC
+                LIMIT ?
+                """,
+                (max(1, int(limit)),),
+            )
+            return [dict(row) for row in cursor.fetchall()]
+        finally:
+            conn.close()
+
     def get_db_stats(self) -> Dict[str, int]:
         """
         Thong ke so luong ban ghi trong cac bang chinh.
@@ -737,11 +875,21 @@ class DatabaseManager:
             else:
                 total_tide = 0
 
+            cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='user_feedback'"
+            )
+            if cursor.fetchone():
+                cursor.execute("SELECT COUNT(*) FROM user_feedback")
+                total_feedback = cursor.fetchone()[0]
+            else:
+                total_feedback = 0
+
             return {
                 "total_roads_in_master": total_roads,
                 "total_routing_sub_edges": total_segments,
                 "total_routing_nodes": total_nodes,
                 "total_tide_records": total_tide,
+                "total_user_feedback": total_feedback,
             }
         finally:
             conn.close()

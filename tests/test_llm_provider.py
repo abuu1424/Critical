@@ -11,11 +11,11 @@ from src.ai.llm_provider import (
     execute_llm_request,
     format_badge,
 )
-from src.api_or_ui.chat_assistant import (
+from src.ui.chat_assistant import (
     generate_conversational_reply_with_badge,
     process_user_chat_turn,
 )
-from src.api_or_ui.pipeline_orchestrator import FloodPipelineOrchestrator
+from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch, VehicleType
 
 

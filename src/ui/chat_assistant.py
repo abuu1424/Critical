@@ -1,5 +1,5 @@
 """
-src/api_or_ui/chat_assistant.py
+src/ui/chat_assistant.py
 Bộ trợ lý hội thoại đa lượt (Multi-turn Chat Assistant) cho giao diện Web Apple Liquid Glass.
 Hỗ trợ Multi-Model AI (Gemini Flash Lite, Groq Llama 3.3 70B, Auto-Cascade):
 1. Trò chuyện tự nhiên (Chào hỏi: "xin chào", hỏi thăm tình hình: "hôm nay ntn", thời tiết, thủy triều, hướng dẫn sử dụng).
@@ -16,14 +16,13 @@ from typing import Dict, List, Optional, Tuple
 from dotenv import load_dotenv
 
 from src.ai.llm_provider import execute_llm_request
-from src.api_or_ui.pipeline_orchestrator import FloodPipelineOrchestrator, PipelineExecutionTrace
+from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator, PipelineExecutionTrace
 from src.deterministic.spatial_utils import strip_vietnamese_accents
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch, VehicleType
 
 
 @dataclass
 class ChatMessage:
-    """Cấu trúc một tin nhắn trong khung chat Apple Liquid Glass."""
 
     role: str  # "user" hoặc "assistant"
     content: str

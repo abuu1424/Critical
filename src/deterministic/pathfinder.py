@@ -119,6 +119,21 @@ class FloodAwarePathfinder:
             splitter = EdgeSplitter(max_length_m=100.0, target_sub_length_m=75.0)
             self.graph = splitter.subdivide_graph(self.graph)
 
+        self._intersection_nodes_index: List[Tuple[str, float, float]] = []
+        self._rebuild_intersection_index()
+
+    def _rebuild_intersection_index(self) -> None:
+        """Tạo chỉ mục tọa độ các nút giao chính trong RAM để tăng tốc find_nearest_node."""
+        idx: List[Tuple[str, float, float]] = []
+        for node_id, data in self.graph.nodes(data=True):
+            if data.get("is_interpolated"):
+                continue
+            if "y" not in data or "x" not in data:
+                continue
+            idx.append((str(node_id), float(data["y"]), float(data["x"])))
+        self._intersection_nodes_index = idx
+        self._indexed_graph_id = id(self.graph)
+
     @staticmethod
     def _build_default_q7_corridor_graph() -> nx.DiGraph:
         """
@@ -270,10 +285,25 @@ class FloodAwarePathfinder:
     ) -> str:
         """
         Tìm nút giao thông chính (Intersection Node) trên đồ thị gần nhất với tọa độ GPS cho trước.
-        Bỏ qua các nút con nội suy (is_interpolated=True) để đảm bảo liên thông 2 chiều tại điểm xuất phát/đích.
+        Sử dụng chỉ mục RAM _intersection_nodes_index và bỏ qua các nút con nội suy (is_interpolated=True)
+        để đảm bảo liên thông 2 chiều tại điểm xuất phát/đích với độ trễ O(V_main).
         """
         min_dist = float("inf")
         nearest_node = None
+
+        if getattr(self, "_indexed_graph_id", None) != id(self.graph) or not hasattr(self, "_intersection_nodes_index"):
+            self._rebuild_intersection_index()
+
+        if self._intersection_nodes_index:
+            for str_id, lat_val, lon_val in self._intersection_nodes_index:
+                if exclude_node and str_id == exclude_node:
+                    continue
+                dist = SpatialService.haversine_distance_m(coords, (lat_val, lon_val))
+                if dist < min_dist:
+                    min_dist = dist
+                    nearest_node = str_id
+            if nearest_node is not None:
+                return nearest_node
 
         for node_id, data in self.graph.nodes(data=True):
             if data.get("is_interpolated"):
@@ -290,6 +320,51 @@ class FloodAwarePathfinder:
                 nearest_node = str_id
 
         return str(nearest_node)
+
+    def apply_community_feedback_to_graph(
+        self,
+        location_or_road_name: str,
+        reported_status: str,
+        water_depth_cm: Optional[float] = None,
+        alpha_ewma: float = 0.35,
+    ) -> int:
+        """
+        Cập nhật trực tiếp phản hồi cộng đồng vào đồ thị trong bộ nhớ theo công thức làm mượt EWMA:
+            h_new(e) = (1 - alpha) * h_old(e) + alpha * h_reported
+        Trả về số phân đoạn đường đã được cập nhật trọng số rủi ro.
+        """
+        target_norm = strip_vietnamese_accents(location_or_road_name or "")
+        if not target_norm:
+            return 0
+
+        status_clean = (reported_status or "shallow").strip().lower()
+        target_risk_map = {
+            "deep": 0.90,
+            "shallow": 0.50,
+            "dry": 0.05,
+        }
+        reported_risk = target_risk_map.get(status_clean, 0.50)
+
+        if water_depth_cm is not None:
+            reported_depth_m = max(0.0, float(water_depth_cm) / 100.0)
+        else:
+            default_depth_m = {"deep": 0.45, "shallow": 0.20, "dry": 0.0}
+            reported_depth_m = default_depth_m.get(status_clean, 0.20)
+
+        alpha = max(0.05, min(1.0, float(alpha_ewma)))
+        updated_count = 0
+
+        for _, _, data in self.graph.edges(data=True):
+            edge_name_norm = strip_vietnamese_accents(str(data.get("name", "")))
+            sub_id_norm = strip_vietnamese_accents(str(data.get("sub_edge_id", "")))
+            if target_norm in edge_name_norm or (sub_id_norm and target_norm == sub_id_norm):
+                old_risk = float(data.get("risk_score", 0.10))
+                old_depth_m = float(data.get("water_depth_m", float(data.get("sink_depth_m", 0.10)) * 0.25))
+                data["risk_score"] = round((1.0 - alpha) * old_risk + alpha * reported_risk, 3)
+                data["water_depth_m"] = round((1.0 - alpha) * old_depth_m + alpha * reported_depth_m, 3)
+                updated_count += 1
+
+        return updated_count
 
     def estimate_edge_water_depth_m(
         self,
