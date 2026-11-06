@@ -2,6 +2,7 @@
 
 from typing import Optional, Tuple
 
+import networkx as nx
 import pytest
 
 from src.ai.intent_extractor import IntentExtractor
@@ -11,7 +12,7 @@ from src.database.osm_downloader import OSMNetworkDownloader
 from src.deterministic.pathfinder import FloodAwarePathfinder
 from src.deterministic.router import DeterministicRouter
 from src.deterministic.spatial_utils import SpatialService, strip_vietnamese_accents
-from src.schemas.pipeline_schemas import RainLevel, RouteBranch
+from src.schemas.pipeline_schemas import RainLevel, RouteBranch, VehicleType
 
 
 ORIGIN_COORDS = (10.7420, 106.7012)
@@ -140,9 +141,42 @@ def test_offline_pipeline_compute_result_is_deterministic(
     assert first.decision.model_dump() == second.decision.model_dump()
     assert first.computation is not None
     assert second.computation is not None
-    assert first.computation.shortest_path.node_ids == second.computation.shortest_path.node_ids
-    assert (
-        first.computation.shortest_path.total_length_m
-        == second.computation.shortest_path.total_length_m
+    assert first.computation.shortest_path == second.computation.shortest_path
+    assert first.computation.flood_aware_path == second.computation.flood_aware_path
+    assert first.computation.distance_overhead_m == second.computation.distance_overhead_m
+    assert first.computation.distance_overhead_percent == second.computation.distance_overhead_percent
+    assert first.computation.risk_reduction_percent == second.computation.risk_reduction_percent
+
+
+def test_scooter_safe_route_excludes_every_edge_over_15cm() -> None:
+    """The selected scooter-safe route must contain only edges within 15 cm clearance."""
+    graph = nx.DiGraph()
+    graph.add_node("A", y=10.7420, x=106.7012)
+    graph.add_node("B", y=10.7325, x=106.6992)
+    graph.add_node("C", y=10.7380, x=106.7050)
+    graph.add_edge("A", "B", length_m=800.0, water_depth_m=0.20, risk_score=0.0)
+    graph.add_edge("A", "C", length_m=550.0, water_depth_m=0.10, risk_score=0.0)
+    graph.add_edge("C", "B", length_m=550.0, water_depth_m=0.10, risk_score=0.0)
+
+    pathfinder = FloodAwarePathfinder(graph=graph, enable_edge_splitting=False)
+    result = pathfinder.compute_routes(
+        origin_coords=(10.7420, 106.7012),
+        dest_coords=(10.7325, 106.6992),
+        rain_level=RainLevel.MEDIUM,
+        vehicle_type=VehicleType.SCOOTER,
     )
-    assert first.computation.flood_aware_path.node_ids == second.computation.flood_aware_path.node_ids
+
+    depth_by_coordinate_pair = {
+        frozenset(((10.7420, 106.7012), (10.7325, 106.6992))): 0.20,
+        frozenset(((10.7420, 106.7012), (10.7380, 106.7050))): 0.10,
+        frozenset(((10.7380, 106.7050), (10.7325, 106.6992))): 0.10,
+    }
+    route_coordinates = result.flood_aware_path.coordinates
+    route_edge_depths = [
+        depth_by_coordinate_pair[frozenset((start, end))]
+        for start, end in zip(route_coordinates, route_coordinates[1:])
+    ]
+
+    assert route_edge_depths
+    assert all(depth <= VehicleType.SCOOTER.safe_clearance_m for depth in route_edge_depths)
+    assert result.flood_aware_path.total_length_m == 1100.0
