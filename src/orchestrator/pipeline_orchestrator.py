@@ -1,13 +1,14 @@
 """
-src/api_or_ui/pipeline_orchestrator.py
+src/orchestrator/pipeline_orchestrator.py
 Bộ điều phối trung tâm kết nối khép kín 7 bước của Pipeline:
 1. REQUEST -> 2. UNDERSTAND -> 3. ROUTE -> 4. COMPUTE -> 5. REASON -> 6. VERIFY -> 7. RESPOND/ACT.
+Tích hợp trực tiếp vòng lặp phản hồi cộng đồng vào bảng `user_feedback` SQLite và cập nhật EWMA trên đồ thị.
 Phụ trách bởi: Phan Gia Huy (Team Leader & Backend/Pipeline).
 """
 
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Dict, Optional
 import folium
 
 from src.schemas.pipeline_schemas import (
@@ -23,6 +24,7 @@ from src.schemas.pipeline_schemas import (
 )
 from src.ai.intent_extractor import IntentExtractor
 from src.ai.response_generator import ResponseGenerator
+from src.database.db_manager import DatabaseManager, DEFAULT_DB_PATH
 from src.deterministic.router import DeterministicRouter
 from src.deterministic.spatial_utils import SpatialService
 from src.deterministic.pathfinder import FloodAwarePathfinder
@@ -49,21 +51,47 @@ class FloodPipelineOrchestrator:
     def __init__(
         self,
         graph_path: str = "data/processed/road_graph_q7.graphml",
+        db_path: str = DEFAULT_DB_PATH,
         enable_edge_splitting: bool = True,
     ):
         self.intent_extractor = IntentExtractor()
         self.router = DeterministicRouter()
+        self.db_manager = DatabaseManager(db_path=db_path)
         self.pathfinder = FloodAwarePathfinder(
             graph_path=graph_path,
             enable_edge_splitting=enable_edge_splitting,
         )
         self.response_generator = ResponseGenerator()
 
+    def record_community_feedback(
+        self,
+        edge_or_road_name: str,
+        reported_status: str,
+        water_depth_cm: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """
+        Ghi nhận phản hồi cộng đồng trực tiếp vào bảng `user_feedback` SQLite
+        đồng thời cập nhật trọng số rủi ro trên đồ thị trong bộ nhớ theo EWMA.
+        """
+        db_result = self.db_manager.insert_user_feedback(
+            edge_sub_id=edge_or_road_name,
+            reported_status=reported_status,
+            water_depth_cm=water_depth_cm,
+        )
+        in_memory_updated = self.pathfinder.apply_community_feedback_to_graph(
+            location_or_road_name=edge_or_road_name,
+            reported_status=reported_status,
+            water_depth_cm=water_depth_cm,
+        )
+        db_result["in_memory_edges_updated"] = in_memory_updated
+        return db_result
+
     def run(
         self,
         raw_query: str,
         override_rain_level: Optional[RainLevel] = None,
         override_vehicle_type: Optional[VehicleType] = None,
+        override_tide_level: Optional[float] = None,
         force_fallback: bool = False,
         out_map_path: Optional[str] = "data/processed/route_comparison.html",
         model_choice: str = "auto",
@@ -89,6 +117,8 @@ class FloodPipelineOrchestrator:
                 intent.rain_level = override_rain_level
             if override_vehicle_type is not None:
                 intent.vehicle_type = override_vehicle_type
+            if override_tide_level is not None:
+                intent.tide_level = override_tide_level
             timings["2_understand_ms"] = 0.0
         else:
             t1 = time.perf_counter()
@@ -102,7 +132,18 @@ class FloodPipelineOrchestrator:
                 intent.rain_level = override_rain_level
             if override_vehicle_type is not None:
                 intent.vehicle_type = override_vehicle_type
+            if override_tide_level is not None:
+                intent.tide_level = override_tide_level
             timings["2_understand_ms"] = round((time.perf_counter() - t1) * 1000, 2)
+
+        # Nếu có giờ khởi hành (departure_time) mà chưa có tide_level, tự động tra cứu O(log N) từ SQLite
+        if intent.tide_level is None and intent.departure_time and hasattr(self, "db_manager"):
+            try:
+                tide_row = self.db_manager.get_tide_by_departure_time_ologn(intent.departure_time)
+                if tide_row and tide_row.get("muc_nuoc_hon_dau") is not None:
+                    intent.tide_level = float(tide_row["muc_nuoc_hon_dau"])
+            except Exception:
+                pass
 
         # [BƯỚC 3: ROUTE & GEOCODING]
         t2 = time.perf_counter()
@@ -113,6 +154,24 @@ class FloodPipelineOrchestrator:
             geocoded_origin=origin_coords,
             geocoded_dest=dest_coords,
         )
+
+        # Nếu rẽ vào nhánh REPORT -> Tự động ghi vào bảng user_feedback SQLite
+        if decision.branch == RouteBranch.REPORT and decision.report_data and hasattr(self, "db_manager"):
+            loc_name = str(decision.report_data.get("location_name", intent.report_location or "UNKNOWN"))
+            default_status = intent.report_flood_status.value if intent.report_flood_status else "shallow"
+            rep_status = str(decision.report_data.get("flood_status", default_status))
+            rep_depth = decision.report_data.get("water_depth_cm", intent.report_depth_cm)
+            try:
+                fb_info = self.record_community_feedback(
+                    edge_or_road_name=loc_name,
+                    reported_status=rep_status,
+                    water_depth_cm=rep_depth,
+                )
+                decision.report_data["feedback_id"] = fb_info.get("feedback_id")
+                decision.report_data["consensus_reached"] = fb_info.get("consensus_reached", False)
+            except Exception:
+                pass
+
         timings["3_route_ms"] = round((time.perf_counter() - t2) * 1000, 2)
 
         computation: Optional[ComputationResult] = None
@@ -120,7 +179,11 @@ class FloodPipelineOrchestrator:
         saved_map: Optional[str] = None
 
         # [BƯỚC 4 & 5: COMPUTE & REASON] (Chỉ chạy khi nhánh là COMPUTE hoặc WARN)
-        if decision.branch in (RouteBranch.COMPUTE, RouteBranch.WARN):
+        if (
+            decision.branch in (RouteBranch.COMPUTE, RouteBranch.WARN)
+            and decision.resolved_origin_coords is not None
+            and decision.resolved_dest_coords is not None
+        ):
             t3 = time.perf_counter()
             computation = self.pathfinder.compute_routes(
                 origin_coords=decision.resolved_origin_coords,

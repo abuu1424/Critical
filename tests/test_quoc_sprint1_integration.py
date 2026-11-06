@@ -7,7 +7,7 @@ import pytest
 
 from src.ai.intent_extractor import IntentExtractor
 from src.ai.response_generator import ResponseGenerator
-from src.api_or_ui.pipeline_orchestrator import FloodPipelineOrchestrator
+from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.database.osm_downloader import OSMNetworkDownloader
 from src.deterministic.pathfinder import FloodAwarePathfinder
 from src.deterministic.router import DeterministicRouter

@@ -22,9 +22,9 @@ from src.schemas.pipeline_schemas import (
 
 # Phạm vi địa lý hỗ trợ: Quận 7, Quận 8, Nhà Bè và các cầu/đường giáp ranh trực tiếp
 ALLOWED_BOUNDING_BOX = {
-    "min_lat": 10.6500,
-    "max_lat": 10.7680,
-    "min_lon": 106.6550,
+    "min_lat": 10.6400,
+    "max_lat": 10.7700,
+    "min_lon": 106.6100,
     "max_lon": 106.7700,
 }
 

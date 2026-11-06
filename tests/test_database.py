@@ -28,6 +28,13 @@ from src.database.tide_lookup import (
     HON_DAU_TO_EGM2008_OFFSET,
 )
 from src.database.google_maps_service import GoogleMapsService
+from src.database.demo_scenarios import (
+    DemoScenarioManager,
+    REPRESENTATIVE_DEMO_SCENARIOS,
+    SCENARIO_1_DRY_WEATHER,
+    SCENARIO_2_HEAVY_RAIN,
+    SCENARIO_3_HEAVY_RAIN_HIGH_TIDE,
+)
 
 
 # =========================================================================
@@ -524,3 +531,137 @@ def test_google_maps_service_tiles_and_deep_link():
     coords = GoogleMapsService.geocode("Lotte Mart Quận 7", use_fallback=True)
     assert coords is not None
     assert abs(coords[0] - 10.740447) < 1e-4
+
+
+# =========================================================================
+# 7. KIỂM THỬ BẢNG user_feedback TRONG SQLITE (NHIỆM VỤ THỨ TƯ - TUẦN 2)
+# =========================================================================
+
+def test_user_feedback_table_and_consensus_workflow(tmp_path):
+    """
+    [Nhiệm vụ Thứ Tư - Tuần 2 - Văn Hải]:
+    Kiểm thử bảng user_feedback trong SQLite: lưu trữ phản hồi người dùng,
+    chuẩn hóa trạng thái tiếng Việt/Anh, nạp hàng loạt, thống kê và đồng thuận >= 3 báo cáo.
+    """
+    db_file = str(tmp_path / "test_user_feedback.db")
+    db = DatabaseManager(db_path=db_file)
+    db.init_db(drop_existing=True)
+
+    # Tạo 1 tuyến đường và 1 cạnh để kiểm chứng cập nhật risk_score khi đạt đồng thuận
+    road_map = db.insert_road_master_batch(
+        [{"osmid": "2001", "name": "Đường Nguyễn Hữu Thọ", "type": "primary", "maxspeed": 60, "oneway": 0}]
+    )
+    parent_id = list(road_map.values())[0]
+    db.insert_routing_edges_batch(
+        [
+            {
+                "sub_edge_id": "2001_0_0",
+                "parent_road_id": parent_id,
+                "u": "N10",
+                "v": "N20",
+                "key_id": "0",
+                "seg_idx": 0,
+                "length": 90.0,
+                "elevation": 1.1,
+                "z_min": 1.0,
+                "z_max": 1.2,
+                "sink_depth": 0.40,
+                "risk_score": 0.15,
+                "geom": "LINESTRING (106.701 10.735, 106.702 10.736)",
+            }
+        ]
+    )
+
+    # 1. Thêm phản hồi bằng chuỗi tiếng Việt và tiếng Anh
+    r1 = db.insert_user_feedback("Đường Nguyễn Hữu Thọ", "ngập sâu", water_depth_cm=45.0)
+    assert r1["reported_status"] == "deep"
+    assert r1["consensus_reached"] is False
+    assert r1["recent_matching_reports"] == 1
+
+    r2 = db.insert_user_feedback("Đường Nguyễn Hữu Thọ", "deep", water_depth_cm=50.0)
+    assert r2["consensus_reached"] is False
+    assert r2["recent_matching_reports"] == 2
+
+    # Lần thứ 3 cùng báo ngập sâu -> đạt ngưỡng đồng thuận (consensus_threshold = 3)
+    r3 = db.insert_user_feedback("Đường Nguyễn Hữu Thọ", "chết máy", water_depth_cm=55.0)
+    assert r3["reported_status"] == "deep"
+    assert r3["consensus_reached"] is True
+    assert r3["recent_matching_reports"] == 3
+    assert r3["updated_routing_edges"] >= 1
+
+    # 2. Kiểm tra batch insert & lọc theo phân đoạn
+    batch_cnt = db.insert_user_feedback_batch(
+        [
+            {"edge_sub_id": "Đường Lê Văn Lương", "reported_status": "khô ráo", "water_depth_cm": 0.0},
+            {"edge_sub_id": "Đường Trần Xuân Soạn", "reported_status": "ngập nhẹ", "water_depth_cm": 18.0},
+        ]
+    )
+    assert batch_cnt == 2
+
+    lvl_rows = db.get_recent_user_feedback(limit=10, edge_sub_id="Đường Lê Văn Lương")
+    assert len(lvl_rows) == 1
+    assert lvl_rows[0]["reported_status"] == "dry"
+
+    # 3. Kiểm tra thống kê tổng hợp
+    summary = db.get_user_feedback_summary()
+    assert summary["total_feedback"] == 5
+    assert summary["status_counts"]["deep"] == 3
+    assert summary["status_counts"]["dry"] == 1
+    assert summary["status_counts"]["shallow"] == 1
+    assert summary["max_water_depth_cm"] == 55.0
+
+    # 4. Kiểm tra xóa làm mới bảng user_feedback
+    deleted = db.clear_user_feedback()
+    assert deleted == 5
+    assert db.get_db_stats()["total_user_feedback"] == 0
+
+
+# =========================================================================
+# 8. KIỂM THỬ 3 KỊCH BẢN DEMO MẪU ĐẠI DIỆN (NHIỆM VỤ THỨ NĂM - TUẦN 2)
+# =========================================================================
+
+def test_three_representative_demo_scenarios(tmp_path):
+    """
+    [Nhiệm vụ Thứ Năm - Tuần 2 - Văn Hải]:
+    Kiểm thử 3 kịch bản demo mẫu đại diện:
+      (1) Trời khô ráo
+      (2) Mưa lớn
+      (3) Mưa lớn kèm triều cường
+    """
+    db_file = str(tmp_path / "test_demo_scenarios.db")
+    mgr = DemoScenarioManager(db_path=db_file)
+
+    scenarios = mgr.get_all_scenarios()
+    assert len(scenarios) == 3
+    assert scenarios[0].scenario_id == "dry_weather"
+    assert scenarios[1].scenario_id == "heavy_rain"
+    assert scenarios[2].scenario_id == "heavy_rain_high_tide"
+
+    # Thực thi cả 3 kịch bản qua Pipeline 7 bước + CSDL SQLite
+    results = mgr.run_all_three_scenarios(seed_feedback=True)
+    assert len(results) == 3
+
+    res_dry, res_heavy, res_tide = results[0], results[1], results[2]
+
+    # (1) Trời khô ráo: không mưa, cột nước rốn ngập = 0cm, P_safe trùng P_short
+    assert res_dry["rain_level"] == "none"
+    assert res_dry["estimated_hotspot_depth_cm"] == 0.0
+    assert res_dry["distance_overhead_percent"] == 0.0
+
+    # (2) Mưa lớn: mưa lớn nhưng triều bình thường (< 1.40m), P_safe giảm mạnh rủi ro ngập
+    assert res_heavy["rain_level"] == "heavy"
+    assert res_heavy["tide_hon_dau_m"] < 1.40
+    assert res_heavy["estimated_hotspot_depth_cm"] > res_dry["estimated_hotspot_depth_cm"]
+    assert res_heavy["risk_reduction_percent"] > 50.0
+
+    # (3) Mưa lớn kèm triều cường: đỉnh triều Phú An >= 1.60m (Trên Báo động III), cột nước cao nhất
+    assert res_tide["rain_level"] == "heavy"
+    assert res_tide["tide_hon_dau_m"] >= 1.60
+    assert "Báo động III" in res_tide["tide_warning_level"]
+    assert res_tide["estimated_hotspot_depth_cm"] > res_heavy["estimated_hotspot_depth_cm"]
+    assert res_tide["risk_reduction_percent"] > 50.0
+
+    # Phản hồi mẫu của cả 3 kịch bản đã được lưu vào bảng user_feedback SQLite
+    fb_stats = mgr.db_manager.get_user_feedback_summary()
+    assert fb_stats["total_feedback"] >= 7
+

@@ -19,6 +19,24 @@ from src.database.tide_lookup import (
 )
 from src.database.google_maps_service import GoogleMapsService
 
+_DEMO_SCENARIO_EXPORTS = {
+    "DemoScenarioSpec",
+    "DemoScenarioManager",
+    "REPRESENTATIVE_DEMO_SCENARIOS",
+    "SCENARIO_1_DRY_WEATHER",
+    "SCENARIO_2_HEAVY_RAIN",
+    "SCENARIO_3_HEAVY_RAIN_HIGH_TIDE",
+}
+
+
+def __getattr__(name: str):
+    if name in _DEMO_SCENARIO_EXPORTS:
+        from src.database import demo_scenarios
+
+        return getattr(demo_scenarios, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __all__ = [
     "OSMNetworkDownloader",
     "DEFAULT_Q7_NHABE_BBOX",
@@ -33,4 +51,10 @@ __all__ = [
     "DEFAULT_TIDE_CSV_PATH",
     "HON_DAU_TO_EGM2008_OFFSET",
     "GoogleMapsService",
+    "DemoScenarioSpec",
+    "DemoScenarioManager",
+    "REPRESENTATIVE_DEMO_SCENARIOS",
+    "SCENARIO_1_DRY_WEATHER",
+    "SCENARIO_2_HEAVY_RAIN",
+    "SCENARIO_3_HEAVY_RAIN_HIGH_TIDE",
 ]

@@ -208,6 +208,16 @@ class DatabaseManager:
                     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
                 """)
+
+                cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_user_feedback_edge_status
+                ON user_feedback(edge_sub_id, reported_status, timestamp);
+                """)
+
+                cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_user_feedback_timestamp
+                ON user_feedback(timestamp);
+                """)
         finally:
             conn.close()
 
@@ -706,6 +716,319 @@ class DatabaseManager:
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
         return G, elapsed_ms
 
+    @staticmethod
+    def _normalize_feedback_status(
+        reported_status: Optional[str],
+        water_depth_cm: Optional[float] = None,
+    ) -> Tuple[str, float]:
+        """
+        [Nhiệm vụ Thứ Tư - Tuần 2 - Văn Hải]:
+        Chuẩn hóa trạng thái phản hồi người dùng ('dry', 'shallow', 'deep') và độ sâu nước (cm).
+        Hỗ trợ cả chuỗi tiếng Việt ('khô ráo', 'ngập nhẹ', 'ngập sâu') và tiếng Anh.
+        """
+        raw_status = (reported_status or "").strip().lower()
+        status_alias_map = {
+            "dry": "dry",
+            "kho rao": "dry",
+            "khô ráo": "dry",
+            "binh thuong": "dry",
+            "bình thường": "dry",
+            "none": "dry",
+            "shallow": "shallow",
+            "ngap nhe": "shallow",
+            "ngập nhẹ": "shallow",
+            "ngap nua banh": "shallow",
+            "ngập nửa bánh": "shallow",
+            "medium": "shallow",
+            "deep": "deep",
+            "ngap sau": "deep",
+            "ngập sâu": "deep",
+            "lut banh": "deep",
+            "lụt bánh": "deep",
+            "chet may": "deep",
+            "chết máy": "deep",
+            "heavy": "deep",
+        }
+
+        clean_status = status_alias_map.get(raw_status)
+
+        if water_depth_cm is not None:
+            eff_depth_cm = max(0.0, float(water_depth_cm))
+            if clean_status is None:
+                if eff_depth_cm <= 0.0:
+                    clean_status = "dry"
+                elif eff_depth_cm <= 20.0:
+                    clean_status = "shallow"
+                else:
+                    clean_status = "deep"
+        else:
+            if clean_status is None:
+                clean_status = "shallow"
+            default_depths = {
+                "dry": 0.0,
+                "shallow": 20.0,
+                "deep": 45.0,
+            }
+            eff_depth_cm = default_depths.get(clean_status, 20.0)
+
+        return clean_status, eff_depth_cm
+
+    def insert_user_feedback(
+        self,
+        edge_sub_id: str,
+        reported_status: str,
+        water_depth_cm: Optional[float] = None,
+        consensus_threshold: int = 3,
+    ) -> Dict[str, Any]:
+        """
+        [Nhiệm vụ Thứ Tư - Tuần 2 - Văn Hải]:
+        Ghi nhận phản hồi cộng đồng (Crowdsourcing) trực tiếp vào bảng user_feedback trong SQLite.
+        Kết hợp cơ chế Đồng thuận Cộng đồng (Consensus Aggregation):
+        - Nếu một phân đoạn / tuyến đường nhận được >= consensus_threshold (mặc định 3) báo cáo
+          trùng khớp trạng thái trong cùng khung 60 phút gần nhất, hệ thống tự động điều chỉnh
+          điểm rủi ro ngập (risk_score) trong bảng routing_edges.
+        """
+        clean_target = (edge_sub_id or "UNKNOWN_ROAD").strip()
+        clean_status, eff_depth_cm = self._normalize_feedback_status(reported_status, water_depth_cm)
+
+        conn = self.get_connection(use_row_factory=False)
+        try:
+            with conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                CREATE TABLE IF NOT EXISTS user_feedback (
+                    feedback_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    edge_sub_id TEXT,
+                    reported_status TEXT NOT NULL,
+                    water_depth_cm REAL,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                """)
+
+                cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_user_feedback_edge_status
+                ON user_feedback(edge_sub_id, reported_status, timestamp);
+                """)
+
+                cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_user_feedback_timestamp
+                ON user_feedback(timestamp);
+                """)
+
+                cursor.execute(
+                    """
+                    INSERT INTO user_feedback (edge_sub_id, reported_status, water_depth_cm)
+                    VALUES (?, ?, ?)
+                    """,
+                    (clean_target, clean_status, eff_depth_cm),
+                )
+                feedback_id = cursor.lastrowid
+
+                # Đếm số phản hồi cùng edge_sub_id & reported_status trong 60 phút gần nhất
+                cursor.execute(
+                    """
+                    SELECT COUNT(*) FROM user_feedback
+                    WHERE edge_sub_id = ?
+                      AND reported_status = ?
+                      AND timestamp >= datetime('now', '-60 minutes')
+                    """,
+                    (clean_target, clean_status),
+                )
+                recent_count = int(cursor.fetchone()[0])
+
+                consensus_reached = recent_count >= max(1, int(consensus_threshold))
+                updated_edges = 0
+
+                if consensus_reached:
+                    target_risk_map = {
+                        "deep": 0.88,
+                        "shallow": 0.50,
+                        "dry": 0.05,
+                    }
+                    new_risk = target_risk_map.get(clean_status, 0.50)
+
+                    cursor.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name='routing_edges'"
+                    )
+                    if cursor.fetchone():
+                        # 1. Thử cập nhật trực tiếp theo sub_edge_id
+                        cursor.execute(
+                            "UPDATE routing_edges SET risk_score = ? WHERE sub_edge_id = ?",
+                            (new_risk, clean_target),
+                        )
+                        updated_edges += cursor.rowcount
+
+                        # 2. Nếu clean_target là tên đường, cập nhật các cạnh thuộc tuyến đường đó (hỗ trợ đầy đủ Unicode tiếng Việt)
+                        if updated_edges == 0 and len(clean_target) >= 3:
+                            cursor.execute("SELECT road_id, name FROM road_master")
+                            target_lower = clean_target.lower()
+                            matched_road_ids = [
+                                int(r[0])
+                                for r in cursor.fetchall()
+                                if target_lower in str(r[1]).lower() or str(r[1]).lower() in target_lower
+                            ]
+                            if matched_road_ids:
+                                placeholders = ",".join("?" for _ in matched_road_ids)
+                                cursor.execute(
+                                    f"UPDATE routing_edges SET risk_score = ? WHERE parent_road_id IN ({placeholders})",
+                                    [new_risk, *matched_road_ids],
+                                )
+                                updated_edges += cursor.rowcount
+
+                return {
+                    "feedback_id": feedback_id,
+                    "edge_sub_id": clean_target,
+                    "reported_status": clean_status,
+                    "water_depth_cm": eff_depth_cm,
+                    "recent_matching_reports": recent_count,
+                    "consensus_reached": consensus_reached,
+                    "updated_routing_edges": updated_edges,
+                }
+        finally:
+            conn.close()
+
+    def insert_user_feedback_batch(
+        self,
+        feedbacks: List[Dict[str, Any]],
+        consensus_threshold: int = 3,
+    ) -> int:
+        """
+        [Nhiệm vụ Thứ Tư - Tuần 2 - Văn Hải]:
+        Nạp hàng loạt phản hồi của người dùng vào bảng user_feedback trong SQLite.
+        :return: Tổng số bản ghi phản hồi đã lưu thành công.
+        """
+        if not feedbacks:
+            return 0
+        inserted = 0
+        for item in feedbacks:
+            edge_id = str(item.get("edge_sub_id") or item.get("road_name") or item.get("location_name") or "UNKNOWN_ROAD")
+            status = str(item.get("reported_status") or item.get("status") or "shallow")
+            depth = item.get("water_depth_cm")
+            self.insert_user_feedback(
+                edge_sub_id=edge_id,
+                reported_status=status,
+                water_depth_cm=float(depth) if depth is not None else None,
+                consensus_threshold=consensus_threshold,
+            )
+            inserted += 1
+        return inserted
+
+    def get_recent_user_feedback(
+        self,
+        limit: int = 20,
+        edge_sub_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        [Nhiệm vụ Thứ Tư - Tuần 2 - Văn Hải]:
+        Lấy danh sách phản hồi cộng đồng mới nhất từ bảng user_feedback (hỗ trợ lọc theo đoạn đường).
+        """
+        conn = self.get_connection(use_row_factory=True)
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='user_feedback'"
+            )
+            if not cursor.fetchone():
+                return []
+
+            if edge_sub_id and edge_sub_id.strip():
+                cursor.execute(
+                    """
+                    SELECT feedback_id, edge_sub_id, reported_status, water_depth_cm, timestamp
+                    FROM user_feedback
+                    WHERE edge_sub_id = ?
+                    ORDER BY feedback_id DESC
+                    LIMIT ?
+                    """,
+                    (edge_sub_id.strip(), max(1, int(limit))),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT feedback_id, edge_sub_id, reported_status, water_depth_cm, timestamp
+                    FROM user_feedback
+                    ORDER BY feedback_id DESC
+                    LIMIT ?
+                    """,
+                    (max(1, int(limit)),),
+                )
+            return [dict(row) for row in cursor.fetchall()]
+        finally:
+            conn.close()
+
+    def get_user_feedback_summary(self) -> Dict[str, Any]:
+        """
+        [Nhiệm vụ Thứ Tư - Tuần 2 - Văn Hải]:
+        Thống kê tổng hợp dữ liệu bảng user_feedback theo trạng thái ngập và danh sách điểm nóng.
+        """
+        conn = self.get_connection(use_row_factory=True)
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='user_feedback'"
+            )
+            if not cursor.fetchone():
+                return {
+                    "total_feedback": 0,
+                    "status_counts": {"dry": 0, "shallow": 0, "deep": 0},
+                    "max_water_depth_cm": 0.0,
+                    "hotspots": [],
+                }
+
+            cursor.execute("SELECT COUNT(*), COALESCE(MAX(water_depth_cm), 0.0) FROM user_feedback")
+            total_row = cursor.fetchone()
+            total_fb = int(total_row[0]) if total_row else 0
+            max_depth = float(total_row[1]) if total_row else 0.0
+
+            status_counts = {"dry": 0, "shallow": 0, "deep": 0}
+            cursor.execute(
+                "SELECT reported_status, COUNT(*) AS cnt FROM user_feedback GROUP BY reported_status"
+            )
+            for r in cursor.fetchall():
+                st_key = str(r["reported_status"]).lower()
+                status_counts[st_key] = int(r["cnt"])
+
+            cursor.execute(
+                """
+                SELECT
+                    edge_sub_id,
+                    reported_status,
+                    COUNT(*) AS report_count,
+                    ROUND(AVG(water_depth_cm), 1) AS avg_depth_cm,
+                    MAX(water_depth_cm) AS max_depth_cm
+                FROM user_feedback
+                GROUP BY edge_sub_id, reported_status
+                ORDER BY report_count DESC, max_depth_cm DESC
+                LIMIT 10
+                """
+            )
+            hotspots = [dict(r) for r in cursor.fetchall()]
+
+            return {
+                "total_feedback": total_fb,
+                "status_counts": status_counts,
+                "max_water_depth_cm": round(max_depth, 1),
+                "hotspots": hotspots,
+            }
+        finally:
+            conn.close()
+
+    def clear_user_feedback(self) -> int:
+        """Xóa toàn bộ bản ghi trong bảng user_feedback để làm mới phiên kiểm thử/demo."""
+        conn = self.get_connection(use_row_factory=False)
+        try:
+            with conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='user_feedback'"
+                )
+                if not cursor.fetchone():
+                    return 0
+                cursor.execute("DELETE FROM user_feedback;")
+                return cursor.rowcount
+        finally:
+            conn.close()
+
     def get_db_stats(self) -> Dict[str, int]:
         """
         Thong ke so luong ban ghi trong cac bang chinh.
@@ -737,11 +1060,21 @@ class DatabaseManager:
             else:
                 total_tide = 0
 
+            cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='user_feedback'"
+            )
+            if cursor.fetchone():
+                cursor.execute("SELECT COUNT(*) FROM user_feedback")
+                total_feedback = cursor.fetchone()[0]
+            else:
+                total_feedback = 0
+
             return {
                 "total_roads_in_master": total_roads,
                 "total_routing_sub_edges": total_segments,
                 "total_routing_nodes": total_nodes,
                 "total_tide_records": total_tide,
+                "total_user_feedback": total_feedback,
             }
         finally:
             conn.close()

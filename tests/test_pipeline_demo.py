@@ -5,7 +5,7 @@ va co che Fallback Regex tinh (src/ai/fallback_rules.py).
 """
 
 import pytest
-from src.api_or_ui.pipeline_orchestrator import FloodPipelineOrchestrator
+from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.schemas.pipeline_schemas import RouteBranch, RainLevel
 
 
@@ -164,7 +164,7 @@ def test_screenshot_4_nha_be_le_van_luong_to_huynh_tan_phat_avoid_deep_flood(orc
 
 def test_chat_assistant_greetings_and_today_status(orchestrator):
     """Test khung chat hoi thoai tu nhien voi 'xin chao' va 'hom nay ntn'."""
-    from src.api_or_ui.chat_assistant import (
+    from src.ui.chat_assistant import (
         is_conversational_greeting_or_status,
         process_user_chat_turn,
     )
