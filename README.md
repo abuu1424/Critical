@@ -1,7 +1,7 @@
 # 🌊 Flood-Aware Route Assistant (Hệ Thống Hỗ Trợ Tìm Đường Tránh Ngập)
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
-[![Pytest](https://img.shields.io/badge/Pytest-284%2F284%20Passed%20(100%25)-success.svg)](tests/)
+[![Pytest](https://img.shields.io/badge/Pytest-288%2F288%20Passed%20(100%25)-success.svg)](tests/)
 [![Pydantic](https://img.shields.io/badge/Schema-Pydantic%20v2-green.svg)](src/schemas/pipeline_schemas.py)
 [![Course](<https://img.shields.io/badge/Course-CSC10014%20Tư%20Duy%20Tính%20Toán-orange.svg>)](https://www.fit.hcmus.edu.vn/)
 [![University](<https://img.shields.io/badge/HCMUS-FIT%20ĐHQG--HCM-blueviolet.svg>)](https://www.hcmus.edu.vn/)
@@ -238,12 +238,13 @@ Critical/
 │   ├── orchestrator/            # Bộ điều phối Pipeline 7 bước & lưu vết PipelineExecutionTrace
 │   ├── schemas/                 # Pydantic v2 Contract Schemas
 │   └── ui/                      # Giao diện Modern SaaS: Glass theme, bản đồ 3D, Plotly & Autocomplete
-├── tests/                       # 10 file kiểm thử tự động pytest (284/284 Passed 100%)
+├── tests/                       # 10 file kiểm thử tự động pytest (288/288 Passed 100%)
 │   ├── test_router.py           # 12 tests kiểm thử Router 5 nhánh
 │   ├── test_schemas.py          # 15 tests kiểm thử Pydantic contract schemas
 │   ├── test_llm_provider.py     # 18 tests kiểm thử multi-model cascading
 │   ├── test_security_prompt_injection.py # 121 tests phòng chống prompt injection tiếng Việt
-│   ├── test_edge_splitter.py    # 10 tests chia nhỏ cạnh Shapely & nút âm
+│   ├── test_edge_splitter.py    # 12 tests chia nhỏ cạnh Shapely, nút âm & tối ưu RAM
+│   ├── test_pathfinder.py       # 22 tests thuật toán Dijkstra, tỉa cạnh & rủi ro thủy văn
 │   ├── test_database.py         # 22 tests CSDL SQLite, kịch bản mẫu & tra cứu triều
 │   ├── test_benchmark.py        # 1 test hiệu năng benchmark 100 truy vấn
 │   ├── test_pipeline_demo.py    # 10 tests tích hợp toàn diện Pipeline 7 bước
@@ -306,16 +307,17 @@ pytest -v
 **Kết quả kiểm thử hiện tại:**
 
 ```text
-============================== 284 passed in 5.91s ==============================
+============================== 288 passed in 5.99s ==============================
 - tests/test_security_prompt_injection.py: 121 passed (Bảo mật Guardrails 3 tầng)
-- tests/test_ui_and_feedback.py:           13 passed (Giao diện 5 giai đoạn & SQLite Feedback)
+- tests/test_pathfinder.py:                22 passed (Dijkstra, tỉa cạnh & mô hình thủy văn)
 - tests/test_database.py:                  22 passed (CSDL SQLite 8.620 đường & Triều Phú An)
-- tests/test_router.py:                    12 passed (Router 5 nhánh tất định)
-- tests/test_schemas.py:                   15 passed (Pydantic v2 Contract)
-- tests/test_edge_splitter.py:             10 passed (Shapely Cắt nhỏ cạnh 50-100m)
 - tests/test_llm_provider.py:              18 passed (Multi-Model Cascading Gemini/Groq)
+- tests/test_schemas.py:                   15 passed (Pydantic v2 Contract)
+- tests/test_ui_and_feedback.py:           13 tests (Giao diện 5 giai đoạn & SQLite Feedback)
+- tests/test_router.py:                    12 passed (Router 5 nhánh tất định)
+- tests/test_edge_splitter.py:             12 passed (Shapely Cắt nhỏ cạnh & tối ưu RAM)
 - tests/test_pipeline_demo.py:             10 passed (E2E Pipeline 7 bước)
-- ... toàn bộ 284/284 test cases đạt chuẩn 100%
+- ... Toàn bộ 288/288 test cases đạt chuẩn 100%
 ```
 
 ---

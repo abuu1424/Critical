@@ -28,7 +28,6 @@ from src.schemas.pipeline_schemas import (
 from src.deterministic.spatial_utils import SpatialService, strip_vietnamese_accents
 from src.deterministic.edge_splitter import (
     EdgeSplitter,
-    estimate_graph_attribute_bytes,
     prune_bloated_graph_attributes,
 )
 from src.deterministic.osm_corridor_geometries import (
