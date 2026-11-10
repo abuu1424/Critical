@@ -22,9 +22,9 @@ import csv
 import math
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Union
 
 DEFAULT_TIDE_CSV_PATH = "data/raw/tide_forecast_phu_an.csv"
 HON_DAU_TO_EGM2008_OFFSET: float = -0.18  # Hằng số bù tĩnh C quy đổi Geoid EGM2008 (m)

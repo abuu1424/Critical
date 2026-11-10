@@ -12,7 +12,6 @@ from src.deterministic.edge_splitter import (
     compute_relative_sink_depth,
     prune_bloated_graph_attributes,
     EdgeSplitter,
-    SubEdgeInfo
 )
 
 

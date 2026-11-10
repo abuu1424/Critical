@@ -9,7 +9,6 @@ Giai đoạn 1:
 """
 
 import html
-import os
 from pathlib import Path
 from typing import List, Optional
 import streamlit as st
@@ -115,16 +114,16 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
     w_icon, w_text = rain_badge_map.get(active_rain, ("🌧️", "Mưa lớn"))
 
     header_html = (
-        f'<div class="fa-header" role="banner" aria-label="Thanh đầu trang FloodAware">'
+        f'<div class="fa-header" role="banner" aria-label="Thanh đầu trang FloodAware" style="background:#FFFFFF; border:1px solid #E2E8F0; color:#0F172A;">'
         f'<div class="fa-brand-group">'
         f'<div class="fa-logo-box" aria-hidden="true">🌊</div>'
-        f'<span class="fa-brand-name">FloodAware</span>'
-        f'<div class="fa-brand-divider" aria-hidden="true"></div>'
-        f'<span class="fa-brand-subtitle">Trợ lý AI Tìm Đường Tránh Ngập 3D</span>'
+        f'<span class="fa-brand-name" style="color:#0F766E; font-weight:800;">FloodAware</span>'
+        f'<div class="fa-brand-divider" style="background:#CBD5E1;" aria-hidden="true"></div>'
+        f'<span class="fa-brand-subtitle" style="color:#334155; font-weight:600;">Trợ lý AI Tìm Đường Tránh Ngập 3D</span>'
         f'</div>'
         f'<div class="fa-header-right">'
-        f'<span class="chip fa-header-chip">📍 Quận 7, Quận 8 &amp; Nhà Bè (2.256 tuyến)</span>'
-        f'<span class="chip active fa-header-chip">{w_icon} {w_text}</span>'
+        f'<span class="chip fa-header-chip" style="background:#F1F5F9; color:#0F172A; border:1px solid #E2E8F0;">📍 Quận 7, Quận 8 &amp; Nhà Bè (2.256 tuyến)</span>'
+        f'<span class="chip active fa-header-chip" style="background:#0F766E; color:#FFFFFF; border:1px solid #0F766E;">{w_icon} {w_text}</span>'
         f'</div>'
         f'</div>'
     )
@@ -203,7 +202,7 @@ def render_route_results_cards(
 
     cards_html = (
         f'<div class="route-compare-grid">'
-        f'<div class="route-compact-box shortest stagger-1">'
+        f'<div class="route-compact-box shortest stagger-1" style="background:#FFFDFD; border:1.5px solid #FCA5A5; border-radius:10px; padding:10px 14px; color:#0F172A;">'
         f'<div class="route-card-top">'
         f'<span class="route-card-label" style="color:#DC2626; font-weight:700;">🔴 Ngắn nhất</span>'
         f'<span class="route-time-meta" style="color:#64748B;">~{short_min} phút</span>'
@@ -219,7 +218,7 @@ def render_route_results_cards(
         f'• Gầm xe: <span class="count-up-num" data-target="{clearance_cm:.0f}" data-decimals="0" data-suffix=" cm" style="color:#0F172A; font-weight:700;">{clearance_cm:.0f} cm</span> (Chết máy)'
         f'</div>'
         f'</div>'
-        f'<div class="route-compact-box safe stagger-2">'
+        f'<div class="route-compact-box safe stagger-2" style="background:#F0FDF4; border:1.5px solid #86EFAC; border-radius:10px; padding:10px 14px; color:#0F172A;">'
         f'<div class="route-card-top">'
         f'<span class="route-card-label" style="color:#059669; font-weight:700;">🟢 An toàn <span class="route-recommend-badge">★ Khuyến nghị</span></span>'
         f'<span class="route-time-meta" style="color:#64748B;">~{safe_min} phút</span>'

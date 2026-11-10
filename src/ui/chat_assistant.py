@@ -7,13 +7,10 @@ Hỗ trợ Multi-Model AI (Gemini Flash Lite, Groq Llama 3.3 70B, Auto-Cascade):
    đồng thời cập nhật Bản đồ 2D/3D, Mặt cắt OpenRouteService và Biểu đồ Thủy triều theo thời gian thực.
 """
 
-import html
-import os
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
-from dotenv import load_dotenv
+from typing import Dict, Optional, Tuple
 
 from src.ai.guardrails import (
     contains_secret_leak,
