@@ -60,7 +60,6 @@ from src.ui.liquid_glass_theme import (
     inject_liquid_glass_css,
     render_chat_history,
     render_flood_risk_legend_card,
-    render_glass_kpi_and_comparison,
     render_hero_header,
     render_pipeline_stepper,
     render_route_results_cards,

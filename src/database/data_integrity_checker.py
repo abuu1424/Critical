@@ -14,12 +14,10 @@ Cac tieu chi doi soat toan ven (7 Checks):
 """
 
 import argparse
-import math
 import os
 import sys
-import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 import networkx as nx
 
 # Dam bao in tieng Viet UTF-8 an toan tren Windows Console

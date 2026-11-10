@@ -10,17 +10,10 @@ Kiểm thử tích hợp cho kiến trúc mới sau khi tái cấu trúc:
 
 import os
 import tempfile
-import pytest
 
 from src.database.db_manager import DatabaseManager
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
-from src.schemas.pipeline_schemas import RainLevel, RouteBranch, VehicleType
-from src.ui import (
-    ChatMessage,
-    build_flood_hub_forecast_chart,
-    build_ors_elevation_chart,
-    process_user_chat_turn,
-)
+from src.schemas.pipeline_schemas import RainLevel, RouteBranch
 from evaluation.benchmark_runner import run_100_query_benchmark
 
 

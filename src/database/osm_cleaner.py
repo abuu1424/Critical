@@ -12,7 +12,7 @@ Muc dich:
 
 import ast
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 import networkx as nx
 
 # Danh muc phan cap loai duong OSM chuan va thu tu uu tien

@@ -11,7 +11,6 @@ from src.deterministic.edge_splitter import (
     interpolate_segment_points,
     compute_relative_sink_depth,
     EdgeSplitter,
-    SubEdgeInfo
 )
 
 

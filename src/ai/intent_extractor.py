@@ -7,7 +7,6 @@ Tuân thủ chặt chẽ Hard Constraints của Agent.md:
 Thành viên phụ trách: Phan Đình Quốc (AI, Schemas & QA)
 """
 
-import json
 import logging
 import os
 from typing import Any, Optional

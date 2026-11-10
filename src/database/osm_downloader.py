@@ -13,7 +13,7 @@ Chuc nang:
 import os
 import sys
 import argparse
-from typing import Tuple, Optional, Dict, Any
+from typing import Tuple, Optional, Dict
 import networkx as nx
 
 try:
