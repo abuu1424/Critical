@@ -13,7 +13,6 @@ Giai đoạn 3 — Thiết kế tối ưu chi tiết cho từng Tab:
 import html
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import urllib.parse
@@ -57,7 +56,6 @@ from src.ui.charts import (
     build_ors_elevation_chart,
 )
 from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
-from src.ui.route_presentation import route_presentation
 from src.ui.liquid_glass_theme import (
     inject_liquid_glass_css,
     render_chat_history,
@@ -621,8 +619,8 @@ def _render_page_map(
                     index=hl_options.index(st.session_state.get("selected_route_highlight", "both")),
                     format_func=lambda x: {
                         "both": "Cả 2 tuyến",
-                        "safe": ("🟢 Tuyến đạt ngưỡng mô hình" if active_computation.route_status == "meets_threshold" else "🟠 Chỉ để tham khảo"),
-                        "shortest": "🔴 Tuyến ngắn nhất",
+                        "safe": "🟢 Chỉ Tuyến an toàn",
+                        "shortest": "🔴 Chỉ Tuyến ngắn",
                     }[x],
                     horizontal=True,
                     label_visibility="collapsed",
@@ -658,7 +656,7 @@ def _render_page_map(
                 with l_col2:
                     show_buildings = st.checkbox("Nhà", value=True, help="Hiển thị khối công trình 3D")
                 with l_col3:
-                    show_routes = st.checkbox("Đường", value=True, help="Hiển thị tuyến theo ngưỡng mô hình và tuyến ngắn nhất")
+                    show_routes = st.checkbox("Đường", value=True, help="Hiển thị Tuyến an toàn & Tuyến ngắn nhất")
             with ctrl_right:
                 fs_label = "🗗 Thu gọn" if is_full else "⛶ Toàn màn hình"
                 if st.button(fs_label, key="btn_toggle_map_fs", use_container_width=True):
@@ -721,9 +719,7 @@ def _render_page_map(
                 render_default_support_map(map_height=target_map_h)
 
         # Khuyến nghị lộ trình AI dạng Timeline từng chặng + Mở trong Google Maps & Sao chép link
-        if trace and trace.computation and not route_presentation(trace.computation).can_navigate:
-            st.warning(route_presentation(trace.computation).message)
-        if trace and trace.computation and route_presentation(trace.computation).can_navigate:
+        if trace and trace.computation:
             c = trace.computation
             orig_q = urllib.parse.quote_plus(f"{st.session_state['origin_input']}, TP. Hồ Chí Minh")
             dest_q = urllib.parse.quote_plus(f"{st.session_state['dest_input']}, TP. Hồ Chí Minh")
@@ -735,7 +731,7 @@ def _render_page_map(
                     st.markdown(
                         f"""
                         <div class="saas-section-title" style="margin:0;">
-                            <span>🧭 Lộ trình đạt ngưỡng mô hình (Timeline từng chặng)</span>
+                            <span>🧭 Khuyến nghị Lộ trình AI (Timeline từng chặng)</span>
                             <span class="chat-badge-pill">⏱️ {sum(trace.final_response.execution_time_ms.values()):.1f} ms</span>
                         </div>
                         """,
@@ -1389,11 +1385,7 @@ def _render_page_verification_and_parameters(orchestrator: FloodPipelineOrchestr
             )
 
     # 3. 4 Stat-Card cuối trang (8,620 / 45,761 / 6.851 ms / 143/143) có hiệu ứng đếm số & icon
-    try:
-        db_stats = orchestrator.db_manager.get_db_stats()
-    except sqlite3.Error:
-        st.warning("CSDL chưa sẵn sàng để thống kê. Cần dựng dữ liệu trước khi kiểm chứng mạng đường.")
-        return
+    db_stats = orchestrator.db_manager.get_db_stats()
     total_roads = db_stats.get("total_roads", 8620)
     total_edges = db_stats.get("total_sub_edges", 45761)
     m1, m2, m3, m4 = st.columns(4, gap="small")

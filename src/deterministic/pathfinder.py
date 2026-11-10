@@ -15,7 +15,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from typing import Callable, Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 import networkx as nx
 
 from src.schemas.pipeline_schemas import (
@@ -26,9 +26,9 @@ from src.schemas.pipeline_schemas import (
     VehicleType,
 )
 from src.deterministic.spatial_utils import SpatialService, strip_vietnamese_accents
-from src.deterministic.edge_splitter import EdgeSplitter, prune_bloated_graph_attributes
-from src.deterministic.route_verifier import (
-    estimate_water_depth, finite_nonnegative, verify_selected_edges,
+from src.deterministic.edge_splitter import (
+    EdgeSplitter,
+    prune_bloated_graph_attributes,
 )
 from src.deterministic.osm_corridor_geometries import (
     OSM_CORRIDOR_NODES,
@@ -215,14 +215,6 @@ def compute_flood_penalty_weight(
     capped_risk_penalty = min(4.0, float(beta) * R_e)
     total_penalty = float(gamma_rain) * capped_risk_penalty * max(1.0, float(vehicle_factor))
     return L_e * (1.0 + total_penalty)
-
-
-class _SelectedPath(list):
-    """Node path plus the exact parallel edge selected under its search weights."""
-
-    def __init__(self, nodes: List[str], edges: List[Tuple[Any, Dict[str, Any]]]) -> None:
-        super().__init__(nodes)
-        self.edges = edges
 
 
 class FloodAwarePathfinder:
@@ -439,12 +431,7 @@ class FloodAwarePathfinder:
           R_e = 0.05, sink_depth = 0.10m
         """
         for _, _, data in self.graph.edges(data=True):
-            # Defaults may support visualization/costs, but are not depth evidence.
-            original_sink = finite_nonnegative(data.get("sink_depth_m"))
-            data["_depth_unknown"] = original_sink is None
-            if "sink_depth_m" in data and original_sink is None:
-                data["sink_depth_m"] = 0.0
-            if preserve_existing and finite_nonnegative(data.get("risk_score")) is not None:
+            if preserve_existing and "risk_score" in data and float(data["risk_score"]) > 0.0:
                 if "sink_depth_m" not in data:
                     data["sink_depth_m"] = round(float(data["risk_score"]) * 1.2, 2)
                 continue
@@ -452,7 +439,7 @@ class FloodAwarePathfinder:
             name_norm = strip_vietnamese_accents(str(data.get("name", "")))
             if "dau cau" in name_norm or "cao rao" in name_norm:
                 data["risk_score"] = 0.05
-                data.setdefault("sink_depth_m", 0.10)
+                data["sink_depth_m"] = 0.10
             elif any(
                 k in name_norm
                 for k in [
@@ -464,13 +451,13 @@ class FloodAwarePathfinder:
                 ]
             ):
                 data["risk_score"] = 0.85
-                data.setdefault("sink_depth_m", 1.20)
+                data["sink_depth_m"] = 1.20
             elif "le van luong" in name_norm or "doan tay" in name_norm:
                 data["risk_score"] = 0.20
-                data.setdefault("sink_depth_m", 0.35)
+                data["sink_depth_m"] = 0.35
             else:
                 data["risk_score"] = 0.05
-                data.setdefault("sink_depth_m", 0.10)
+                data["sink_depth_m"] = 0.10
 
     def find_nearest_node(
         self,
@@ -565,15 +552,22 @@ class FloodAwarePathfinder:
         edge_data: dict,
         rain_level: RainLevel,
         tide_level: Optional[float] = None,
-    ) -> Optional[float]:
+    ) -> float:
         """
         [Nhiệm vụ Thứ Hai - Tuần 2] Ước lượng độ sâu cột nước ngập thực tế (mét) trên đoạn đường:
         - Nếu cạnh có sẵn số đo 'water_depth_m' thực tế thì ưu tiên sử dụng.
         - Ngược lại, tính từ độ trũng lòng chảo (sink_depth_m), hệ số mưa (gamma) và triều cường (tide_level).
         """
-        return estimate_water_depth(
-            edge_data, self.RAIN_GAMMA_MAP.get(rain_level, 1.0), tide_level,
-        )
+        gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
+        if gamma <= 0.0 and (tide_level is None or tide_level < 1.40) and "water_depth_m" not in edge_data:
+            return 0.0
+
+        if "water_depth_m" in edge_data and edge_data["water_depth_m"] is not None:
+            return max(0.0, float(edge_data["water_depth_m"]))
+
+        sink_depth = float(edge_data.get("sink_depth_m", 0.0))
+        tidal_surge = max(0.0, (tide_level - 1.35) * 0.5) if tide_level else 0.0
+        return round(max(0.0, (sink_depth * 0.25 * gamma) + tidal_surge), 3)
 
     def is_edge_passable_for_vehicle(
         self,
@@ -590,7 +584,7 @@ class FloodAwarePathfinder:
         Trả về True nếu giữ lại cạnh, False nếu phải tỉa bỏ (Prune).
         """
         water_depth_m = self.estimate_edge_water_depth_m(edge_data, rain_level, tide_level)
-        return water_depth_m is not None and water_depth_m <= vehicle_type.safe_clearance_m
+        return water_depth_m <= vehicle_type.safe_clearance_m
 
     def get_pruned_graph_view(
         self,
@@ -658,9 +652,7 @@ class FloodAwarePathfinder:
 
         # Chỉ phạt thêm hệ số phương tiện khi độ sâu nước vượt ngưỡng gầm xe an toàn
         safe_clearance_m = max(0.10, vehicle_type.safe_clearance_m)
-        if estimated_water_depth_m is None:
-            vehicle_factor = 3.0
-        elif estimated_water_depth_m > safe_clearance_m:
+        if estimated_water_depth_m > safe_clearance_m:
             over_ratio = (estimated_water_depth_m - safe_clearance_m) / safe_clearance_m
             vehicle_factor = 1.0 + min(2.0, over_ratio * 0.5)
         else:
@@ -676,39 +668,6 @@ class FloodAwarePathfinder:
             vehicle_factor=vehicle_factor,
         )
 
-    def _select_path_edges(
-        self, nodes: List[str], graph: nx.Graph, edge_weight: Callable[[dict], float],
-    ) -> _SelectedPath:
-        """Resolve parallel edges using the identical objective and view as Dijkstra."""
-        edges = []
-        for u, v in zip(nodes, nodes[1:]):
-            if graph.is_multigraph():
-                key, data = min(graph[u][v].items(), key=lambda item: edge_weight(item[1]))
-            else:
-                key, data = None, graph[u][v]
-            edges.append((key, data))
-        return _SelectedPath(nodes, edges)
-
-    def _path_edge_data(self, nodes: List[str], index: int) -> Dict[str, Any]:
-        """Read tracked edge attributes; legacy simple node paths use the first edge."""
-        if isinstance(nodes, _SelectedPath):
-            return nodes.edges[index][1]
-        return self._get_single_edge_dict(nodes[index], nodes[index + 1])
-
-    def _verify_path(
-        self, nodes: _SelectedPath, rain_level: RainLevel, vehicle_type: VehicleType,
-        tide_level: Optional[float], relaxed_fallback: bool = False,
-    ) -> Dict[str, Any]:
-        """Verify every selected edge and expose the exact keys/depths to VERIFY."""
-        records = [
-            {"u": str(u), "v": str(v), "key": key,
-             "water_depth_m": self.estimate_edge_water_depth_m(data, rain_level, tide_level)}
-            for u, v, (key, data) in zip(nodes, nodes[1:], nodes.edges)
-        ]
-        return verify_selected_edges(
-            records, vehicle_type.safe_clearance_m, relaxed_fallback=relaxed_fallback,
-        )
-
     def _evaluate_path_length_and_risk(self, node_ids: List[str]) -> Tuple[float, float]:
         """
         Tính nhanh tổng chiều dài vật lý (m) và điểm rủi ro ngập trung bình có trọng số
@@ -719,7 +678,7 @@ class FloodAwarePathfinder:
         total_len = 0.0
         weighted_risk = 0.0
         for i in range(1, len(node_ids)):
-            edge_data = self._path_edge_data(node_ids, i - 1)
+            edge_data = self._get_single_edge_dict(node_ids[i - 1], node_ids[i])
             seg_len = float(edge_data.get("length_m", edge_data.get("length", 100.0)))
             seg_risk = float(edge_data.get("risk_score", 0.0))
             total_len += seg_len
@@ -782,10 +741,6 @@ class FloodAwarePathfinder:
             target=end_node,
             weight=make_weight_fn(initial_beta, 1.0),
         )
-        initial_path = self._select_path_edges(
-            initial_path, search_graph,
-            lambda d: self._compute_edge_weight(d, rain_level, vehicle_type, tide_level, initial_beta, 1.0),
-        )
         init_len_m, init_risk = self._evaluate_path_length_and_risk(initial_path)
 
         if shortest_len_m <= 0.0:
@@ -811,10 +766,6 @@ class FloodAwarePathfinder:
                     source=start_node,
                     target=end_node,
                     weight=make_weight_fn(beta_cand, g_scale),
-                )
-                cand_path = self._select_path_edges(
-                    cand_path, search_graph,
-                    lambda d: self._compute_edge_weight(d, rain_level, vehicle_type, tide_level, beta_cand, g_scale),
                 )
                 cand_len_m, cand_risk = self._evaluate_path_length_and_risk(cand_path)
                 detour_ratio = (cand_len_m - shortest_len_m) / shortest_len_m
@@ -878,9 +829,6 @@ class FloodAwarePathfinder:
         shortest_node_ids = nx.shortest_path(
             self.graph, source=start_node, target=end_node, weight=shortest_weight
         )
-        shortest_node_ids = self._select_path_edges(
-            shortest_node_ids, self.graph, lambda d: float(d.get("length_m", d.get("length", 100.0))),
-        )
 
         pruning_status = "DISABLED"
         active_search_graph: nx.Graph = self.graph
@@ -934,17 +882,6 @@ class FloodAwarePathfinder:
 
         shortest_profile = self._build_path_profile("shortest", shortest_node_ids)
         flood_profile = self._build_path_profile("flood_aware", flood_node_ids)
-        verification = self._verify_path(
-            flood_node_ids, rain_level, vehicle_type, tide_level,
-            relaxed_fallback=pruning_status == "RELAXED_FALLBACK",
-        )
-        shortest_verification = self._verify_path(shortest_node_ids, rain_level, vehicle_type, tide_level)
-        # Directions cannot escape through downstream renderers for reference routes.
-        if not verification["is_valid"]:
-            flood_profile.turn_by_turn_steps = []
-            shortest_profile.turn_by_turn_steps = []
-        elif not shortest_verification["is_valid"]:
-            shortest_profile.turn_by_turn_steps = []
 
         routing_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 3)
 
@@ -963,15 +900,12 @@ class FloodAwarePathfinder:
         )
 
         return ComputationResult(
-            route_status=verification["route_status"],
             shortest_path=shortest_profile,
             flood_aware_path=flood_profile,
             distance_overhead_m=round(distance_overhead, 1),
             distance_overhead_percent=round(overhead_percent, 1),
             risk_reduction_percent=round(max(0.0, risk_reduction_pct), 1),
             data_provenance_summary={
-                "route_verification": verification,
-                "shortest_route_verification": shortest_verification,
                 "network_source": "OpenStreetMap Road Graph (Q7, Q8, Nhà Bè) - 100% LineString Geometry",
                 "flood_model": "3D Elevation & Vehicle Clearance Penalty Model",
                 "rain_level_applied": rain_level.value,
@@ -1143,7 +1077,7 @@ class FloodAwarePathfinder:
             prev_node = node_ids[i - 1]
             prev_data = self.graph.nodes[prev_node]
             prev_coord = (round(float(prev_data["y"]), 6), round(float(prev_data["x"]), 6))
-            edge_data = self._path_edge_data(node_ids, i - 1)
+            edge_data = self._get_single_edge_dict(prev_node, node_id)
 
             # 1. Trích xuất toàn bộ điểm uốn (waypoints) dọc theo WKT LineString của đoạn đường
             line_geom = EdgeSplitter._orient_linestring(

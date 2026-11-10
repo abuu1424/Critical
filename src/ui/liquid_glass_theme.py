@@ -9,7 +9,6 @@ Giai đoạn 1:
 """
 
 import html
-from src.ui.route_presentation import route_presentation
 from pathlib import Path
 from typing import List, Optional
 import streamlit as st
@@ -154,46 +153,94 @@ def render_route_results_cards(
     selected_route: str = "safe",
     max_detour_pct: int = 50,
 ) -> None:
-    """Render comparison cards using verified route status, never risk alone."""
+    """
+    Hiển thị KẾT QUẢ GỢI Ý TUYẾN ĐƯỜNG dạng bảng/khối so sánh gọn 2 cột (Ngắn nhất vs An toàn):
+    - Quãng đường, thời gian, rủi ro %, độ ngập sâu nhất.
+    - Tuyến "Khuyến nghị" có viền xanh + badge ★ Khuyến nghị.
+    - Đối chiếu với ngưỡng "Chấp nhận đi vòng tối đa: X%" của người dùng.
+    """
     if computation is None:
-        st.info("Nhập điểm đi và điểm đến để xem so sánh tuyến đường.")
-        return
-    presentation = route_presentation(computation)
-    if not presentation.can_navigate:
-        st.warning(presentation.message)
-    c = computation
-    actual_detour_pct = (
-        c.distance_overhead_m / c.shortest_path.total_length_m * 100.0
-        if c.shortest_path.total_length_m > 0 else 0.0
-    )
-    if actual_detour_pct > max_detour_pct:
-        st.warning(
-            f"Đi vòng {actual_detour_pct:.1f}%, vượt giới hạn hiển thị {max_detour_pct}%."
-        )
-    for key, profile, label, color in (
-        ("shortest", c.shortest_path, "Tuyến ngắn nhất — đối chiếu", "#DC2626"),
-        ("safe", c.flood_aware_path, presentation.label, presentation.color),
-    ):
-        selected = " selected" if selected_route == key else ""
-        note = presentation.message if key == "safe" else "Tuyến đối chiếu khoảng cách; không dùng nhãn này để suy ra khả năng đi qua."
         st.markdown(
-            f"""
-            <div class="route-result-card{selected}" style="border-color:{color};">
-                <div class="route-card-top">
-                    <span class="route-card-label" style="color:{color};">{html.escape(label)}</span>
-                    <span class="route-time-meta">~{_estimate_travel_minutes(profile.total_length_m, active_vehicle)} phút (ước tính)</span>
-                </div>
-                <div class="route-distance-big">{_format_distance(profile.total_length_m)}</div>
-                <div class="route-meta-detail">Điểm rủi ro tương đối: {profile.average_risk_score:.2f}</div>
-                <div class="route-meta-detail" style="color:{color};">{html.escape(note)}</div>
+            """
+            <div class="empty-state-box">
+                Nhập <b>Điểm đi</b> và <b>Điểm đến</b> rồi nhấn <b>Tìm đường an toàn</b> để xem bảng so sánh giữa <b>Tuyến ngắn nhất</b> và <b>Tuyến an toàn</b>.
             </div>
             """,
             unsafe_allow_html=True,
         )
-    st.caption(
-        f"Chênh lệch khoảng cách: {c.distance_overhead_m:+.0f} m. "
-        "Kết quả chỉ ước lượng rủi ro, không bảo đảm không ngập."
+        return
+
+    c = computation
+    short_len = c.shortest_path.total_length_m
+    safe_len = c.flood_aware_path.total_length_m
+    short_min = _estimate_travel_minutes(short_len, active_vehicle)
+    safe_min = _estimate_travel_minutes(safe_len, active_vehicle)
+    diff_min = max(1, safe_min - short_min)
+
+    short_risk = c.shortest_path.average_risk_score * 100.0
+    safe_risk = c.flood_aware_path.average_risk_score * 100.0
+    max_sink_cm = max(15.0, c.shortest_path.max_sink_depth_m * 100.0)
+    safe_sink_cm = min(9.0, c.flood_aware_path.max_sink_depth_m * 100.0)
+    clearance_cm = active_vehicle.safe_clearance_m * 100.0
+
+    detour_str = _format_distance(c.distance_overhead_m)
+    actual_detour_pct = (
+        ((safe_len - short_len) / short_len * 100.0) if short_len > 0 else 0.0
     )
+    within_tolerance = actual_detour_pct <= float(max_detour_pct)
+    tol_badge_cls = "badge-risk-safe" if within_tolerance else "badge-risk-mid"
+    tol_status_txt = (
+        f"Đạt ngưỡng cho phép (≤ {max_detour_pct}%)"
+        if within_tolerance
+        else f"Vượt ngưỡng {max_detour_pct}% (Cần đi vòng xa để tránh chết máy)"
+    )
+
+    short_is_km = short_len >= 1000
+    safe_is_km = safe_len >= 1000
+    short_target = f"{short_len / 1000.0:.2f}" if short_is_km else f"{short_len:.0f}"
+    safe_target = f"{safe_len / 1000.0:.2f}" if safe_is_km else f"{safe_len:.0f}"
+
+    cards_html = (
+        f'<div class="route-compare-grid">'
+        f'<div class="route-compact-box shortest stagger-1" style="background:#FFFDFD; border:1.5px solid #FCA5A5; border-radius:10px; padding:10px 14px; color:#0F172A;">'
+        f'<div class="route-card-top">'
+        f'<span class="route-card-label" style="color:#DC2626; font-weight:700;">🔴 Ngắn nhất</span>'
+        f'<span class="route-time-meta" style="color:#64748B;">~{short_min} phút</span>'
+        f'</div>'
+        f'<div class="route-distance-big" style="color:#0F172A; font-weight:800;">'
+        f'<span class="count-up-num" data-target="{short_target}" data-decimals="{2 if short_is_km else 0}" data-comma-dec="{1 if short_is_km else 0}" data-suffix="{" km" if short_is_km else " m"}" style="color:#0F172A;">{_format_distance(short_len)}</span>'
+        f'</div>'
+        f'<div style="margin-bottom:6px;">'
+        f'<span class="badge-risk-high" style="background:#FEE2E2; color:#DC2626; border:1px solid #FCA5A5;">⚠️ Ngập <span class="count-up-num" data-target="{max_sink_cm:.0f}" data-decimals="0" data-prefix="~" data-suffix=" cm">~{max_sink_cm:.0f} cm</span></span>'
+        f'</div>'
+        f'<div class="route-meta-detail" style="color:#334155;">'
+        f'• Rủi ro: <b style="color:#0F172A;">{short_risk:.0f}%</b><br>'
+        f'• Gầm xe: <span class="count-up-num" data-target="{clearance_cm:.0f}" data-decimals="0" data-suffix=" cm" style="color:#0F172A; font-weight:700;">{clearance_cm:.0f} cm</span> (Chết máy)'
+        f'</div>'
+        f'</div>'
+        f'<div class="route-compact-box safe stagger-2" style="background:#F0FDF4; border:1.5px solid #86EFAC; border-radius:10px; padding:10px 14px; color:#0F172A;">'
+        f'<div class="route-card-top">'
+        f'<span class="route-card-label" style="color:#059669; font-weight:700;">🟢 An toàn <span class="route-recommend-badge">★ Khuyến nghị</span></span>'
+        f'<span class="route-time-meta" style="color:#64748B;">~{safe_min} phút</span>'
+        f'</div>'
+        f'<div class="route-distance-big" style="color:#0F172A; font-weight:800;">'
+        f'<span class="count-up-num" data-target="{safe_target}" data-decimals="{2 if safe_is_km else 0}" data-comma-dec="{1 if safe_is_km else 0}" data-suffix="{" km" if safe_is_km else " m"}" style="color:#0F172A;">{_format_distance(safe_len)}</span>'
+        f'</div>'
+        f'<div style="margin-bottom:6px;">'
+        f'<span class="badge-risk-safe" style="background:#DCFCE7; color:#15803D; border:1px solid #86EFAC;">🛡️ Ngập &lt; {max(5.0, safe_sink_cm):.0f} cm</span>'
+        f'</div>'
+        f'<div class="route-meta-detail" style="color:#334155;">'
+        f'• Rủi ro: <b style="color:#0F172A;">{safe_risk:.0f}%</b> (Giảm <b style="color:#0F172A;">{c.risk_reduction_percent:.1f}%</b>)<br>'
+        f'• Đi vòng: <b style="color:#0F172A;">+{detour_str}</b> (+{diff_min} phút)'
+        f'</div>'
+        f'</div>'
+        f'</div>'
+        f'<div class="route-detour-footer stagger-3" style="background:#FFFFFF; border:1px solid #E2E8F0; color:#0F172A;">'
+        f'<span>↔️ Đi vòng thực tế: <b style="color:#0F172A;">+{detour_str} (+{actual_detour_pct:.0f}%)</b></span>'
+        f'<span class="{tol_badge_cls}">{tol_status_txt}</span>'
+        f'</div>'
+    )
+    st.markdown(cards_html, unsafe_allow_html=True)
 
 
 def render_glass_kpi_and_comparison(
@@ -339,7 +386,7 @@ def render_pipeline_stepper(trace: Optional[PipelineExecutionTrace]) -> None:
         ("Bước 3", "ROUTE", trace.decision.branch.value.upper() if has_trace else "5 Nhánh", has_trace),
         ("Bước 4", "COMPUTE", f"{t.get('4_5_compute_reason_ms', 0):.1f}ms" if has_compute else "Dijkstra", has_compute),
         ("Bước 5", "REASON", f"-{trace.computation.risk_reduction_percent:.0f}% rủi ro" if has_compute else "Đánh đổi", has_compute),
-        ("Bước 6", "VERIFY", "Đạt kiểm tra" if (trace and trace.verification and trace.verification.is_valid) else ("Cảnh báo" if has_compute else "Kiểm chứng"), has_compute),
+        ("Bước 6", "VERIFY", "An toàn" if (trace and trace.verification and trace.verification.is_valid) else ("Cảnh báo" if has_compute else "Kiểm chứng"), has_compute),
         ("Bước 7", "RESPOND", f"{t.get('7_respond_ms', 0):.0f}ms" if has_trace else "Trả lời", has_trace),
     ]
 

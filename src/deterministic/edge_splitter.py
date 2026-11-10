@@ -37,7 +37,6 @@ ESSENTIAL_EDGE_ATTRS: FrozenSet[str] = frozenset({
     "sink_depth_m",
     "elevation_m",
     "water_depth_m",
-    "_depth_unknown",
     "geometry",
     "sub_edge_id",
     "parent_edge_id",

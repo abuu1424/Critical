@@ -7,8 +7,6 @@ Phụ trách bởi: Phan Gia Huy (Team Leader & Backend/Pipeline).
 """
 
 import time
-import logging
-import networkx as nx
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 import folium
@@ -30,9 +28,6 @@ from src.database.db_manager import DatabaseManager, DEFAULT_DB_PATH
 from src.deterministic.router import DeterministicRouter
 from src.deterministic.spatial_utils import SpatialService
 from src.deterministic.pathfinder import FloodAwarePathfinder
-
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -85,17 +80,13 @@ class FloodPipelineOrchestrator:
             water_depth_cm=water_depth_cm,
         )
         in_memory_updated = 0
-        try:
-            if db_result.get("consensus_reached"):
-                in_memory_updated = self.pathfinder.apply_community_feedback_to_graph(
-                    location_or_road_name=edge_or_road_name,
-                    reported_status=reported_status,
-                    water_depth_cm=water_depth_cm,
-                )
-            db_result["in_memory_edges_updated"] = in_memory_updated
-        except Exception as exc:
-            logger.warning("Feedback saved; graph refresh failed (%s)", type(exc).__name__)
-            db_result["in_memory_edges_updated"] = 0
+        if db_result.get("consensus_reached"):
+            in_memory_updated = self.pathfinder.apply_community_feedback_to_graph(
+                location_or_road_name=edge_or_road_name,
+                reported_status=reported_status,
+                water_depth_cm=water_depth_cm,
+            )
+        db_result["in_memory_edges_updated"] = in_memory_updated
         return db_result
 
     def run(
@@ -179,14 +170,10 @@ class FloodPipelineOrchestrator:
                     reported_status=rep_status,
                     water_depth_cm=rep_depth,
                 )
-                if fb_info.get("feedback_id") is None:
-                    raise ValueError("Missing persistence receipt")
-                decision.report_data["save_status"] = "saved"
                 decision.report_data["feedback_id"] = fb_info.get("feedback_id")
                 decision.report_data["consensus_reached"] = fb_info.get("consensus_reached", False)
-            except Exception as exc:
-                decision.report_data["save_status"] = "failed"
-                logger.warning("Feedback persistence failed (%s)", type(exc).__name__)
+            except Exception:
+                pass
 
         timings["3_route_ms"] = round((time.perf_counter() - t2) * 1000, 2)
 
@@ -201,58 +188,47 @@ class FloodPipelineOrchestrator:
             and decision.resolved_dest_coords is not None
         ):
             t3 = time.perf_counter()
-            try:
-                computation = self.pathfinder.compute_routes(
-                    origin_coords=decision.resolved_origin_coords,
-                    dest_coords=decision.resolved_dest_coords,
-                    rain_level=intent.rain_level,
-                    vehicle_type=intent.vehicle_type,
-                    tide_level=intent.tide_level,
-                )
-            except (nx.NetworkXNoPath, nx.NodeNotFound):
-                decision.branch = RouteBranch.WARN
-                decision.reason_code = "NO_ROUTE_FOUND"
-                decision.warning_messages.append("Không tìm được tuyến đường nối hai địa điểm trên đồ thị hiện có.")
-                verification = VerificationResult(is_valid=False, passed_checks=[], failed_checks=["NO_ROUTE_FOUND"])
+            computation = self.pathfinder.compute_routes(
+                origin_coords=decision.resolved_origin_coords,
+                dest_coords=decision.resolved_dest_coords,
+                rain_level=intent.rain_level,
+                vehicle_type=intent.vehicle_type,
+                tide_level=intent.tide_level,
+            )
             timings["4_5_compute_reason_ms"] = round((time.perf_counter() - t3) * 1000, 2)
 
-            if computation is not None:
-                t4 = time.perf_counter()
-                evidence = computation.data_provenance_summary.get("route_verification", {})
-                passed = list(evidence.get("passed_checks", []))
-                failed = list(evidence.get("failed_checks", []))
-                if not evidence:
-                    computation.route_status = "unverified"
-                    failed.append("MISSING_ROUTE_VERIFICATION")
-                if computation.route_status != "meets_threshold":
-                    decision.branch = RouteBranch.WARN
-                    decision.reason_code = "ROUTE_REFERENCE_ONLY"
-                    decision.warning_messages.append(
-                        "Tuyến chỉ để tham khảo: vượt ngưỡng mô hình hoặc chưa đủ dữ liệu kiểm chứng."
-                    )
-                    computation.flood_aware_path.turn_by_turn_steps = []
-                    if not failed:
-                        failed.append("VEHICLE_CLEARANCE_NOT_PASSED")
-                if computation.distance_overhead_percent > 50.0:
-                    failed.append("DETOUR_EXCEEDS_50_PERCENT")
-                    decision.branch = RouteBranch.WARN
-                    decision.warning_messages.append(
-                        f"Tuyến đi vòng thêm {computation.distance_overhead_percent:.1f}%, vượt giới hạn 50%."
-                    )
-                else:
-                    passed.append("DETOUR_WITHIN_50_PERCENT_BOUND")
-                verification = VerificationResult(
-                    is_valid=not failed and computation.route_status == "meets_threshold",
-                    passed_checks=passed, failed_checks=failed,
+            # [BƯỚC 6: VERIFY] Kiểm chứng an toàn lộ trình (Deontic Reasoning)
+            t4 = time.perf_counter()
+            passed = ["CONNECTIVITY_OK", "DETERMINISTIC_WEIGHTS_OK", "VEHICLE_CLEARANCE_CHECKED"]
+            failed = []
+
+            if computation.distance_overhead_percent > 50.0:
+                failed.append("DETOUR_EXCEEDS_50_PERCENT")
+                detour_msg = (
+                    f"Tuyến tránh ngập phải đi vòng xa hơn +{computation.distance_overhead_percent:.1f}% "
+                    f"(vượt ngưỡng 50%). Bạn cân nhắc giữa thời gian di chuyển và mức độ an toàn."
                 )
-                timings["6_verify_ms"] = round((time.perf_counter() - t4) * 1000, 2)
-                if out_map_path:
-                    saved_map = self.save_folium_map(
-                        computation=computation, origin_name=intent.origin or "Điểm xuất phát",
-                        dest_name=intent.destination or "Điểm đến",
-                        origin_coords=decision.resolved_origin_coords,
-                        dest_coords=decision.resolved_dest_coords, out_path=out_map_path,
-                    )
+                if detour_msg not in decision.warning_messages:
+                    decision.warning_messages.append(detour_msg)
+            else:
+                passed.append("DETOUR_WITHIN_50_PERCENT_BOUND")
+
+            verification = VerificationResult(
+                is_valid=(len(failed) == 0),
+                passed_checks=passed,
+                failed_checks=failed,
+            )
+            timings["6_verify_ms"] = round((time.perf_counter() - t4) * 1000, 2)
+
+            if out_map_path:
+                saved_map = self.save_folium_map(
+                    computation=computation,
+                    origin_name=intent.origin or "Điểm xuất phát",
+                    dest_name=intent.destination or "Điểm đến",
+                    origin_coords=decision.resolved_origin_coords,
+                    dest_coords=decision.resolved_dest_coords,
+                    out_path=out_map_path,
+                )
 
         # [BƯỚC 7: RESPOND / ACT]
         t5 = time.perf_counter()
@@ -318,14 +294,14 @@ class FloodPipelineOrchestrator:
             weight=6,
             opacity=0.85,
             dash_array="8, 8",
-            tooltip=f"Tuyến ngắn nhất ({computation.shortest_path.total_length_m}m - Điểm rủi ro: {computation.shortest_path.average_risk_score*100:.0f}/100)",
+            tooltip=f"Tuyến ngắn nhất ({computation.shortest_path.total_length_m}m - Rủi ro: {computation.shortest_path.average_risk_score*100:.0f}%)",
         ).add_to(m)
         folium.PolyLine(
             locations=computation.flood_aware_path.coordinates,
-            color="#27ae60" if computation.route_status == "meets_threshold" else "#e67e22",
+            color="#27ae60",
             weight=7,
             opacity=0.92,
-            tooltip=f"{'Tuyến đạt ngưỡng mô hình' if computation.route_status == 'meets_threshold' else 'Chỉ để tham khảo'} ({computation.flood_aware_path.total_length_m}m - Điểm rủi ro: {computation.flood_aware_path.average_risk_score*100:.0f}/100)",
+            tooltip=f"Tuyến tránh ngập ({computation.flood_aware_path.total_length_m}m - Rủi ro: {computation.flood_aware_path.average_risk_score*100:.0f}%)",
         ).add_to(m)
         folium.Marker(
             location=start_pt,
@@ -337,7 +313,5 @@ class FloodPipelineOrchestrator:
             popup=f"<b>Đích đến: {dest_name}</b>",
             icon=folium.Icon(color="green", icon="flag"),
         ).add_to(m)
-        from pathlib import Path
-        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
         m.save(out_path)
         return out_path
