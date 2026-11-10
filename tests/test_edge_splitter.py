@@ -10,6 +10,7 @@ from src.deterministic.edge_splitter import (
     haversine_distance,
     interpolate_segment_points,
     compute_relative_sink_depth,
+    prune_bloated_graph_attributes,
     EdgeSplitter,
     SubEdgeInfo
 )
@@ -242,6 +243,35 @@ class TestEdgeSplitter(unittest.TestCase):
         self.assertAlmostEqual(segments[1].sink_depth_m, 1.20, places=2)
         self.assertGreater(segments[1].risk_score, segments[0].risk_score)
         self.assertGreater(segments[1].risk_score, segments[2].risk_score)
+
+    def test_thursday_week2_prune_bloated_graph_attributes_saves_ram(self):
+        """[Nhiệm vụ Thứ Năm - Tuần 2] Kiểm tra xóa thuộc tính OSM cồng kềnh giúp giảm dung lượng RAM."""
+        g = nx.DiGraph()
+        g.add_node("N1", y=10.7420, x=106.7012, highway="traffic_signals", ref="QL50", street_count=4)
+        g.add_node("N2", y=10.7450, x=106.7050, highway="crossing", ref="NVL")
+        g.add_edge(
+            "N1", "N2",
+            length=350.0,
+            name="Đường Nguyễn Hữu Thọ",
+            risk_score=0.85,
+            sink_depth_m=1.20,
+            highway="primary",
+            lanes="4",
+            maxspeed="60",
+            bridge="no",
+            access="yes",
+            raw_osm_tags="x" * 2048,
+        )
+        stats = prune_bloated_graph_attributes(g, keep_geometry=True)
+        self.assertGreater(stats["removed_node_attr_count"], 0)
+        self.assertGreater(stats["removed_edge_attr_count"], 0)
+        self.assertGreater(stats["memory_saved_bytes"], 0)
+        # Các thuộc tính cốt lõi phải còn nguyên
+        edge_attrs = g["N1"]["N2"]
+        self.assertIn("length_m", edge_attrs)
+        self.assertIn("risk_score", edge_attrs)
+        self.assertNotIn("raw_osm_tags", edge_attrs)
+        self.assertNotIn("maxspeed", edge_attrs)
 
 
 if __name__ == "__main__":
