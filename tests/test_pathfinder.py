@@ -311,6 +311,75 @@ class TestFloodAwarePathfinder(unittest.TestCase):
         self.assertGreater(storm_tide["synergy_bonus"], 0.0)
         self.assertGreater(storm_tide["comprehensive_risk_score"], 0.80)
 
+    def test_week3_scooter_170m_peak_tide_and_absolute_isolation_fallback(self):
+        """
+        [Kiểm tra Kịch bản Cô lập Tuyệt đối - Triều đỉnh 1.70m với Xe tay ga (15cm)]
+        Đảm bảo cả 3 tầng phòng vệ (3-Tier Isolation Fallback) không bao giờ bị ngắt cụt:
+        1. Tầng 1 (STRICT_PRUNED): Nhờ độ dốc ngang mặt đường Delta_h = 0.10m, các trục đường cao ráo
+           (sink_depth = 0.10m) chỉ còn 0.125m nước (<= 0.15m) nên xe tay ga vẫn đi được trên hành lang cao ráo.
+        2. Tầng 2 (RELAXED_FALLBACK): Khi điểm xuất phát/đích nằm lọt trong ốc đảo ngập > 15cm ở mọi hướng
+           vào giờ triều 1.70m, hệ thống tự động nới lỏng sang trọng số phạt W_safe(e) để thoát khỏi vùng ngập.
+        3. Tầng 3 (UNDIRECTED_EMERGENCY_FALLBACK): Khi bị cô lập bởi cả đường 1 chiều cụt ở biên đồ thị,
+           hệ thống tự động nới sang đồ thị vô hướng khẩn cấp để đảm bảo 100% luôn tìm ra đường.
+        """
+        # Kịch bản 1: Hành lang Quận 7 ở đỉnh triều 1.70m + mưa lớn với Xe tay ga
+        pf_q7 = FloodAwarePathfinder(enable_edge_splitting=False)
+        res_q7 = pf_q7.compute_routes(
+            origin_coords=(10.7420, 106.7012),  # Lotte Mart Q7
+            dest_coords=(10.7325, 106.6992),    # ĐH Tôn Đức Thắng
+            rain_level=RainLevel.HEAVY,
+            vehicle_type=VehicleType.SCOOTER,
+            tide_level=1.70,
+        )
+        self.assertGreater(res_q7.flood_aware_path.total_length_m, 0.0)
+        self.assertIn(
+            res_q7.data_provenance_summary["pruning_status"],
+            ("STRICT_PRUNED", "RELAXED_FALLBACK"),
+        )
+
+        # Kịch bản 2: Cô lập tuyệt đối do ngập sâu (> 0.15m trên 100% cạnh) ở triều 1.70m -> RELAXED_FALLBACK
+        g_iso = nx.DiGraph()
+        g_iso.add_node("ORIGIN", y=10.7420, x=106.7012)
+        g_iso.add_node("MID_HIGH", y=10.7380, x=106.6960)
+        g_iso.add_node("DEST", y=10.7325, x=106.6992)
+        # Nhánh trực tiếp ngập rất sâu (1.20m), nhánh qua MID_HIGH ngập nhẹ hơn (0.40m) nhưng cả hai đều > 0.15m
+        g_iso.add_edge("ORIGIN", "DEST", length_m=900.0, sink_depth_m=1.20, risk_score=0.85)
+        g_iso.add_edge("ORIGIN", "MID_HIGH", length_m=550.0, sink_depth_m=0.40, risk_score=0.20)
+        g_iso.add_edge("MID_HIGH", "DEST", length_m=550.0, sink_depth_m=0.40, risk_score=0.20)
+
+        pf_iso = FloodAwarePathfinder(graph=g_iso, enable_edge_splitting=False)
+        res_iso = pf_iso.compute_routes(
+            origin_coords=(10.7420, 106.7012),
+            dest_coords=(10.7325, 106.6992),
+            rain_level=RainLevel.HEAVY,
+            vehicle_type=VehicleType.SCOOTER,
+            tide_level=1.70,
+        )
+        self.assertEqual(res_iso.data_provenance_summary["pruning_status"], "RELAXED_FALLBACK")
+        self.assertAlmostEqual(res_iso.flood_aware_path.total_length_m, 1100.0, places=0)
+        self.assertLess(res_iso.flood_aware_path.average_risk_score, res_iso.shortest_path.average_risk_score)
+
+        # Kịch bản 3: Cô lập hướng do nhánh cụt 1 chiều ở biên bản đồ -> UNDIRECTED_EMERGENCY_FALLBACK
+        g_oneway = nx.DiGraph()
+        g_oneway.add_node("A", y=10.7420, x=106.7012)
+        g_oneway.add_node("B", y=10.7325, x=106.6992)
+        # Chỉ có cạnh 1 chiều từ B -> A, không có cạnh A -> B
+        g_oneway.add_edge("B", "A", length_m=600.0, sink_depth_m=0.50, risk_score=0.30)
+
+        pf_oneway = FloodAwarePathfinder(graph=g_oneway, enable_edge_splitting=False)
+        res_oneway = pf_oneway.compute_routes(
+            origin_coords=(10.7420, 106.7012),
+            dest_coords=(10.7325, 106.6992),
+            rain_level=RainLevel.HEAVY,
+            vehicle_type=VehicleType.SCOOTER,
+            tide_level=1.70,
+        )
+        self.assertEqual(
+            res_oneway.data_provenance_summary["pruning_status"],
+            "UNDIRECTED_EMERGENCY_FALLBACK",
+        )
+        self.assertAlmostEqual(res_oneway.flood_aware_path.total_length_m, 600.0, places=0)
+
 
 if __name__ == "__main__":
     unittest.main()

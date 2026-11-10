@@ -305,14 +305,35 @@ class FloodAwarePathfinder:
         return stats
 
     def _rebuild_intersection_index(self) -> None:
-        """Tạo chỉ mục tọa độ các nút giao chính trong RAM để tăng tốc find_nearest_node."""
+        """
+        Tạo chỉ mục tọa độ các nút giao chính trong RAM để tăng tốc find_nearest_node.
+        Trên đồ thị có hướng quy mô lớn (như 8.620 đường Q7-Q8), ưu tiên lập chỉ mục trên
+        Thành phần liên thông mạnh lớn nhất (Largest SCC) để loại bỏ triệt để các nút cụt 1 chiều ở rìa bản đồ.
+        """
+        valid_scc_nodes: Optional[set] = None
+        if self.graph.is_directed() and self.graph.number_of_nodes() > 20:
+            try:
+                sccs = list(nx.strongly_connected_components(self.graph))
+                if sccs:
+                    largest_scc = max(sccs, key=len)
+                    main_in_scc = [
+                        n for n in largest_scc if not self.graph.nodes[n].get("is_interpolated")
+                    ]
+                    if len(main_in_scc) >= 2:
+                        valid_scc_nodes = {str(n) for n in largest_scc}
+            except Exception:
+                valid_scc_nodes = None
+
         idx: List[Tuple[str, float, float]] = []
         for node_id, data in self.graph.nodes(data=True):
             if data.get("is_interpolated"):
                 continue
             if "y" not in data or "x" not in data:
                 continue
-            idx.append((str(node_id), float(data["y"]), float(data["x"])))
+            str_id = str(node_id)
+            if valid_scc_nodes is not None and str_id not in valid_scc_nodes:
+                continue
+            idx.append((str_id, float(data["y"]), float(data["x"])))
         self._intersection_nodes_index = idx
         self._indexed_graph_id = id(self.graph)
 
@@ -372,6 +393,49 @@ class FloodAwarePathfinder:
                 if not self.graph.nodes[nid].get("name"):
                     self.graph.nodes[nid]["name"] = attrs["name"]
 
+        # Nếu đồ thị được nạp từ file OSM lớn (ví dụ 8.620 đường Q7-Q8), tự động nối cầu 2 chiều
+        # từ 16 nút hành lang OSM_CORRIDOR_NODES vào các nút giao OSM gần nhất để không tạo ốc đảo cô lập
+        external_osm_nodes: List[Tuple[str, float, float]] = []
+        for node_id, data in self.graph.nodes(data=True):
+            str_id = str(node_id)
+            if str_id in OSM_CORRIDOR_NODES or data.get("is_interpolated"):
+                continue
+            if "y" in data and "x" in data:
+                external_osm_nodes.append((str_id, float(data["y"]), float(data["x"])))
+
+        if external_osm_nodes:
+            for c_id, c_attrs in OSM_CORRIDOR_NODES.items():
+                c_coords = (float(c_attrs["y"]), float(c_attrs["x"]))
+                best_osm_id = None
+                best_dist = float("inf")
+                for osm_id, o_lat, o_lon in external_osm_nodes:
+                    d = SpatialService.haversine_distance_m(c_coords, (o_lat, o_lon))
+                    if d < best_dist:
+                        best_dist = d
+                        best_osm_id = osm_id
+                if best_osm_id is not None:
+                    bridge_len = max(5.0, round(best_dist, 1))
+                    if not self.graph.has_edge(c_id, best_osm_id):
+                        self.graph.add_edge(
+                            c_id,
+                            best_osm_id,
+                            length_m=bridge_len,
+                            risk_score=0.05,
+                            sink_depth_m=0.10,
+                            name=c_attrs.get("name", "Nút kết nối hành lang"),
+                            oneway=False,
+                        )
+                    if not self.graph.has_edge(best_osm_id, c_id):
+                        self.graph.add_edge(
+                            best_osm_id,
+                            c_id,
+                            length_m=bridge_len,
+                            risk_score=0.05,
+                            sink_depth_m=0.10,
+                            name=c_attrs.get("name", "Nút kết nối hành lang"),
+                            oneway=False,
+                        )
+
         # Đảm bảo các cạnh cơ sở và cạnh mở rộng đều có đầy đủ WKT LineString bám khít lòng đường
         for edge_list in (OSM_BASE_EDGES, OSM_EXTRA_EDGES):
             for u, v, length_m, elev, sink, hist, road_name, fwd_wkt, rev_wkt in edge_list:
@@ -410,8 +474,8 @@ class FloodAwarePathfinder:
                         ed_vu["geometry"] = rev_wkt
 
     def _get_single_edge_dict(self, u: str, v: str) -> Dict[str, Any]:
-        """Trả về dict thuộc tính của cạnh (u, v) hỗ trợ cả DiGraph và MultiDiGraph."""
-        raw_ed = self.graph.get_edge_data(u, v) or {}
+        """Trả về dict thuộc tính của cạnh (u, v) hỗ trợ cả DiGraph, MultiDiGraph và fallback vô hướng."""
+        raw_ed = self.graph.get_edge_data(u, v) or self.graph.get_edge_data(v, u) or {}
         if (
             raw_ed
             and "length_m" not in raw_ed
@@ -568,7 +632,15 @@ class FloodAwarePathfinder:
 
         sink_depth = float(edge_data.get("sink_depth_m", 0.0))
         tidal_surge = max(0.0, (tide_level - 1.35) * 0.5) if tide_level else 0.0
-        return round(max(0.0, (sink_depth * 0.25 * gamma) + tidal_surge), 3)
+        raw_depth_m = (sink_depth * 0.25 * gamma) + tidal_surge
+        if tide_level and tide_level >= 1.35 and sink_depth < 0.35:
+            # [Tuần 3] Áp dụng độ dốc ngang mặt đường (delta_h_camber = 0.10m):
+            # Các tuyến đường cao ráo (sink_depth <= 0.15m) thoát nước mặt về 2 rãnh biên vỉa hè,
+            # giúp giảm tới 0.10m nước trên phần làn xe chạy để không tỉa nhầm hành lang cao ráo lúc triều 1.70m.
+            camber_factor = max(0.0, min(1.0, (0.35 - sink_depth) / 0.20))
+            camber_relief_m = DEFAULT_ROAD_CAMBER_DELTA_H_M * camber_factor
+            raw_depth_m = max(0.0, raw_depth_m - camber_relief_m)
+        return round(max(0.0, raw_depth_m), 3)
 
     def is_edge_passable_for_vehicle(
         self,
@@ -827,12 +899,23 @@ class FloodAwarePathfinder:
                 return min(float(attr.get("length_m", attr.get("length", 100.0))) for attr in d.values())
             return float(d.get("length_m", d.get("length", 100.0)))
 
-        shortest_node_ids = nx.shortest_path(
-            self.graph, source=start_node, target=end_node, weight=shortest_weight
-        )
+        try:
+            shortest_node_ids = nx.shortest_path(
+                self.graph, source=start_node, target=end_node, weight=shortest_weight
+            )
+            base_search_graph: nx.Graph = self.graph
+            used_undirected_emergency = False
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            # Fallback tầng 3 (Undirected Emergency Fallback): khi điểm xuất phát/đích rơi vào
+            # nhánh cụt 1 chiều ở biên bản đồ, tự động nới sang đồ thị vô hướng để không bao giờ ngắt cụt.
+            base_search_graph = self.graph.to_undirected(as_view=True)
+            shortest_node_ids = nx.shortest_path(
+                base_search_graph, source=start_node, target=end_node, weight=shortest_weight
+            )
+            used_undirected_emergency = True
 
         pruning_status = "DISABLED"
-        active_search_graph: nx.Graph = self.graph
+        active_search_graph: nx.Graph = base_search_graph
 
         if enable_pruning:
             pruned_graph = self.get_pruned_graph_view(
@@ -841,7 +924,7 @@ class FloodAwarePathfinder:
                 tide_level=tide_level,
             )
             try:
-                # Kiểm tra tính liên thông trên đồ thị đã tỉa và tinh chỉnh (beta, gamma_rain)
+                # Tầng 1 (STRICT_PRUNED): Chỉ đi trên các đoạn đường có mực nước <= ngưỡng gầm xe
                 flood_node_ids, applied_beta, applied_gamma, calibration_status = self.calibrate_beta_and_gamma(
                     start_node=start_node,
                     end_node=end_node,
@@ -855,19 +938,37 @@ class FloodAwarePathfinder:
                 )
                 pruning_status = "STRICT_PRUNED"
             except (nx.NetworkXNoPath, nx.NodeNotFound):
-                # Cơ chế Nới lỏng an toàn (Safety Relaxation): khi mọi nhánh đều vượt ngưỡng gầm xe
-                flood_node_ids, applied_beta, applied_gamma, calibration_status = self.calibrate_beta_and_gamma(
-                    start_node=start_node,
-                    end_node=end_node,
-                    search_graph=self.graph,
-                    shortest_node_ids=shortest_node_ids,
-                    rain_level=rain_level,
-                    vehicle_type=vehicle_type,
-                    tide_level=tide_level,
-                    initial_beta=beta,
-                    max_detour_ratio=max_detour_ratio,
-                )
-                pruning_status = "RELAXED_FALLBACK"
+                # Tầng 2 (RELAXED_FALLBACK) & Tầng 3 (UNDIRECTED_EMERGENCY_FALLBACK):
+                # Khi kịch bản cô lập tuyệt đối xảy ra (ví dụ xe tay ga đi giờ triều đỉnh 1.70m và toàn bộ
+                # nhánh quanh điểm xuất phát/đích ngập > 15cm), nới lỏng sang đồ thị phạt trọng số W_safe(e)
+                # để thoát khỏi vùng ngập bằng quãng đường ngập ngắn nhất.
+                try:
+                    flood_node_ids, applied_beta, applied_gamma, calibration_status = self.calibrate_beta_and_gamma(
+                        start_node=start_node,
+                        end_node=end_node,
+                        search_graph=self.graph,
+                        shortest_node_ids=shortest_node_ids,
+                        rain_level=rain_level,
+                        vehicle_type=vehicle_type,
+                        tide_level=tide_level,
+                        initial_beta=beta,
+                        max_detour_ratio=max_detour_ratio,
+                    )
+                    pruning_status = "RELAXED_FALLBACK"
+                except (nx.NetworkXNoPath, nx.NodeNotFound):
+                    undirected_graph = self.graph.to_undirected(as_view=True)
+                    flood_node_ids, applied_beta, applied_gamma, calibration_status = self.calibrate_beta_and_gamma(
+                        start_node=start_node,
+                        end_node=end_node,
+                        search_graph=undirected_graph,
+                        shortest_node_ids=shortest_node_ids,
+                        rain_level=rain_level,
+                        vehicle_type=vehicle_type,
+                        tide_level=tide_level,
+                        initial_beta=beta,
+                        max_detour_ratio=max_detour_ratio,
+                    )
+                    pruning_status = "UNDIRECTED_EMERGENCY_FALLBACK"
         else:
             flood_node_ids, applied_beta, applied_gamma, calibration_status = self.calibrate_beta_and_gamma(
                 start_node=start_node,
@@ -880,6 +981,8 @@ class FloodAwarePathfinder:
                 initial_beta=beta,
                 max_detour_ratio=max_detour_ratio,
             )
+            if used_undirected_emergency:
+                pruning_status = "UNDIRECTED_EMERGENCY_FALLBACK"
 
         shortest_profile = self._build_path_profile("shortest", shortest_node_ids)
         flood_profile = self._build_path_profile("flood_aware", flood_node_ids)
