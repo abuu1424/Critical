@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 import folium
+from branca.element import MacroElement, Template
 
 from . import theme
 from .demo_data import STUDY_AREA_POLYGON, haversine_m
@@ -14,9 +15,21 @@ DEFAULT_CENTER = (10.7290, 106.7180)  # Phú Mỹ Hưng, Quận 7
 TILES = "OpenStreetMap"  # dùng dữ liệu OSM, không cần API key
 
 
-def base_map(center: tuple[float, float] = DEFAULT_CENTER, zoom: int = 14) -> folium.Map:
-    m = folium.Map(location=center, zoom_start=zoom, tiles=TILES, control_scale=True)
-    add_study_area(m)
+class MetricScale(MacroElement):
+    """Thước tỷ lệ chỉ hiển thị mét (bỏ dòng feet cho gọn)."""
+
+    _template = Template(
+        """{% macro script(this, kwargs) %}
+        L.control.scale({imperial: false, position: 'bottomleft'}).addTo({{ this._parent.get_name() }});
+        {% endmacro %}"""
+    )
+
+
+def base_map(center: tuple[float, float] = DEFAULT_CENTER, zoom: int = 14, show_area: bool = True) -> folium.Map:
+    m = folium.Map(location=center, zoom_start=zoom, tiles=TILES, control_scale=False)
+    m.add_child(MetricScale())
+    if show_area:
+        add_study_area(m)
     return m
 
 
@@ -107,7 +120,7 @@ def add_hotspots(m: folium.Map, route: RouteView, limit_cm: float, label: str) -
         color = theme.depth_color(spot["depth_cm"], limit_cm)
         folium.CircleMarker(
             location=(spot["lat"], spot["lon"]),
-            radius=6 + min(10, spot["depth_cm"] / 5),
+            radius=7,
             color=color,
             weight=2,
             fill=True,
@@ -138,7 +151,8 @@ def build_route_map(result: Optional[RouteResult]) -> folium.Map:
             _endpoint_marker(m, result.origin.lat, result.origin.lon, result.origin.name, theme.INK)
         return m
 
-    m = base_map()
+    # Khi đã có tuyến thì ẩn ranh giới khu vực để bản đồ đỡ rối
+    m = base_map(show_area=False)
     limit = result.vehicle.max_depth_cm
     add_route(m, result.p_short, theme.SHORT, "Tuyến ngắn nhất", weight=5, dash="8 6")
     add_route(m, result.p_safe, theme.SAFE, "Tuyến an toàn", weight=6)
@@ -150,6 +164,5 @@ def build_route_map(result: Optional[RouteResult]) -> folium.Map:
     all_pts = result.p_short.coords + result.p_safe.coords
     lats = [p[0] for p in all_pts]
     lons = [p[1] for p in all_pts]
-    m.fit_bounds([(min(lats), min(lons)), (max(lats), max(lons))], padding=(40, 40))
-    folium.LayerControl(collapsed=True).add_to(m)
+    m.fit_bounds([(min(lats), min(lons)), (max(lats), max(lons))], padding=(48, 48))
     return m

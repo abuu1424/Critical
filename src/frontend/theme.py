@@ -37,11 +37,9 @@ def risk_band(score: float) -> tuple[str, str]:
 
 
 def depth_color(depth_cm: float, limit_cm: float) -> str:
-    """Màu cho một điểm ngập theo tỷ lệ với ngưỡng xe."""
+    """Màu cho một điểm ngập: hai mức để dễ đọc (dưới / vượt ngưỡng của xe)."""
     if depth_cm <= 0:
         return SAFE
-    if depth_cm <= 0.5 * limit_cm:
-        return AMBER
     if depth_cm <= limit_cm:
-        return "#D2601A"
+        return AMBER
     return DANGER

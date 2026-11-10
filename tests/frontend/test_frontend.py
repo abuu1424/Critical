@@ -238,7 +238,7 @@ def test_elevation_figure_has_both_routes_and_water_line():
 def test_elevation_figure_hover_shows_depth():
     fig = build_elevation_figure(scenario("Mưa lớn"))
     ground = next(t for t in fig.data if t.name == "Tuyến an toàn")
-    assert "Độ sâu nước" in ground.hovertemplate and "Cao độ mặt đất" in ground.hovertemplate
+    assert "độ sâu nước" in ground.hovertemplate and "cao độ mặt đất" in ground.hovertemplate
 
 
 def test_elevation_figure_dry_has_no_water_line():
@@ -255,18 +255,36 @@ def test_elevation_requires_routes():
 # ---------------------------------------------------------------- HTML blocks
 
 
-def test_status_html_escapes_text():
+def test_result_card_escapes_text():
     r = demo_answer(UiRequest(question="Đi tới Lotte"))
     r = r.model_copy(update={"message": "<script>alert(1)</script>", "warnings": ["<b>x</b>"]})
-    html = styles.status_html(r)
+    html = styles.result_card_html(r)
     assert "&lt;b&gt;x&lt;/b&gt;" in html
     assert "<script>" not in html and "&lt;script&gt;" in html
 
 
-def test_gauge_marks_over_limit():
-    html = styles.gauge_html(30, 5, 15, "Xe tay ga")
-    assert html.count('class="over"') == 1
-    assert "Ngưỡng 15 cm" in html
+def test_result_card_has_three_kpis_and_status_style():
+    r = scenario("Mưa lớn kèm triều cường")
+    html = styles.result_card_html(r, compute_kpis(r.p_short, r.p_safe))
+    assert html.count('class="far-kpi"') == 3
+    assert 'far-card warn' in html and "Cảnh báo" in html
+
+
+def test_result_card_without_routes_has_no_kpis():
+    r = demo_answer(UiRequest(question="Đi tới Lotte"))
+    html = styles.result_card_html(r, None)
+    assert "far-kpi" not in html and "Cần thêm thông tin" in html
+
+
+def test_dry_kpis_say_dry():
+    r = scenario("Trời khô ráo")
+    cells = styles.kpi_cells(compute_kpis(r.p_short, r.p_safe), r.p_short.eta_min)
+    assert cells[0][0] == "Khô ráo"
+
+
+def test_legend_html():
+    html = styles.legend_html([("Tuyến an toàn", "#1F8A5B", "solid"), ("Điểm ngập", "#B3261E", "dot")])
+    assert "Tuyến an toàn" in html and 'class="dot"' in html
 
 
 # ---------------------------------------------------------------- adapter
@@ -315,12 +333,23 @@ def test_feedback_written_to_fallback_file(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- whole app
 
 
-def test_app_runs_all_scenarios():
+@pytest.mark.parametrize("idx", ["1", "2", "3"])
+def test_app_runs_each_scenario(idx):
+    """Chạy toàn bộ app (không cần trình duyệt) cho từng kịch bản demo."""
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(Path(__file__).resolve().parents[2] / "app.py"), default_timeout=60)
+    at.query_params["scenario"] = idx
+    at.run()
+    assert not at.exception
+    result = at.session_state["result"]
+    assert result is not None and result.has_routes
+    assert len(at.tabs) == 3
+
+
+def test_app_empty_state_runs():
     from streamlit.testing.v1 import AppTest
 
     at = AppTest.from_file(str(Path(__file__).resolve().parents[2] / "app.py"), default_timeout=60).run()
     assert not at.exception
-    for name in DEMO_SCENARIOS:
-        at.button(key=f"sc_{name}").click().run()
-        assert not at.exception
-        assert at.session_state["result"] is not None
+    assert at.session_state["result"] is None

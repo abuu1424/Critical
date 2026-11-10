@@ -13,7 +13,6 @@ from typing import Optional
 import plotly.graph_objects as go
 
 from . import theme
-from .map_view import flood_hotspots
 from .view_models import RouteResult, RouteView
 
 # Ẩn thanh công cụ Plotly cho giao diện gọn; dùng: st.plotly_chart(fig, config=PLOTLY_CONFIG)
@@ -48,10 +47,8 @@ def _add_route_traces(fig: go.Figure, route: RouteView) -> None:
             line=dict(color=style["color"], width=2.5, dash=style["dash"]),
             customdata=custom,
             hovertemplate=(
-                f"<b>{style['name']}</b> · %{{customdata[1]}}<br>"
-                "Mét thứ %{x:,.0f}<br>"
-                "Cao độ mặt đất: %{y:.2f} m<br>"
-                "Độ sâu nước: %{customdata[0]:.0f} cm<extra></extra>"
+                "%{customdata[1]}: cao độ mặt đất %{y:.2f} m, "
+                "độ sâu nước %{customdata[0]:.0f} cm"
             ),
         )
     )
@@ -70,19 +67,9 @@ def _add_route_traces(fig: go.Figure, route: RouteView) -> None:
                 hoverinfo="skip",
             )
         )
-    # Nhãn trực tiếp ở cuối tuyến (mã hóa phụ, không chỉ dựa vào màu)
-    fig.add_annotation(
-        x=xs[-1],
-        y=ground[-1],
-        text=style["name"],
-        showarrow=False,
-        xanchor="left",
-        xshift=6,
-        font=dict(color=theme.INK, size=12),
-    )
 
 
-def build_elevation_figure(result: RouteResult, height: int = 340) -> go.Figure:
+def build_elevation_figure(result: RouteResult, height: int = 380) -> go.Figure:
     if not result.has_routes:
         raise ValueError("Kết quả không có tuyến đường để vẽ mặt cắt")
 
@@ -98,45 +85,18 @@ def build_elevation_figure(result: RouteResult, height: int = 340) -> go.Figure:
         fig.add_hline(
             y=level,
             line=dict(color=theme.DANGER, width=1.5, dash="solid"),
-            annotation_text=f"Mực nước dự báo {level:.2f} m",
+            annotation_text=f"Mực nước dự báo {level:.2f} m".replace(".", ","),
             annotation_position="top right",
             annotation_font=dict(color=theme.DANGER, size=11),
-            annotation_bgcolor="rgba(255,255,255,0.85)",
         )
         danger_z = level - limit_cm / 100
         fig.add_hline(
             y=danger_z,
             line=dict(color=theme.DANGER, width=1, dash="dot"),
-            annotation_text=f"Mặt đất thấp hơn mức này: ngập quá {limit_cm:.0f} cm ({result.vehicle.label.lower()})",
+            annotation_text=f"Ngưỡng {limit_cm:.0f} cm",
             annotation_position="bottom right",
             annotation_font=dict(color=theme.INK_MUTED, size=11),
-            annotation_bgcolor="rgba(255,255,255,0.85)",
         )
-        # Đánh dấu các rốn ngập (điểm sâu nhất của từng vùng nước)
-        for route in (result.p_short, result.p_safe):
-            route_level = water_level_m(route)
-            for spot in flood_hotspots(route):
-                if spot["depth_cm"] < 3 or route_level is None:
-                    continue
-                ground_z = route_level - spot["depth_cm"] / 100
-                fig.add_trace(
-                    go.Scatter(
-                        x=[spot["distance_m"]],
-                        y=[ground_z],
-                        mode="markers",
-                        marker=dict(
-                            size=10,
-                            color=theme.depth_color(spot["depth_cm"], limit_cm),
-                            line=dict(color="#FFFFFF", width=2),
-                            symbol="triangle-down",
-                        ),
-                        showlegend=False,
-                        hovertemplate=(
-                            f"<b>Rốn ngập · {spot['road_name']}</b><br>"
-                            f"Sâu khoảng {spot['depth_cm']:.0f} cm<extra></extra>"
-                        ),
-                    )
-                )
     else:
         fig.add_annotation(
             xref="paper",
@@ -153,13 +113,15 @@ def build_elevation_figure(result: RouteResult, height: int = 340) -> go.Figure:
 
     fig.update_layout(
         height=height,
-        margin=dict(l=8, r=110, t=36, b=8),
+        separators=",.",  # kiểu số Việt Nam: 1.000 m; 1,5 m
+        margin=dict(l=4, r=8, t=8, b=4),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor=theme.SURFACE,
         font=dict(family=theme.FONT_FAMILY, color=theme.INK, size=12),
-        hovermode="closest",
-        hoverlabel=dict(bgcolor=theme.SURFACE, bordercolor=theme.RULE, font=dict(color=theme.INK)),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0, bgcolor="rgba(0,0,0,0)"),
+        # Rê chuột: một đường dóng dọc, đọc cùng lúc cả hai tuyến tại cùng một mét
+        hovermode="x unified",
+        hoverlabel=dict(bgcolor=theme.SURFACE, bordercolor=theme.RULE, font=dict(color=theme.INK, size=12)),
+        showlegend=False,  # chú giải hiển thị bằng HTML phía trên biểu đồ
     )
     fig.update_xaxes(
         title_text="Quãng đường từ điểm xuất phát (m)",
@@ -170,8 +132,18 @@ def build_elevation_figure(result: RouteResult, height: int = 340) -> go.Figure:
         ticks="outside",
         tickcolor=theme.RULE,
         tickformat=",d",
+        showspikes=True,
+        spikemode="across",
+        spikethickness=1,
+        spikecolor=theme.INK_MUTED,
+        spikedash="dot",
+        hoverformat=",.0f",
     )
+    # Chừa khoảng trống phía trên để nhãn "Mực nước dự báo" không bị cắt
+    all_z = [p.ground_z_m for r in (result.p_short, result.p_safe) for p in r.profile]
+    top = max(all_z + ([level] if level is not None else []))
     fig.update_yaxes(
+        range=[min(all_z) - 0.05, top + 0.08],
         title_text="Cao độ (m)",
         gridcolor="#E4ECF0",
         zeroline=False,

@@ -2,7 +2,7 @@
 
 Phụ trách: **Phạm Thành Lâm** (Nhóm 01, CSC10014)
 
-Giao diện Web Streamlit gồm: khung hỏi đường tiếng Việt, panel tham số (xe, mưa, giờ), bản đồ Folium hai tuyến, biểu đồ mặt cắt dọc Plotly, thẻ KPI, thước đo nước, nút phản hồi sau chuyến đi và xử lý đủ 5 nhánh Router.
+Giao diện Web Streamlit gồm: khung hỏi đường tiếng Việt, panel tham số (xe, mưa, giờ), một thẻ kết quả (câu trả lời, cảnh báo, 3 chỉ số so sánh), ba tab Bản đồ / Mặt cắt dọc / Chi tiết, nút phản hồi sau chuyến đi và xử lý đủ 5 nhánh Router.
 
 
 ## Chạy
@@ -14,7 +14,7 @@ streamlit run app.py
 
 - Mở thẳng kịch bản demo: `http://localhost:8501/?scenario=1` (khô ráo), `=2` (mưa lớn), `=3` (mưa lớn kèm triều cường).
 - Ép dùng dữ liệu minh họa kể cả khi đã có pipeline: `FAR_FORCE_DEMO=1 streamlit run app.py` (dùng làm phương án dự phòng khi demo).
-- Kiểm thử: `pytest tests/frontend -q` (46 test, gồm cả chạy toàn bộ app bằng `AppTest`).
+- Kiểm thử: `pytest tests/frontend -q` (52 test, gồm cả chạy toàn bộ app bằng `AppTest`).
 
 ## Cấu trúc
 
@@ -27,7 +27,7 @@ src/frontend/
   map_view.py                   Bản đồ Folium: ranh giới khu vực, 2 tuyến, rốn ngập, nhãn điểm đi/đến
   elevation_profile.py          Mặt cắt dọc Plotly: 2 tuyến, vùng nước, vạch mực nước, vạch ngưỡng xe, hover
   kpi.py                        Tính chỉ số so sánh P_short / P_safe (hàm thuần)
-  styles.py, theme.py           CSS, bảng màu, khối HTML (KPI, trạng thái, thước đo nước)
+  styles.py, theme.py           CSS, bảng màu, khối HTML (thẻ kết quả, chỉ số, chú giải)
 tests/frontend/test_frontend.py
 .streamlit/config.toml          Theme
 ```
@@ -101,3 +101,13 @@ Khi chưa có hàm này, phản hồi được ghi vào `data/runtime/feedback_f
 ```
 data/runtime/
 ```
+
+## Lịch sử chỉnh sửa giao diện
+
+**10/11/2026 – làm gọn theo góp ý của thầy ("giao diện hơi rối"):**
+- Cột trái chỉ còn phần nhập (câu hỏi, xe, mưa, giờ) và 3 nút "Thử nhanh"; bỏ thước đo nước (trùng thông tin với chỉ số).
+- Câu trả lời, cảnh báo và chỉ số gộp vào **một thẻ**; chỉ số giảm từ 4 xuống 3.
+- Bản đồ, mặt cắt dọc và bảng chi tiết chuyển vào **3 tab** thay vì xếp chồng; mỗi tab có chú giải riêng.
+- Bản đồ: bỏ ranh giới khu vực khi đã có tuyến, bỏ nút chọn lớp, thước tỷ lệ chỉ còn mét, điểm ngập chỉ 2 màu (dưới / vượt ngưỡng xe).
+- Mặt cắt dọc: bỏ nhãn chữ chồng lên đường, rê chuột hiện cùng lúc cả hai tuyến tại cùng một mét (đường dóng dọc), số theo kiểu Việt Nam (1.000 m; 1,5 m).
+- Phản hồi sau chuyến đi chuyển xuống cuối cột kết quả, dạng một hàng nút.

@@ -182,7 +182,7 @@ SHORT_ROADS = ["Nguyễn Hữu Thọ", "Nguyễn Văn Linh", "Huỳnh Tấn Phá
 SAFE_ROADS = ["Nguyễn Lương Bằng", "Tân Trào", "Nguyễn Thị Thập"]
 
 
-def _ground_profile(kind: str, length_m: float, seed: int, roads: list[str], step_m: float = 25.0):
+def _ground_profile(kind: str, length_m: float, seed: int, roads: list[str], step_m: float = 10.0):
     """Cao độ mặt đất (m) dọc tuyến: nền 1.65m + gợn nhẹ + các rốn trũng."""
     if kind == "short":
         dips = [(0.34, 0.50, 140.0), (0.71, 0.34, 110.0)]  # (vị trí, độ trũng m, bề rộng m)
@@ -193,7 +193,7 @@ def _ground_profile(kind: str, length_m: float, seed: int, roads: list[str], ste
     pts = []
     for i in range(n):
         x = min(length_m, i * step_m) if i < n - 1 else length_m
-        z = 1.65 + 0.08 * math.sin(x / 210.0 + phase) + 0.04 * math.sin(x / 57.0)
+        z = 1.65 + 0.05 * math.sin(x / 420.0 + phase) + 0.012 * math.sin(x / 95.0)
         for pos, depth, width in dips:
             z -= depth * math.exp(-(((x - pos * length_m) / width) ** 2))
         road = roads[min(len(roads) - 1, int(3 * x / length_m))] if length_m else roads[0]
@@ -338,12 +338,8 @@ def demo_answer(req: UiRequest) -> RouteResult:
             f"Không tìm được tuyến nào khô hơn ngưỡng {limit:.0f} cm của {req.vehicle.label.lower()}. "
             "Hệ thống đã nới lỏng điều kiện; cân nhắc lùi giờ xuất phát."
         )
-    if p_short.max_depth_cm > limit:
-        warnings.append(
-            f"Tuyến ngắn nhất có đoạn ngập khoảng {p_short.max_depth_cm:.0f} cm, vượt ngưỡng an toàn của xe."
-        )
     if tide >= 1.0:
-        warnings.append(f"Triều đang ở mức cao ({tide:.2f} m tại trạm Phú An, giá trị minh họa).")
+        warnings.append(f"Triều đang ở mức cao ({tide:.2f} m tại trạm Phú An, giá trị minh họa).".replace(".", ",", 1))
 
     extra = p_safe.length_m - p_short.length_m
     if p_short.max_depth_cm == 0 and p_safe.max_depth_cm == 0:
@@ -352,10 +348,13 @@ def demo_answer(req: UiRequest) -> RouteResult:
             f"({p_short.length_m / 1000:.1f} km, khoảng {p_short.eta_min:.0f} phút)."
         )
     else:
+        if p_safe.max_depth_cm < 1:
+            safe_part = "không có đoạn ngập"
+        else:
+            safe_part = f"chỗ ngập sâu nhất khoảng {p_safe.max_depth_cm:.0f} cm"
         message = (
             f"Nên đi tuyến an toàn qua {', '.join(p_safe.road_names[:2])}: dài hơn {extra:.0f} m nhưng "
-            f"điểm ngập sâu nhất chỉ khoảng {p_safe.max_depth_cm:.0f} cm, so với {p_short.max_depth_cm:.0f} cm "
-            f"trên tuyến ngắn nhất."
+            f"{safe_part}, trong khi tuyến ngắn nhất ngập tới khoảng {p_short.max_depth_cm:.0f} cm."
         )
     return RouteResult(
         status=status,

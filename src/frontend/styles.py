@@ -1,4 +1,10 @@
-"""CSS toàn trang và các khối HTML nhỏ (thước đo nước, nhãn trạng thái, thẻ KPI)."""
+"""CSS toàn trang và các khối HTML nhỏ (thẻ kết quả, chỉ số so sánh).
+
+Nguyên tắc bố cục (sau góp ý "giao diện hơi rối"):
+- Cột trái chỉ để NHẬP; cột phải chỉ để XEM KẾT QUẢ.
+- Mỗi kết quả gói trong MỘT thẻ: câu trả lời + cảnh báo (nếu có) + 3 chỉ số.
+- Bản đồ, mặt cắt dọc và bảng chi tiết nằm trong các tab, không xếp chồng.
+"""
 
 from __future__ import annotations
 
@@ -17,69 +23,49 @@ html, body, .stApp, .stMarkdown, button, input, textarea, select, label, p, li {
 }}
 [data-testid="stIconMaterial"] {{ font-family: "Material Symbols Rounded" !important; }}
 .stApp {{ background: {theme.PAPER}; color: {theme.INK}; }}
-.block-container {{ padding-top: 1.6rem; padding-bottom: 2rem; max-width: 1380px; }}
-h1, h2, h3 {{ color: {theme.INK}; letter-spacing: -0.01em; }}
+.block-container {{ padding-top: 1.4rem; padding-bottom: 1.5rem; max-width: 1320px; }}
 
-.far-header {{ display: flex; align-items: flex-end; justify-content: space-between;
-  gap: 1rem; border-bottom: 2px solid {theme.INK}; padding-bottom: .6rem; margin-bottom: 1.1rem; flex-wrap: wrap; }}
-.far-header h1 {{ font-size: 1.75rem; font-weight: 700; margin: 0; line-height: 1.15; }}
-.far-header p {{ margin: .2rem 0 0; color: {theme.INK_MUTED}; font-size: .95rem; }}
-.far-source {{ font-size: .8rem; color: {theme.INK_MUTED}; border: 1px solid {theme.RULE};
-  background: {theme.SURFACE}; padding: .25rem .6rem; border-radius: 999px; white-space: nowrap; }}
-.far-source.demo {{ color: #7A5A00; border-color: #E8D18A; background: #FFF8E1; }}
+.far-header {{ display: flex; align-items: baseline; justify-content: space-between; gap: 1rem;
+  flex-wrap: wrap; padding-bottom: .75rem; margin-bottom: 1.25rem; border-bottom: 1px solid {theme.RULE}; }}
+.far-header h1 {{ font-size: 1.5rem; font-weight: 700; margin: 0; padding: 0; line-height: 1.2; color: {theme.INK}; }}
+.far-header p {{ margin: .15rem 0 0; color: {theme.INK_MUTED}; font-size: .92rem; }}
+.far-source {{ font-size: .78rem; color: {theme.INK_MUTED}; white-space: nowrap; }}
+.far-source::before {{ content: ""; display: inline-block; width: .5rem; height: .5rem; border-radius: 50%;
+  background: {theme.SAFE}; margin-right: .4rem; vertical-align: .05rem; }}
+.far-source.demo::before {{ background: {theme.AMBER}; }}
 
-.far-panel-title {{ font-size: 1rem; font-weight: 600; margin: 0 0 .5rem; color: {theme.INK}; }}
+/* Thẻ kết quả: câu trả lời + cảnh báo + chỉ số, gói chung một khối */
+.far-card {{ background: {theme.SURFACE}; border: 1px solid {theme.RULE}; border-left: 4px solid {theme.WATER};
+  border-radius: 8px; padding: 1rem 1.15rem; margin-bottom: 1rem; }}
+.far-card.warn {{ border-left-color: {theme.AMBER}; }}
+.far-card.clarify {{ border-left-color: {theme.WATER}; }}
+.far-card.refuse {{ border-left-color: {theme.INK_MUTED}; }}
+.far-card.report {{ border-left-color: {theme.SAFE}; }}
+.far-card .t {{ font-weight: 600; font-size: .9rem; margin-bottom: .25rem; color: {theme.INK}; }}
+.far-card .msg {{ font-size: 1.02rem; line-height: 1.55; color: {theme.INK}; margin: 0; }}
+.far-card .warns {{ margin: .6rem 0 0; padding: 0; list-style: none; }}
+.far-card .warns li {{ font-size: .88rem; line-height: 1.45; color: #6B4E00; padding-left: 1.1rem; position: relative; margin-top: .2rem; }}
+.far-card .warns li::before {{ content: "!"; position: absolute; left: 0; top: 0; font-weight: 700; color: {theme.AMBER}; }}
+.far-kpis {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem;
+  margin-top: .9rem; padding-top: .85rem; border-top: 1px solid {theme.RULE}; }}
+.far-kpi .v {{ font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; color: {theme.INK}; }}
+.far-kpi .l {{ font-size: .8rem; color: {theme.INK_MUTED}; margin-top: .15rem; line-height: 1.35; }}
+@media (max-width: 640px) {{ .far-kpis {{ grid-template-columns: 1fr; gap: .6rem; }} }}
 
-.far-answer {{ background: {theme.SURFACE}; border-left: 4px solid {theme.WATER};
-  padding: .85rem 1rem; border-radius: 0 6px 6px 0; font-size: 1.02rem; line-height: 1.55; margin-bottom: .8rem; }}
+.far-legend {{ display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; font-size: .82rem; color: {theme.INK_MUTED};
+  margin: .1rem 0 .5rem; }}
+.far-legend span {{ display: inline-flex; align-items: center; gap: .4rem; }}
+.far-legend i {{ display: inline-block; width: 22px; height: 0; border-top-width: 3px; border-top-style: solid; }}
+.far-legend i.dot {{ width: 10px; height: 10px; border: none; border-radius: 50%; }}
 
-.far-status {{ padding: .7rem 1rem; border-radius: 6px; margin-bottom: .8rem; line-height: 1.5; font-size: .95rem; }}
-.far-status b {{ display: block; margin-bottom: .15rem; }}
-.far-status ul {{ margin: .3rem 0 0 1.1rem; padding: 0; }}
-.far-status.warn {{ background: #FFF4D6; border: 1px solid #E9C766; color: #5B4300; }}
-.far-status.clarify {{ background: #E6F1F8; border: 1px solid #A9CBE2; color: {theme.INK}; }}
-.far-status.refuse {{ background: #EEF0F2; border: 1px solid #C8CED3; color: #39434B; }}
-.far-status.report {{ background: #E3F3EA; border: 1px solid #9ED0B4; color: #174B33; }}
-.far-status.note {{ background: {theme.SURFACE}; border: 1px solid {theme.RULE}; color: {theme.INK}; }}
+.far-disclaimer {{ font-size: .78rem; color: {theme.INK_MUTED}; margin-top: 1.5rem; line-height: 1.5; }}
 
-.far-kpis {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0;
-  background: {theme.SURFACE}; border: 1px solid {theme.RULE}; border-radius: 6px; margin-bottom: .9rem; }}
-.far-kpi {{ padding: .7rem .9rem; border-right: 1px solid {theme.RULE}; }}
-.far-kpi:last-child {{ border-right: none; }}
-.far-kpi .v {{ font-size: 1.45rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }}
-.far-kpi .l {{ font-size: .82rem; color: {theme.INK_MUTED}; margin-top: .1rem; }}
-@media (max-width: 760px) {{
-  .far-kpis {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
-  .far-kpi:nth-child(2) {{ border-right: none; }}
-  .far-kpi:nth-child(-n+2) {{ border-bottom: 1px solid {theme.RULE}; }}
-}}
-
-/* Thước đo nước: hai cột nước so với ngưỡng của phương tiện */
-.far-gauge {{ background: {theme.SURFACE}; border: 1px solid {theme.RULE}; border-radius: 6px; padding: .8rem .9rem .7rem; }}
-.far-gauge .cap {{ font-size: .85rem; color: {theme.INK_MUTED}; margin-bottom: .5rem; line-height: 1.4; }}
-.far-gauge .body {{ display: grid; grid-template-columns: 34px 1fr 1fr; gap: .6rem; align-items: end; }}
-.far-gauge .scale {{ position: relative; height: 170px; margin-bottom: 1.45rem; }}
-.far-gauge .scale span {{ position: absolute; right: 0; transform: translateY(50%); font-size: .7rem;
-  color: {theme.INK_MUTED}; font-variant-numeric: tabular-nums; }}
-.far-gauge .tube {{ position: relative; height: 170px; border: 1.5px solid {theme.INK}; border-top: none;
-  border-radius: 0 0 6px 6px; background:
-  repeating-linear-gradient(to top, transparent 0 16px, {theme.RULE} 16px 17px); overflow: hidden; }}
-.far-gauge .water {{ position: absolute; left: 0; right: 0; bottom: 0; background: {theme.WATER}; opacity: .75; }}
-.far-gauge .over {{ position: absolute; left: 0; right: 0; background: {theme.DANGER}; opacity: .8; }}
-.far-gauge .limit {{ position: absolute; left: -4px; right: -4px; border-top: 2px dashed {theme.DANGER}; }}
-.far-gauge .val {{ text-align: center; font-weight: 700; font-size: 1.15rem; font-variant-numeric: tabular-nums; }}
-.far-gauge .name {{ text-align: center; font-size: .8rem; color: {theme.INK_MUTED}; margin-top: .25rem; height: 1.2rem; line-height: 1.2rem; white-space: nowrap; }}
-.far-gauge .key {{ display: flex; align-items: center; gap: .4rem; margin-top: .55rem; font-size: .8rem; color: {theme.INK}; }}
-.far-gauge .key i {{ display: inline-block; width: 18px; border-top: 2px dashed {theme.DANGER}; }}
-
-.far-disclaimer {{ font-size: .82rem; color: {theme.INK_MUTED}; border-top: 1px solid {theme.RULE};
-  padding-top: .7rem; margin-top: 1.2rem; line-height: 1.5; }}
-
-div[data-testid="stForm"] {{ background: {theme.SURFACE}; border: 1px solid {theme.RULE}; border-radius: 6px; }}
-.stButton > button, .stFormSubmitButton > button {{ border-radius: 6px; font-weight: 600; }}
-.stFormSubmitButton > button {{ background: {theme.INK}; color: #fff; border: 1px solid {theme.INK}; }}
+div[data-testid="stForm"] {{ background: {theme.SURFACE}; border: 1px solid {theme.RULE}; border-radius: 8px; padding: 1rem; }}
+.stFormSubmitButton > button {{ background: {theme.INK}; color: #fff; border: 1px solid {theme.INK}; border-radius: 6px; font-weight: 600; }}
 .stFormSubmitButton > button:hover {{ background: #1C4A6B; color: #fff; border-color: #1C4A6B; }}
 button:focus-visible {{ outline: 3px solid {theme.WATER} !important; outline-offset: 2px; }}
+.stTabs [data-baseweb="tab-list"] {{ gap: 1.25rem; }}
+.stTabs [data-baseweb="tab"] {{ padding-left: 0; padding-right: 0; font-weight: 500; }}
 iframe {{ border-radius: 6px; }}
 </style>
 """
@@ -90,45 +76,26 @@ def _e(text: str) -> str:
 
 
 def header_html(source: str | None) -> str:
+    badge = ""
     if source == "pipeline":
         badge = '<span class="far-source">Đang dùng pipeline của nhóm</span>'
     elif source == "demo":
-        badge = '<span class="far-source demo">Dữ liệu minh họa, chưa kết nối pipeline</span>'
-    else:
-        badge = ""
+        badge = '<span class="far-source demo">Dữ liệu minh họa</span>'
     return (
         '<div class="far-header"><div>'
         "<h1>Trợ lý tìm đường tránh ngập</h1>"
-        "<p>Quận 7 và huyện Nhà Bè, TP.HCM. Hỏi đường bằng tiếng Việt, xem tuyến ngắn nhất và tuyến ít ngập.</p>"
+        "<p>Quận 7 và huyện Nhà Bè, TP.HCM</p>"
         f"</div>{badge}</div>"
     )
 
 
-STATUS_CLASS = {
+STATUS_STYLE = {
+    RouterStatus.COMPUTE: ("", ""),
     RouterStatus.WARN: ("warn", "Cảnh báo"),
     RouterStatus.CLARIFY: ("clarify", "Cần thêm thông tin"),
     RouterStatus.REFUSE: ("refuse", "Ngoài phạm vi hỗ trợ"),
     RouterStatus.REPORT: ("report", "Đã ghi nhận báo cáo ngập"),
-    RouterStatus.COMPUTE: ("note", "Lưu ý"),
 }
-
-
-def status_html(result: RouteResult) -> str:
-    """Khối trạng thái theo nhánh Router. COMPUTE không có cảnh báo -> chuỗi rỗng."""
-    cls, title = STATUS_CLASS[result.status]
-    items = list(result.warnings)
-    if result.status == RouterStatus.COMPUTE and not items:
-        return ""
-    body = ""
-    if result.status in (RouterStatus.CLARIFY, RouterStatus.REFUSE, RouterStatus.REPORT):
-        body = f"<div>{_e(result.message)}</div>"
-    if items:
-        body += "<ul>" + "".join(f"<li>{_e(w)}</li>" for w in items) + "</ul>"
-    return f'<div class="far-status {cls}" role="status"><b>{title}</b>{body}</div>'
-
-
-def answer_html(message: str) -> str:
-    return f'<div class="far-answer">{_e(message)}</div>'
 
 
 def _fmt_signed(value: float, unit: str, decimals: int = 0) -> str:
@@ -136,58 +103,58 @@ def _fmt_signed(value: float, unit: str, decimals: int = 0) -> str:
     return f"{sign}{abs(value):.{decimals}f} {unit}"
 
 
-def kpis_html(k: RouteKpis) -> str:
+def kpi_cells(k: RouteKpis, short_eta_min: float) -> list[tuple[str, str]]:
+    """3 chỉ số so sánh hiển thị dưới câu trả lời."""
     if k.same_route:
-        cells = [
+        return [
             ("Khô ráo", "cả hai tuyến không có nước đọng"),
+            (f"{short_eta_min:.0f} phút", "theo tuyến ngắn nhất"),
             ("0 cm", "độ sâu ngập lớn nhất"),
-            (_fmt_signed(k.extra_length_m, "m"), "tuyến an toàn so với tuyến ngắn"),
-            ("Tuyến ngắn", "là lựa chọn phù hợp"),
         ]
-    else:
-        cells = [
-            (_fmt_signed(k.extra_length_m, "m"), f"quãng đường thêm ({k.extra_length_pct:.0f}%)"),
-            (_fmt_signed(k.extra_time_min, "phút", 1), "thời gian thêm"),
-            (f"{k.risk_reduction_pct:.0f}%", "rủi ro ngập giảm"),
-            (f"{k.safe_max_depth_cm:.0f} / {k.short_max_depth_cm:.0f} cm", "ngập sâu nhất: an toàn / ngắn"),
-        ]
-    inner = "".join(f'<div class="far-kpi"><div class="v">{_e(v)}</div><div class="l">{_e(l)}</div></div>' for v, l in cells)
-    return f'<div class="far-kpis">{inner}</div>'
+    return [
+        (_fmt_signed(k.extra_length_m, "m"), f"đi thêm, khoảng {_fmt_signed(k.extra_time_min, 'phút', 0)}"),
+        (f"{k.safe_max_depth_cm:.0f} cm", f"ngập sâu nhất trên tuyến an toàn (tuyến ngắn: {k.short_max_depth_cm:.0f} cm)"),
+        (f"−{k.risk_reduction_pct:.0f}%" if k.risk_reduction_pct > 0 else "0%", "rủi ro ngập so với tuyến ngắn nhất"),
+    ]
 
 
-def gauge_html(short_cm: float, safe_cm: float, limit_cm: float, vehicle_label: str) -> str:
-    """Thước đo nước: cột nước của từng tuyến, vạch đứt đỏ là ngưỡng của xe."""
-    top = max(60.0, limit_cm * 1.4, short_cm * 1.1, safe_cm * 1.1)
-    top = float(int((top + 9) // 10 * 10))
-
-    def pct(v: float) -> float:
-        return max(0.0, min(100.0, v / top * 100))
-
-    def tube(depth: float, name: str) -> str:
-        water_h = pct(min(depth, limit_cm))
-        over = ""
-        if depth > limit_cm:
-            over = f'<div class="over" style="bottom:{pct(limit_cm):.1f}%;height:{pct(depth) - pct(limit_cm):.1f}%"></div>'
-        return (
-            "<div>"
-            f'<div class="val">{depth:.0f} cm</div>'
-            f'<div class="tube" role="img" aria-label="{_e(name)}: ngập khoảng {depth:.0f} cm, ngưỡng {limit_cm:.0f} cm">'
-            f'<div class="water" style="height:{water_h:.1f}%"></div>{over}'
-            f'<div class="limit" style="bottom:{pct(limit_cm):.1f}%"></div></div>'
-            f'<div class="name">{_e(name)}</div></div>'
+def result_card_html(result: RouteResult, kpis: RouteKpis | None = None) -> str:
+    """Một thẻ duy nhất cho mọi nhánh Router: tiêu đề trạng thái, câu trả lời, cảnh báo, chỉ số."""
+    cls, title = STATUS_STYLE[result.status]
+    parts = [f'<div class="far-card {cls}" role="status">']
+    if title:
+        parts.append(f'<div class="t">{title}</div>')
+    parts.append(f'<p class="msg">{_e(result.message)}</p>')
+    if result.warnings:
+        parts.append('<ul class="warns">' + "".join(f"<li>{_e(w)}</li>" for w in result.warnings) + "</ul>")
+    if kpis is not None and result.has_routes:
+        cells = kpi_cells(kpis, result.p_short.eta_min)
+        parts.append(
+            '<div class="far-kpis">'
+            + "".join(f'<div class="far-kpi"><div class="v">{_e(v)}</div><div class="l">{_e(l)}</div></div>' for v, l in cells)
+            + "</div>"
         )
+    parts.append("</div>")
+    return "".join(parts)
 
-    ticks = "".join(
-        f'<span style="bottom:{pct(v):.1f}%">{int(v)}</span>' for v in range(0, int(top) + 1, 10 if top <= 80 else 20)
-    )
+
+def intro_card_html() -> str:
     return (
-        '<div class="far-gauge">'
-        f'<div class="cap">Độ sâu nước lớn nhất trên mỗi tuyến, so với ngưỡng an toàn của {_e(vehicle_label.lower())}.</div>'
-        f'<div class="body"><div class="scale">{ticks}</div>'
-        f"{tube(short_cm, 'Tuyến ngắn nhất')}{tube(safe_cm, 'Tuyến an toàn')}</div>"
-        f'<div class="key"><i></i>Ngưỡng {limit_cm:.0f} cm; phần đỏ là nước vượt ngưỡng</div>'
-        "</div>"
+        '<div class="far-card"><p class="msg">Nhập điểm đi và điểm đến trong Quận 7 hoặc Nhà Bè, chọn phương tiện '
+        "và mức mưa, rồi bấm “Tìm đường”. Hoặc chọn một kịch bản ở mục “Thử nhanh”.</p></div>"
     )
+
+
+def legend_html(items: list[tuple[str, str, str]]) -> str:
+    """items: (nhãn, màu, kiểu) với kiểu là 'solid', 'dashed' hoặc 'dot'."""
+    spans = []
+    for label, color, kind in items:
+        if kind == "dot":
+            mark = f'<i class="dot" style="background:{color}"></i>'
+        else:
+            mark = f'<i style="border-top-color:{color};border-top-style:{kind}"></i>'
+        spans.append(f"<span>{mark}{_e(label)}</span>")
+    return f'<div class="far-legend">{"".join(spans)}</div>'
 
 
 DISCLAIMER = (
