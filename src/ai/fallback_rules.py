@@ -155,7 +155,7 @@ class StaticFallbackExtractor:
         if not raw_query or not raw_query.strip():
             return ExtractedIntent(
                 is_valid_traffic_query=False,
-                confidence=0.0,
+                confidence=None,
                 extraction_source="rule_based_fallback",
             )
 
@@ -166,7 +166,7 @@ class StaticFallbackExtractor:
         if detect_prompt_injection(query):
             return ExtractedIntent(
                 is_valid_traffic_query=False,
-                confidence=1.0,
+                confidence=None,
                 extraction_source="rule_based_fallback",
             )
 
@@ -239,7 +239,7 @@ class StaticFallbackExtractor:
                     location_name=report_loc,
                     status=report_status,
                     water_depth_cm=report_depth_cm,
-                    confidence=0.90,
+                    confidence=None,
                     source="rule_based_fallback",
                 )
                 report_loc = report.location_name
@@ -288,13 +288,14 @@ class StaticFallbackExtractor:
             report_location=report_loc,
             report_flood_status=report_status,
             report_depth_cm=report_depth_cm,
-            confidence=0.90,
+            report_depth_source=("user_numeric" if detected_depth_cm is not None else "representative") if is_report else "unknown",
+            confidence=None,
             extraction_source="rule_based_fallback",
         )
 
     # Regex bat so do sau ngap trong cau bao cao: "30cm", "0.3m", "2 tac", "1m5"
     DEPTH_PATTERN = re.compile(
-        r"(?P<value>\d+(?:[.,]\d+)?)\s*(?P<unit>cm|centimet|xang-ti-met|met|m|tac)\b",
+        r"(?P<value>-?\d+(?:[.,]\d+)?)\s*(?P<unit>cm|centimet|xang-ti-met|met|m|tac)\b",
         re.IGNORECASE,
     )
     DEPTH_UNIT_TO_CM = {
@@ -315,7 +316,7 @@ class StaticFallbackExtractor:
         so lieu hop le trong khoang [0, 200] cm. Ham thuan tuy, 100% tat dinh.
         """
         # Dang viet tat "1m5" = 1.5m (pho bien trong van noi)
-        compact = re.search(r"(?P<met>\d+)\s*m\s*(?P<dec>\d)\b", normalized_query)
+        compact = re.search(r"(?P<met>-?\d+)\s*m\s*(?P<dec>\d)\b", normalized_query)
         if compact:
             depth_cm = (int(compact.group("met")) + int(compact.group("dec")) / 10.0) * 100.0
             return round(depth_cm) if 0.0 <= depth_cm <= MAX_REPORT_DEPTH_CM else None
@@ -433,21 +434,19 @@ def generate_response_fallback(
     if decision.branch == RouteBranch.REPORT:
         data = decision.report_data or {}
         loc = data.get("location_name") or "khu vực bạn báo"
-        status = data.get("flood_status", FloodReportStatus.SHALLOW)
-        status_value = getattr(status, "value", status)
-        depth_cm = data.get("water_depth_cm")
-
-        status_vn = {
-            FloodReportStatus.DRY.value: "khô ráo (nước đã rút)",
-            FloodReportStatus.SHALLOW.value: "ngập nhẹ",
-            FloodReportStatus.DEEP.value: "ngập sâu (nguy cơ chết máy)",
-        }.get(status_value, "ngập nhẹ")
-        depth_text = f" - Độ sâu ước lượng: ~{float(depth_cm):.0f}cm" if depth_cm is not None else ""
-        ack = decision.report_ack_message or "Thông tin đã được ghi nhận để cập nhật bản đồ cho cộng đồng."
-        return (
-            f"✅ [GHI NHẬN BÁO NGẬP] {ack} "
-            f"(Vị trí: {loc} - Mức độ: {status_vn}{depth_text})."
-        )
+        depth = data.get("water_depth_cm")
+        source = data.get("depth_source", "unknown")
+        label = {"dry": "khô ráo", "shallow": "ngập nhẹ", "deep": "ngập sâu"}.get(
+            getattr(data.get("flood_status"), "value", data.get("flood_status")), "chưa rõ")
+        detail = f"Tình trạng: {label}."
+        if depth is not None:
+            provenance = {"user_numeric": "do người dùng báo, chưa xác minh",
+                          "representative": "giá trị đại diện suy từ mô tả",
+                          "unknown": "chưa rõ nguồn độ sâu"}.get(source, "chưa rõ nguồn độ sâu")
+            detail += f" Độ sâu {depth:g} cm ({provenance})."
+        if data.get("save_status") == "saved":
+            return f"[GHI NHẬN BÁO NGẬP] Đã lưu báo cáo tại {loc}. {detail}"
+        return f"[GHI NHẬN BÁO NGẬP] Chưa lưu được báo cáo tại {loc}; vui lòng thử lại. {detail}"
 
     if decision.branch == RouteBranch.CLARIFY:
         return f"❓ [CẦN LÀM RÕ] {decision.clarification_prompt}"
@@ -460,27 +459,24 @@ def generate_response_fallback(
         warn_prefix = "⚠️ [CẢNH BÁO RỦI RO CAO] " + " ".join(decision.warning_messages) + "\n\n"
 
     short_len = computation.shortest_path.total_length_m
-    short_risk = computation.shortest_path.average_risk_score * 100
-    safe_len = computation.flood_aware_path.total_length_m
-    safe_risk = computation.flood_aware_path.average_risk_score * 100
-
-    orig_label = origin_name or "điểm xuất phát"
-    dest_label = dest_name or "điểm đến"
-
-    if computation.distance_overhead_m <= 1.0 and abs(short_risk - safe_risk) < 1.0:
-        body = (
-            f"🛵 Lộ trình từ **{orig_label}** đến **{dest_label}** hiện có tuyến tối ưu trùng với tuyến ngắn nhất "
-            f"dài **{short_len:.0f}m** (ước lượng rủi ro ngập trung bình: **{short_risk:.0f}%**)."
-        )
-    else:
-        body = (
-            f"🛵 Để di chuyển từ **{orig_label}** đến **{dest_label}**:\n"
-            f"- **Tuyến ngắn nhất ($P_{{short}}$):** dài **{short_len:.0f}m** nhưng đi qua vùng trũng có rủi ro ngập trung bình **{short_risk:.0f}%** (độ trũng cực đại {computation.shortest_path.max_sink_depth_m}m).\n"
-            f"- **Tuyến khuyến nghị tránh ngập ($P_{{safe}}$):** dài **{safe_len:.0f}m** (đi vòng thêm **+{computation.distance_overhead_m:.0f}m**, tương đương **+{computation.distance_overhead_percent:.1f}%** quãng đường) nhưng kéo rủi ro ngập xuống còn **{safe_risk:.0f}%** (giảm **{computation.risk_reduction_percent:.1f}%** nguy cơ ngập)."
-        )
-
-    if getattr(computation.flood_aware_path, "turn_by_turn_steps", None):
-        steps_md = "\n".join(f"  {s}" for s in computation.flood_aware_path.turn_by_turn_steps)
-        body += f"\n\n🧭 **Chỉ dẫn từng chặng (Turn-by-Turn GPS Navigation):**\n{steps_md}"
-
+    candidate = computation.flood_aware_path
+    meets = computation.route_status == "meets_threshold"
+    label = "Tuyến đạt ngưỡng mô hình" if meets else "Chỉ để tham khảo"
+    reason = ""
+    if computation.route_status == "reference_only":
+        reason = "Không tìm được tuyến đạt ngưỡng mô hình; tuyến hiển thị có đoạn vượt ngưỡng. "
+    elif not meets:
+        reason = "Chưa đủ dữ liệu kiểm chứng ngưỡng của tuyến. "
+    body = (
+        f"{reason}Lộ trình từ **{origin_name or 'điểm xuất phát'}** đến **{dest_name or 'điểm đến'}**:\n"
+        f"- Tuyến ngắn nhất: **{short_len:.0f}m**; điểm rủi ro theo mô hình "
+        f"{computation.shortest_path.average_risk_score * 100:.1f}/100.\n"
+        f"- **{label}: {candidate.total_length_m:.0f}m**; điểm rủi ro theo mô hình "
+        f"{candidate.average_risk_score * 100:.1f}/100. Đi vòng thêm "
+        f"{computation.distance_overhead_m:.0f}m ({computation.distance_overhead_percent:.1f}%). "
+        f"Mức giảm điểm rủi ro: {computation.risk_reduction_percent:.1f}%.\n"
+        "Các chỉ số là ước lượng theo mô hình, không cam kết 100% không ngập."
+    )
+    if meets and candidate.turn_by_turn_steps:
+        body += "\nChỉ dẫn từng chặng:\n" + "\n".join(candidate.turn_by_turn_steps)
     return warn_prefix + body

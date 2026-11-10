@@ -111,15 +111,18 @@ class DeterministicRouter:
                 status=intent.report_flood_status or FloodReportStatus.SHALLOW,
                 water_depth_cm=intent.report_depth_cm,
                 source=intent.extraction_source,
+                depth_source=intent.report_depth_source,
             )
             return RoutingDecision(
                 branch=RouteBranch.REPORT,
                 reason_code="COMMUNITY_FLOOD_REPORT_ACCEPTED",
-                report_ack_message="Cam on ban da chia se tinh trang ngap! Thong tin da duoc ghi nhan de ho tro cap nhat ban do cho cong dong.",
+                report_ack_message="Cam on ban da chia se tinh trang ngap! Thong tin se duoc kiem tra va luu neu hop le.",
                 report_data={
                     "location_name": report.location_name,
                     "flood_status": report.status.value,
                     "water_depth_cm": report.water_depth_cm,
+                    "depth_source": report.depth_source,
+                    "save_status": "failed",
                     "coords": geocoded_origin,
                 },
             )
