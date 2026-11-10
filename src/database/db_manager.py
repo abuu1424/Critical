@@ -15,14 +15,19 @@ Thiet ke schema theo tieu chuan:
      de quet INDEX-ONLY SCAN, bo qua cot nang WKT geom khi nap do thi dinh tuyen vao RAM (< 100ms).
 """
 
+import hashlib
+import json
 import os
 import sqlite3
 import time
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 import networkx as nx
 
 
 DEFAULT_DB_PATH = "data/processed/flood_route.db"
+DEFAULT_SUBDIVIDED_GRAPH_PATH = "data/processed/road_graph_q7_subdivided.graphml"
+DEFAULT_PROCESSED_DIR = "data/processed"
 
 
 class DatabaseManager:
@@ -155,11 +160,13 @@ class DatabaseManager:
                     z_max REAL DEFAULT 0.0,
                     sink_depth REAL DEFAULT 0.0,
                     risk_score REAL DEFAULT 0.0,
+                    historical_flood_score REAL DEFAULT 0.0,
                     geom TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (parent_road_id) REFERENCES road_master(road_id) ON DELETE CASCADE
                 );
                 """)
+                self._ensure_historical_flood_column(cursor)
 
                 # Chi muc parent_road_id bat buoc theo yeu cau de join nhanh
                 cursor.execute("CREATE INDEX IF NOT EXISTS idx_routing_edges_parent_road_id ON routing_edges(parent_road_id);")
@@ -286,6 +293,28 @@ class DatabaseManager:
         finally:
             conn.close()
 
+    @staticmethod
+    def _ensure_historical_flood_column(cursor: sqlite3.Cursor) -> None:
+        """
+        Đảm bảo bảng routing_edges có cột historical_flood_score (điểm ngập lịch sử H_e).
+        Nếu mở CSDL cũ chưa có cột này, tự động bổ sung bằng ALTER TABLE và đồng bộ từ risk_score.
+        """
+        cursor.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='routing_edges'"
+        )
+        if not cursor.fetchone():
+            return
+        cursor.execute("PRAGMA table_info(routing_edges)")
+        existing_cols = {str(r[1]) for r in cursor.fetchall()}
+        if "historical_flood_score" not in existing_cols:
+            cursor.execute(
+                "ALTER TABLE routing_edges ADD COLUMN historical_flood_score REAL DEFAULT 0.0;"
+            )
+            cursor.execute(
+                "UPDATE routing_edges SET historical_flood_score = risk_score "
+                "WHERE historical_flood_score = 0.0 AND risk_score > 0.0;"
+            )
+
     def insert_routing_edges_batch(self, edges: List[Dict[str, Any]]) -> int:
         """
         Nap hang loat cac phan doan cat con 50-100m vao bang routing_edges.
@@ -299,12 +328,13 @@ class DatabaseManager:
         try:
             with conn:
                 cursor = conn.cursor()
+                self._ensure_historical_flood_column(cursor)
                 query = """
                 INSERT OR REPLACE INTO routing_edges (
                     sub_edge_id, parent_road_id, u, v, key_id, seg_idx,
-                    length, elevation, z_min, z_max, sink_depth, risk_score, geom
+                    length, elevation, z_min, z_max, sink_depth, risk_score, historical_flood_score, geom
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """
                 rows = [
                     (
@@ -320,6 +350,7 @@ class DatabaseManager:
                         float(e.get("z_max", 0.0)),
                         float(e.get("sink_depth", 0.0)),
                         float(e.get("risk_score", 0.0)),
+                        float(e.get("historical_flood_score", e.get("risk_score", 0.0))),
                         str(e.get("geom", ""))
                     )
                     for e in edges
@@ -773,20 +804,172 @@ class DatabaseManager:
 
         return clean_status, eff_depth_cm
 
+    @staticmethod
+    def _normalize_feedback_timestamp(
+        cursor: sqlite3.Cursor,
+        timestamp: Optional[str] = None,
+    ) -> Tuple[str, str]:
+        """
+        Chuẩn hóa mốc thời gian phản hồi về định dạng 'YYYY-MM-DD HH:MM:SS' và trả về
+        cặp (normalized_timestamp, hour_bucket 'YYYY-MM-DD HH:00:00').
+        """
+        if timestamp and str(timestamp).strip():
+            raw_ts = str(timestamp).strip().replace("T", " ")
+            if len(raw_ts) == 10:
+                raw_ts += " 00:00:00"
+            elif len(raw_ts) == 13:
+                raw_ts += ":00:00"
+            elif len(raw_ts) == 16:
+                raw_ts += ":00"
+            norm_ts = raw_ts[:19]
+        else:
+            cursor.execute("SELECT datetime('now')")
+            norm_ts = str(cursor.fetchone()[0])
+
+        hour_bucket = norm_ts[:13] + ":00:00"
+        return norm_ts, hour_bucket
+
+    def _resolve_matching_edge_targets(
+        self,
+        cursor: sqlite3.Cursor,
+        clean_target: str,
+    ) -> Tuple[bool, List[int]]:
+        """
+        Kiểm tra bảng routing_edges và tìm danh sách parent_road_id khớp theo tên đường Unicode tiếng Việt
+        nếu clean_target không phải mã sub_edge_id trực tiếp.
+        """
+        cursor.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='routing_edges'"
+        )
+        if not cursor.fetchone():
+            return False, []
+
+        self._ensure_historical_flood_column(cursor)
+
+        cursor.execute(
+            "SELECT COUNT(*) FROM routing_edges WHERE sub_edge_id = ?",
+            (clean_target,),
+        )
+        if int(cursor.fetchone()[0]) > 0:
+            return True, []
+
+        matched_road_ids: List[int] = []
+        if len(clean_target) >= 3:
+            cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='road_master'"
+            )
+            if cursor.fetchone():
+                cursor.execute("SELECT road_id, name FROM road_master")
+                target_lower = clean_target.lower()
+                matched_road_ids = [
+                    int(r[0])
+                    for r in cursor.fetchall()
+                    if target_lower in str(r[1]).lower() or str(r[1]).lower() in target_lower
+                ]
+        return False, matched_road_ids
+
+    def _read_current_h_e_from_cursor(
+        self,
+        cursor: sqlite3.Cursor,
+        clean_target: str,
+    ) -> Optional[float]:
+        """Đọc giá trị điểm ngập lịch sử H_e hiện tại của cạnh hoặc tuyến đường trong SQLite."""
+        is_direct_edge, matched_road_ids = self._resolve_matching_edge_targets(cursor, clean_target)
+        if is_direct_edge:
+            cursor.execute(
+                "SELECT COALESCE(historical_flood_score, risk_score, 0.0) FROM routing_edges WHERE sub_edge_id = ?",
+                (clean_target,),
+            )
+            row = cursor.fetchone()
+            return round(float(row[0]), 3) if row else None
+        if matched_road_ids:
+            placeholders = ",".join("?" for _ in matched_road_ids)
+            cursor.execute(
+                f"SELECT AVG(COALESCE(historical_flood_score, risk_score, 0.0)) "
+                f"FROM routing_edges WHERE parent_road_id IN ({placeholders})",
+                matched_road_ids,
+            )
+            row = cursor.fetchone()
+            return round(float(row[0]), 3) if row and row[0] is not None else None
+        return None
+
+    def _apply_h_e_update_on_cursor(
+        self,
+        cursor: sqlite3.Cursor,
+        clean_target: str,
+        clean_status: str,
+        alpha_ewma: float = 1.0,
+    ) -> Tuple[int, Optional[float], Optional[float]]:
+        """
+        Cập nhật điểm ngập lịch sử H_e (historical_flood_score và risk_score) trong bảng routing_edges
+        khi đạt đồng thuận >= 3 phản hồi trong cùng khung giờ.
+        """
+        target_risk_map = {
+            "deep": 0.88,
+            "shallow": 0.50,
+            "dry": 0.05,
+        }
+        crowd_h_e = target_risk_map.get(clean_status, 0.50)
+        prev_h_e = self._read_current_h_e_from_cursor(cursor, clean_target)
+
+        alpha = max(0.05, min(1.0, float(alpha_ewma)))
+        if prev_h_e is not None and alpha < 1.0:
+            new_h_e = round((1.0 - alpha) * prev_h_e + alpha * crowd_h_e, 3)
+        else:
+            new_h_e = round(crowd_h_e, 3)
+
+        is_direct_edge, matched_road_ids = self._resolve_matching_edge_targets(cursor, clean_target)
+        updated_edges = 0
+        if is_direct_edge:
+            cursor.execute(
+                "UPDATE routing_edges SET historical_flood_score = ?, risk_score = ? WHERE sub_edge_id = ?",
+                (new_h_e, new_h_e, clean_target),
+            )
+            updated_edges += cursor.rowcount
+        elif matched_road_ids:
+            placeholders = ",".join("?" for _ in matched_road_ids)
+            cursor.execute(
+                f"UPDATE routing_edges SET historical_flood_score = ?, risk_score = ? "
+                f"WHERE parent_road_id IN ({placeholders})",
+                [new_h_e, new_h_e, *matched_road_ids],
+            )
+            updated_edges += cursor.rowcount
+
+        return updated_edges, prev_h_e, (new_h_e if updated_edges > 0 else prev_h_e)
+
+    def get_historical_flood_score(self, edge_or_road_name: str) -> Optional[float]:
+        """
+        [Nhiệm vụ Văn Hải]: Truy vấn điểm ngập lịch sử H_e (historical_flood_score) hiện tại
+        của một phân đoạn sub_edge_id hoặc tên tuyến đường trong bảng routing_edges.
+        """
+        clean_target = (edge_or_road_name or "").strip()
+        if not clean_target:
+            return None
+        conn = self.get_connection(use_row_factory=False)
+        try:
+            cursor = conn.cursor()
+            return self._read_current_h_e_from_cursor(cursor, clean_target)
+        finally:
+            conn.close()
+
     def insert_user_feedback(
         self,
         edge_sub_id: str,
         reported_status: str,
         water_depth_cm: Optional[float] = None,
         consensus_threshold: int = 3,
+        timestamp: Optional[str] = None,
+        time_window_minutes: int = 60,
+        alpha_ewma: float = 1.0,
     ) -> Dict[str, Any]:
         """
-        [Nhiệm vụ Thứ Tư - Tuần 2 - Văn Hải]:
+        [Nhiệm vụ Thứ Tư - Tuần 2 & Tuần 3 - Văn Hải]:
         Ghi nhận phản hồi cộng đồng (Crowdsourcing) trực tiếp vào bảng user_feedback trong SQLite.
-        Kết hợp cơ chế Đồng thuận Cộng đồng (Consensus Aggregation):
-        - Nếu một phân đoạn / tuyến đường nhận được >= consensus_threshold (mặc định 3) báo cáo
-          trùng khớp trạng thái trong cùng khung 60 phút gần nhất, hệ thống tự động điều chỉnh
-          điểm rủi ro ngập (risk_score) trong bảng routing_edges.
+        Kết hợp logic gộp phản hồi cộng đồng (Consensus Aggregation):
+        - Chỉ cập nhật điểm ngập lịch sử H_e (historical_flood_score & risk_score) trong bảng routing_edges
+          khi có từ `consensus_threshold` (mặc định >= 3) phản hồi trùng khớp trạng thái trở lên
+          trong cùng khung giờ (`time_window_minutes`, mặc định 60 phút / cùng khung giờ).
+        - Nếu dưới 3 phản hồi hoặc các phản hồi nằm rải rác ở các khung giờ khác nhau, giữ nguyên H_e.
         """
         clean_target = (edge_sub_id or "UNKNOWN_ROAD").strip()
         clean_status, eff_depth_cm = self._normalize_feedback_status(reported_status, water_depth_cm)
@@ -815,74 +998,182 @@ class DatabaseManager:
                 ON user_feedback(timestamp);
                 """)
 
+                ref_ts, hour_bucket = self._normalize_feedback_timestamp(cursor, timestamp)
+
                 cursor.execute(
                     """
-                    INSERT INTO user_feedback (edge_sub_id, reported_status, water_depth_cm)
-                    VALUES (?, ?, ?)
+                    INSERT INTO user_feedback (edge_sub_id, reported_status, water_depth_cm, timestamp)
+                    VALUES (?, ?, ?, ?)
                     """,
-                    (clean_target, clean_status, eff_depth_cm),
+                    (clean_target, clean_status, eff_depth_cm, ref_ts),
                 )
                 feedback_id = cursor.lastrowid
 
-                # Đếm số phản hồi cùng edge_sub_id & reported_status trong 60 phút gần nhất
+                win_mins = max(1, int(time_window_minutes))
+                # Đếm số phản hồi cùng edge_sub_id & reported_status trong cùng khung giờ (cùng hour_bucket hoặc trong cửa sổ +-win_mins phút)
                 cursor.execute(
                     """
-                    SELECT COUNT(*) FROM user_feedback
+                    SELECT COUNT(*), COALESCE(AVG(water_depth_cm), 0.0)
+                    FROM user_feedback
                     WHERE edge_sub_id = ?
                       AND reported_status = ?
-                      AND timestamp >= datetime('now', '-60 minutes')
+                      AND (
+                          strftime('%Y-%m-%d %H:00:00', timestamp) = ?
+                          OR (
+                              timestamp >= datetime(?, ?)
+                              AND timestamp <= datetime(?, ?)
+                              AND ABS(strftime('%s', timestamp) - strftime('%s', ?)) <= ?
+                          )
+                      )
                     """,
-                    (clean_target, clean_status),
+                    (
+                        clean_target,
+                        clean_status,
+                        hour_bucket,
+                        ref_ts,
+                        f"-{win_mins} minutes",
+                        ref_ts,
+                        f"+{win_mins} minutes",
+                        ref_ts,
+                        win_mins * 60,
+                    ),
                 )
-                recent_count = int(cursor.fetchone()[0])
+                agg_row = cursor.fetchone()
+                recent_count = int(agg_row[0]) if agg_row else 0
+                avg_depth_cm = round(float(agg_row[1]), 1) if agg_row and agg_row[1] is not None else eff_depth_cm
 
                 consensus_reached = recent_count >= max(1, int(consensus_threshold))
+                prev_h_e = self._read_current_h_e_from_cursor(cursor, clean_target)
+                updated_h_e = prev_h_e
                 updated_edges = 0
 
                 if consensus_reached:
-                    target_risk_map = {
-                        "deep": 0.88,
-                        "shallow": 0.50,
-                        "dry": 0.05,
-                    }
-                    new_risk = target_risk_map.get(clean_status, 0.50)
-
-                    cursor.execute(
-                        "SELECT name FROM sqlite_master WHERE type='table' AND name='routing_edges'"
+                    updated_edges, prev_h_e, updated_h_e = self._apply_h_e_update_on_cursor(
+                        cursor=cursor,
+                        clean_target=clean_target,
+                        clean_status=clean_status,
+                        alpha_ewma=alpha_ewma,
                     )
-                    if cursor.fetchone():
-                        # 1. Thử cập nhật trực tiếp theo sub_edge_id
-                        cursor.execute(
-                            "UPDATE routing_edges SET risk_score = ? WHERE sub_edge_id = ?",
-                            (new_risk, clean_target),
-                        )
-                        updated_edges += cursor.rowcount
-
-                        # 2. Nếu clean_target là tên đường, cập nhật các cạnh thuộc tuyến đường đó (hỗ trợ đầy đủ Unicode tiếng Việt)
-                        if updated_edges == 0 and len(clean_target) >= 3:
-                            cursor.execute("SELECT road_id, name FROM road_master")
-                            target_lower = clean_target.lower()
-                            matched_road_ids = [
-                                int(r[0])
-                                for r in cursor.fetchall()
-                                if target_lower in str(r[1]).lower() or str(r[1]).lower() in target_lower
-                            ]
-                            if matched_road_ids:
-                                placeholders = ",".join("?" for _ in matched_road_ids)
-                                cursor.execute(
-                                    f"UPDATE routing_edges SET risk_score = ? WHERE parent_road_id IN ({placeholders})",
-                                    [new_risk, *matched_road_ids],
-                                )
-                                updated_edges += cursor.rowcount
 
                 return {
                     "feedback_id": feedback_id,
                     "edge_sub_id": clean_target,
                     "reported_status": clean_status,
                     "water_depth_cm": eff_depth_cm,
+                    "timestamp": ref_ts,
+                    "hour_bucket": hour_bucket,
                     "recent_matching_reports": recent_count,
+                    "aggregated_water_depth_cm": avg_depth_cm,
                     "consensus_reached": consensus_reached,
                     "updated_routing_edges": updated_edges,
+                    "previous_h_e": prev_h_e,
+                    "updated_h_e": updated_h_e,
+                }
+        finally:
+            conn.close()
+
+    def aggregate_community_feedback_consensus(
+        self,
+        consensus_threshold: int = 3,
+        alpha_ewma: float = 1.0,
+    ) -> Dict[str, Any]:
+        """
+        [Nhiệm vụ Văn Hải]:
+        Xây dựng logic gộp toàn bộ phản hồi cộng đồng theo từng khung giờ (hour_bucket = YYYY-MM-DD HH:00:00):
+        - Chỉ cập nhật điểm ngập lịch sử H_e (historical_flood_score & risk_score) khi một đoạn đường
+          nhận được từ `consensus_threshold` (mặc định >= 3) phản hồi trở lên trong cùng một khung giờ.
+        - Bỏ qua các nhóm có < 3 phản hồi trong khung giờ để chống nhiễu / báo cáo sai lệch đơn lẻ.
+        """
+        threshold = max(1, int(consensus_threshold))
+        conn = self.get_connection(use_row_factory=False)
+        try:
+            with conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='user_feedback'"
+                )
+                if not cursor.fetchone():
+                    return {
+                        "consensus_threshold": threshold,
+                        "total_groups_evaluated": 0,
+                        "qualified_consensus_groups": 0,
+                        "skipped_below_threshold_groups": 0,
+                        "total_edges_updated": 0,
+                        "updated_groups": [],
+                        "skipped_groups": [],
+                    }
+
+                cursor.execute(
+                    """
+                    SELECT
+                        edge_sub_id,
+                        reported_status,
+                        strftime('%Y-%m-%d %H:00:00', timestamp) AS hour_bucket,
+                        COUNT(*) AS report_count,
+                        ROUND(AVG(water_depth_cm), 1) AS avg_depth_cm,
+                        MAX(water_depth_cm) AS max_depth_cm
+                    FROM user_feedback
+                    GROUP BY edge_sub_id, reported_status, strftime('%Y-%m-%d %H:00:00', timestamp)
+                    ORDER BY hour_bucket ASC, report_count DESC
+                    """
+                )
+                grouped_rows = cursor.fetchall()
+
+                updated_groups: List[Dict[str, Any]] = []
+                skipped_groups: List[Dict[str, Any]] = []
+                total_edges_updated = 0
+
+                for row in grouped_rows:
+                    edge_target = str(row[0] or "UNKNOWN_ROAD")
+                    status = str(row[1] or "shallow")
+                    bucket = str(row[2] or "")
+                    count = int(row[3] or 0)
+                    avg_depth = float(row[4] or 0.0)
+                    max_depth = float(row[5] or 0.0)
+
+                    if count >= threshold:
+                        edges_cnt, prev_h_e, new_h_e = self._apply_h_e_update_on_cursor(
+                            cursor=cursor,
+                            clean_target=edge_target,
+                            clean_status=status,
+                            alpha_ewma=alpha_ewma,
+                        )
+                        total_edges_updated += edges_cnt
+                        updated_groups.append(
+                            {
+                                "edge_sub_id": edge_target,
+                                "reported_status": status,
+                                "hour_bucket": bucket,
+                                "report_count": count,
+                                "avg_depth_cm": avg_depth,
+                                "max_depth_cm": max_depth,
+                                "previous_h_e": prev_h_e,
+                                "updated_h_e": new_h_e,
+                                "updated_routing_edges": edges_cnt,
+                            }
+                        )
+                    else:
+                        cur_h_e = self._read_current_h_e_from_cursor(cursor, edge_target)
+                        skipped_groups.append(
+                            {
+                                "edge_sub_id": edge_target,
+                                "reported_status": status,
+                                "hour_bucket": bucket,
+                                "report_count": count,
+                                "avg_depth_cm": avg_depth,
+                                "preserved_h_e": cur_h_e,
+                                "reason": f"Chưa đủ ngưỡng đồng thuận ({count}/{threshold} phản hồi trong cùng khung giờ)",
+                            }
+                        )
+
+                return {
+                    "consensus_threshold": threshold,
+                    "total_groups_evaluated": len(grouped_rows),
+                    "qualified_consensus_groups": len(updated_groups),
+                    "skipped_below_threshold_groups": len(skipped_groups),
+                    "total_edges_updated": total_edges_updated,
+                    "updated_groups": updated_groups,
+                    "skipped_groups": skipped_groups,
                 }
         finally:
             conn.close()
@@ -904,11 +1195,13 @@ class DatabaseManager:
             edge_id = str(item.get("edge_sub_id") or item.get("road_name") or item.get("location_name") or "UNKNOWN_ROAD")
             status = str(item.get("reported_status") or item.get("status") or "shallow")
             depth = item.get("water_depth_cm")
+            ts = item.get("timestamp")
             self.insert_user_feedback(
                 edge_sub_id=edge_id,
                 reported_status=status,
                 water_depth_cm=float(depth) if depth is not None else None,
                 consensus_threshold=consensus_threshold,
+                timestamp=str(ts) if ts is not None else None,
             )
             inserted += 1
         return inserted
@@ -1078,3 +1371,218 @@ class DatabaseManager:
             }
         finally:
             conn.close()
+
+    @staticmethod
+    def _compute_file_sha256(file_path: str) -> str:
+        """Tính mã băm SHA-256 kiểm chứng toàn vẹn tệp sao lưu."""
+        h = hashlib.sha256()
+        with open(file_path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    @staticmethod
+    def _sanitize_graph_for_graphml(graph: nx.Graph) -> nx.Graph:
+        """
+        Chuẩn hóa toàn bộ thuộc tính đỉnh và cạnh sang kiểu nguyên thủy (str, int, float, bool)
+        để tương thích 100% với chuẩn XML GraphML của NetworkX (loại bỏ None, list, dict).
+        """
+        clean_G = nx.MultiDiGraph() if graph.is_multigraph() else nx.DiGraph()
+
+        for k, v in graph.graph.items():
+            if v is not None and isinstance(v, (str, int, float, bool)):
+                clean_G.graph[str(k)] = v
+
+        for node_id, n_attrs in graph.nodes(data=True):
+            sanitized_node: Dict[str, Any] = {}
+            for k, v in n_attrs.items():
+                if v is None:
+                    continue
+                if isinstance(v, (str, int, float, bool)):
+                    sanitized_node[str(k)] = v
+                else:
+                    sanitized_node[str(k)] = str(v)
+            clean_G.add_node(str(node_id), **sanitized_node)
+
+        if graph.is_multigraph():
+            for u, v, key, e_attrs in graph.edges(data=True, keys=True):
+                sanitized_edge: Dict[str, Any] = {}
+                for k, val in e_attrs.items():
+                    if val is None:
+                        continue
+                    if isinstance(val, (str, int, float, bool)):
+                        sanitized_edge[str(k)] = val
+                    else:
+                        sanitized_edge[str(k)] = str(val)
+                clean_G.add_edge(str(u), str(v), key=str(key), **sanitized_edge)
+        else:
+            for u, v, e_attrs in graph.edges(data=True):
+                sanitized_edge = {}
+                for k, val in e_attrs.items():
+                    if val is None:
+                        continue
+                    if isinstance(val, (str, int, float, bool)):
+                        sanitized_edge[str(k)] = val
+                    else:
+                        sanitized_edge[str(k)] = str(val)
+                clean_G.add_edge(str(u), str(v), **sanitized_edge)
+
+        return clean_G
+
+    def backup_sqlite_database(
+        self,
+        target_db_path: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        [Nhiệm vụ Thứ Sáu - Tuần 2 - Văn Hải]:
+        Sao lưu an toàn CSDL SQLite vào thư mục đích (mặc định `data/processed/flood_route.db`)
+        bằng cơ chế SQLite Online Backup API (`sqlite3.Connection.backup`) kết hợp đồng bộ WAL
+        và kiểm tra toàn vẹn `PRAGMA integrity_check`.
+        """
+        dest_path = os.path.abspath(target_db_path or self.db_path)
+        src_path = os.path.abspath(self.db_path)
+        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+
+        self.close()
+        src_conn = self.get_connection(use_row_factory=False)
+        try:
+            try:
+                src_conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            except Exception:
+                pass
+
+            if dest_path != src_path:
+                if os.path.exists(dest_path):
+                    os.remove(dest_path)
+                dest_conn = sqlite3.connect(dest_path)
+                try:
+                    with dest_conn:
+                        src_conn.backup(dest_conn)
+                    dest_conn.execute("PRAGMA journal_mode = DELETE;")
+                finally:
+                    dest_conn.close()
+        finally:
+            src_conn.close()
+
+        # Kiểm chứng toàn vẹn trên file sao lưu
+        verify_conn = sqlite3.connect(dest_path)
+        try:
+            cur = verify_conn.cursor()
+            cur.execute("PRAGMA integrity_check;")
+            integrity_status = str(cur.fetchone()[0])
+        finally:
+            verify_conn.close()
+
+        size_bytes = os.path.getsize(dest_path) if os.path.exists(dest_path) else 0
+        sha256_hex = self._compute_file_sha256(dest_path) if size_bytes > 0 else ""
+
+        target_mgr = DatabaseManager(db_path=dest_path)
+        stats = target_mgr.get_db_stats()
+
+        return {
+            "db_path": dest_path,
+            "size_bytes": size_bytes,
+            "size_mb": round(size_bytes / (1024.0 * 1024.0), 3),
+            "sha256": sha256_hex,
+            "integrity_check": integrity_status,
+            "stats": stats,
+        }
+
+    def export_subdivided_graph(
+        self,
+        graph: Optional[nx.Graph] = None,
+        output_graph_path: str = DEFAULT_SUBDIVIDED_GRAPH_PATH,
+    ) -> Dict[str, Any]:
+        """
+        [Nhiệm vụ Thứ Sáu - Tuần 2 - Văn Hải]:
+        Sao lưu và xuất file đồ thị đã cắt cạnh (50m - 100m) vào thư mục `data/processed/`
+        dưới định dạng chuẩn GraphML (`road_graph_q7_subdivided.graphml`).
+        """
+        dest_graph_path = os.path.abspath(output_graph_path)
+        os.makedirs(os.path.dirname(dest_graph_path), exist_ok=True)
+
+        if graph is None:
+            stats = self.get_db_stats()
+            if stats.get("total_routing_nodes", 0) > 0 and stats.get("total_routing_sub_edges", 0) > 0:
+                graph, _ = self.reconstruct_networkx_graph(include_geom=True)
+            else:
+                from src.deterministic.pathfinder import FloodAwarePathfinder
+                pf = FloodAwarePathfinder(enable_edge_splitting=True)
+                graph = pf.graph
+
+        sanitized_G = self._sanitize_graph_for_graphml(graph)
+        nx.write_graphml(sanitized_G, dest_graph_path)
+
+        num_nodes = sanitized_G.number_of_nodes()
+        num_edges = sanitized_G.number_of_edges()
+        num_interp_nodes = sum(
+            1
+            for _, d in sanitized_G.nodes(data=True)
+            if str(d.get("is_interpolated", "")).lower() in ("true", "1")
+        )
+        size_bytes = os.path.getsize(dest_graph_path) if os.path.exists(dest_graph_path) else 0
+        sha256_hex = self._compute_file_sha256(dest_graph_path) if size_bytes > 0 else ""
+
+        return {
+            "graph_path": dest_graph_path,
+            "num_nodes": num_nodes,
+            "num_edges": num_edges,
+            "num_interpolated_nodes": num_interp_nodes,
+            "size_bytes": size_bytes,
+            "size_kb": round(size_bytes / 1024.0, 2),
+            "sha256": sha256_hex,
+        }
+
+    def backup_database_and_subdivided_graph(
+        self,
+        output_dir: str = DEFAULT_PROCESSED_DIR,
+        graph: Optional[nx.Graph] = None,
+        db_filename: str = "flood_route.db",
+        graph_filename: str = "road_graph_q7_subdivided.graphml",
+        write_manifest: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        [Nhiệm vụ Thứ Sáu - Tuần 2 - Văn Hải]:
+        Sao lưu đồng bộ cả CSDL SQLite (`flood_route.db`) và file đồ thị đã cắt cạnh 50-100m
+        (`road_graph_q7_subdivided.graphml`) vào thư mục `data/processed/`.
+        Kèm theo tệp manifest kiểm chứng (`backup_manifest.json`) lưu checksum SHA-256 và thống kê.
+        """
+        out_dir_abs = os.path.abspath(output_dir)
+        os.makedirs(out_dir_abs, exist_ok=True)
+
+        target_db_path = os.path.join(out_dir_abs, db_filename)
+        target_graph_path = os.path.join(out_dir_abs, graph_filename)
+
+        db_info = self.backup_sqlite_database(target_db_path=target_db_path)
+        graph_info = self.export_subdivided_graph(
+            graph=graph,
+            output_graph_path=target_graph_path,
+        )
+
+        manifest_data: Dict[str, Any] = {
+            "backup_timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "output_directory": out_dir_abs,
+            "sqlite_backup": db_info,
+            "subdivided_graph_backup": graph_info,
+        }
+
+        manifest_path: Optional[str] = None
+        if write_manifest:
+            manifest_path = os.path.join(out_dir_abs, "backup_manifest.json")
+            portable_manifest = {
+                "backup_timestamp": manifest_data["backup_timestamp"],
+                "output_directory": output_dir.replace("\\", "/"),
+                "sqlite_backup": {
+                    **db_info,
+                    "db_path": f"{output_dir.replace(chr(92), '/').rstrip('/')}/{db_filename}",
+                },
+                "subdivided_graph_backup": {
+                    **graph_info,
+                    "graph_path": f"{output_dir.replace(chr(92), '/').rstrip('/')}/{graph_filename}",
+                },
+            }
+            with open(manifest_path, "w", encoding="utf-8") as f:
+                json.dump(portable_manifest, f, ensure_ascii=False, indent=2)
+            manifest_data["manifest_path"] = manifest_path
+
+        return manifest_data
