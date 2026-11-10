@@ -12,6 +12,7 @@ from typing import List
 import plotly.graph_objects as go
 
 from src.schemas.pipeline_schemas import ComputationResult, RainLevel, VehicleType
+from src.ui.route_presentation import route_presentation
 
 SAAS_FONT_STACK = "'Be Vietnam Pro', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif"
 
@@ -28,18 +29,22 @@ def build_ors_elevation_chart(
     - Lớp 3 (ORS Risk Color Strip): Thanh dải màu Xanh - Đỏ dưới đáy biểu đồ thể hiện rủi ro từng đoạn 75m.
     """
     fig = go.Figure()
+    presentation = route_presentation(computation)
 
     short_pts = computation.shortest_path.elevation_profile
     safe_pts = computation.flood_aware_path.elevation_profile
     clearance_cm = vehicle_type.safe_clearance_m * 100.0
 
     def get_status_desc(sink_depth_m: float) -> str:
+        """Describe illustrative depth without turning terrain into route clearance."""
+        if not presentation.can_navigate:
+            return presentation.message
         depth_cm = max(0.0, (water_surface_m - (2.5 - sink_depth_m)) * 100.0)
         if depth_cm >= clearance_cm:
             return f"Ngập ~{depth_cm:.0f}cm (Vượt ngưỡng gầm xe {clearance_cm:.0f}cm - Dễ chết máy!)"
         elif depth_cm >= 8.0:
-            return f"Ngập nhẹ ~{depth_cm:.0f}cm (Thấp hơn gầm xe {clearance_cm:.0f}cm - Đi chậm)"
-        return "Đường cao ráo, an toàn (0cm)"
+            return f"Ngập nhẹ ước tính ~{depth_cm:.0f}cm"
+        return "Độ sâu minh họa ~0cm; không bảo đảm không ngập"
 
     # 1. Vẽ lớp nước ngập (Water Level Fill) tại các vùng lòng chảo của Tuyến ngắn nhất
     if short_pts:
@@ -75,7 +80,7 @@ def build_ors_elevation_chart(
         x_safe = [p.cumulative_distance_m for p in safe_pts]
         y_safe = [p.elevation_m for p in safe_pts]
         custom_safe = [
-            ["Tuyến tránh ngập (P_safe)", get_status_desc(p.sink_depth_m)]
+            [presentation.label, get_status_desc(p.sink_depth_m)]
             for p in safe_pts
         ]
         fig.add_trace(
@@ -83,11 +88,11 @@ def build_ors_elevation_chart(
                 x=x_safe,
                 y=y_safe,
                 mode="lines+markers",
-                name="🟢 Tuyến an toàn (P_safe - Nền đường cao ráo)",
+                name=presentation.label,
                 fill="tozeroy",
-                fillcolor="rgba(16, 185, 129, 0.14)",
-                line=dict(color="#10B981", width=3.2),
-                marker=dict(size=6, color="#10B981", line=dict(width=1, color="#ffffff")),
+                fillcolor=presentation.fill,
+                line=dict(color=presentation.color, width=3.2),
+                marker=dict(size=6, color=presentation.color, line=dict(width=1, color="#ffffff")),
                 customdata=custom_safe,
                 hovertemplate=(
                     "<b>%{customdata[0]}</b><br>"
@@ -128,7 +133,7 @@ def build_ors_elevation_chart(
         for i in range(len(short_pts) - 1):
             p_curr = short_pts[i]
             p_next = short_pts[i + 1]
-            seg_color = "#EF4444" if p_curr.elevation_m < water_surface_m else "#10B981"
+            seg_color = "#EF4444" if p_curr.elevation_m < water_surface_m else "#D97706"
             fig.add_shape(
                 type="rect",
                 x0=p_curr.cumulative_distance_m,
@@ -162,7 +167,7 @@ def build_ors_elevation_chart(
             x=0.0,
         ),
         xaxis=dict(
-            title="Khoảng cách di chuyển dọc tuyến (m) — [Dải màu đáy: Đỏ = Ngập sâu | Xanh = Khô ráo]",
+            title="Khoảng cách dọc tuyến (m) — Màu dải đáy chỉ minh họa địa hình",
             gridcolor="#E2E8F0",
             tickfont=dict(color="#486581"),
             title_font=dict(color="#486581", size=11),
@@ -353,6 +358,7 @@ def _build_3d_terrain_surface_figure(
     Dựng Mô hình Địa hình 3D (3D DEM Terrain Surface + Tòa cao ốc + Nhà mặt đất + Hồ nước ngập).
     """
     fig3d = go.Figure()
+    presentation = route_presentation(computation)
 
     short_pts = computation.shortest_path.elevation_profile
     safe_pts = computation.flood_aware_path.elevation_profile
@@ -439,17 +445,17 @@ def _build_3d_terrain_surface_figure(
     # 4. Tuyến đường tránh ngập P_safe
     f_x = [0.0] + [pt.cumulative_distance_m for pt in safe_pts]
     f_y = [120.0 for _ in f_x]
-    f_z = [2.52] + [max(2.45, pt.elevation_m + 0.12) for pt in safe_pts]
+    f_z = [safe_pts[0].elevation_m if safe_pts else 2.5] + [pt.elevation_m for pt in safe_pts]
     fig3d.add_trace(
         go.Scatter3d(
             x=f_x,
             y=f_y,
             z=f_z,
             mode="lines+markers",
-            name="🟢 Đường bằng phẳng cao ráo (P_safe - Không ngập)",
-            line=dict(color="#10b981", width=10),
-            marker=dict(size=4, color="#10b981"),
-            hovertemplate="🟢 Tuyến tránh ngập<br>Cự ly: %{x:.0f}m<br>Cao độ mặt đường: <b>%{z:.2f}m (Bằng phẳng, Cao ráo)</b><extra></extra>",
+            name=presentation.label,
+            line=dict(color=presentation.color, width=10),
+            marker=dict(size=4, color=presentation.color),
+            hovertemplate=presentation.label + "<br>Cự ly: %{x:.0f}m<br>Cao độ ước tính: %{z:.2f}m<extra></extra>",
         )
     )
 

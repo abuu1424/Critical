@@ -21,6 +21,7 @@ except ImportError:
 
 from src.schemas.pipeline_schemas import ComputationResult
 from src.ui.charts import _build_3d_terrain_surface_figure
+from src.ui.route_presentation import route_presentation
 
 
 def _render_folium_component(m: folium.Map, height: int = 430, map_key: str = "folium_map") -> None:
@@ -55,7 +56,7 @@ def render_flood_depth_scale_bar() -> None:
                 📐 Độ sâu ngập ước tính (cm):
             </div>
             <div class="depth-swatches">
-                <span class="depth-chip" style="background:#E0F2FE; color:#0369A1; border:1px solid #BAE6FD;">0 – 10 cm (An toàn)</span>
+                <span class="depth-chip" style="background:#E0F2FE; color:#0369A1; border:1px solid #BAE6FD;">0 – 10 cm (Ngập nông)</span>
                 <span class="depth-chip" style="background:#BAE6FD; color:#075985; border:1px solid #7DD3FC;">10 – 30 cm (Ngập nhẹ)</span>
                 <span class="depth-chip" style="background:#FEF08A; color:#854D0E; border:1px solid #FDE047;">30 – 50 cm (Cảnh báo)</span>
                 <span class="depth-chip" style="background:#FED7AA; color:#9A3412; border:1px solid #FDBA74;">50 – 100 cm (Ngập gầm)</span>
@@ -77,6 +78,9 @@ def render_2d_route_map(
     selected_route: str = "both",
 ) -> None:
     """Hiển thị Bản đồ Lộ trình 2D tương tác trên nền Google Maps."""
+    presentation = route_presentation(computation)
+    if not presentation.can_navigate:
+        st.warning(presentation.message)
     m = folium.Map(
         location=[(orig_coords[0] + dest_coords[0]) / 2.0, (orig_coords[1] + dest_coords[1]) / 2.0],
         zoom_start=14,
@@ -94,17 +98,17 @@ def render_2d_route_map(
                 dash_array="8, 8",
                 tooltip=(
                     f"🔴 Tuyến ngắn nhất ({computation.shortest_path.total_length_m:.0f}m - "
-                    f"Ngập sâu ~{computation.shortest_path.max_sink_depth_m*100:.0f}cm)"
+                    f"Độ trũng mô hình ~{computation.shortest_path.max_sink_depth_m*100:.0f}cm)"
                 ),
             ).add_to(m)
 
         if selected_route in ("both", "safe"):
             folium.PolyLine(
                 computation.flood_aware_path.coordinates,
-                color="#10B981",
+                color=presentation.color,
                 weight=7 if selected_route == "both" else 9,
                 opacity=0.95,
-                tooltip=f"🟢 Tuyến an toàn ({computation.flood_aware_path.total_length_m:.0f}m - Khuyến nghị ★)",
+                tooltip=f"{presentation.label} ({computation.flood_aware_path.total_length_m:.0f}m)",
             ).add_to(m)
 
     folium.Marker(
@@ -124,7 +128,7 @@ def render_2d_route_map(
         f"{dest_coords[0]:.5f}_{dest_coords[1]:.5f}_"
         f"{computation.shortest_path.total_length_m:.0f}_"
         f"{computation.flood_aware_path.total_length_m:.0f}_"
-        f"{show_routes}_{selected_route}"
+        f"{show_routes}_{selected_route}_{presentation.color}"
     )
     _render_folium_component(m, height=440, map_key=dynamic_key)
     render_flood_depth_scale_bar()
@@ -174,6 +178,9 @@ def render_3d_map(
     - Chế độ mặc định (PyDeck 3D Urban Digital Twin): Tòa nhà, Cột độ sâu ngập theo thang màu, Tuyến ngắn nhất (Đỏ) & Tuyến an toàn (Xanh lá).
     - Chế độ Địa hình DEM 3D (Plotly 3D Topographic Terrain Surface): Bề mặt địa hình lòng chảo.
     """
+    presentation = route_presentation(computation)
+    if not presentation.can_navigate:
+        st.warning(presentation.message)
     if terrain_mode:
         st.plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
@@ -258,12 +265,12 @@ def render_3d_map(
                 lat, lon = safe_coords[i + 1]
                 road_terrain_blocks.append(
                     {
-                        "name": "🟢 Mặt đường bằng phẳng & cốt nền cao (P_safe)",
-                        "label": f"Cao độ mặt đường: {pt.elevation_m:.2f}m (An toàn < 10cm)",
+                        "name": presentation.label,
+                        "label": f"Cao độ mặt đường ước tính: {pt.elevation_m:.2f}m",
                         "lon": lon,
                         "lat": lat,
                         "height": 14.0,
-                        "color": [16, 185, 129, 210],
+                        "color": list(presentation.rgba),
                     }
                 )
 
@@ -326,10 +333,10 @@ def render_3d_map(
         if selected_route in ("both", "safe"):
             paths_data.append(
                 {
-                    "name": f"🟢 Tuyến an toàn ({computation.flood_aware_path.total_length_m:.0f}m - Khuyến nghị ★)",
-                    "label": f"Giảm {computation.risk_reduction_percent:.0f}% rủi ro ngập • Rủi ro thấp",
+                    "name": f"{presentation.label} ({computation.flood_aware_path.total_length_m:.0f}m)",
+                    "label": presentation.message,
                     "path": safe_path_lonlat,
-                    "color": [16, 185, 129, 255],
+                    "color": list(presentation.rgba),
                 }
             )
 

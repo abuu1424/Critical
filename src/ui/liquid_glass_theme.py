@@ -11,6 +11,7 @@ import html
 from typing import List, Optional
 import streamlit as st
 
+from src.ui.route_presentation import route_presentation
 from src.ui.chat_assistant import ChatMessage
 from src.orchestrator.pipeline_orchestrator import PipelineExecutionTrace
 from src.schemas.pipeline_schemas import ComputationResult, RainLevel, VehicleType
@@ -895,86 +896,37 @@ def render_route_results_cards(
     active_vehicle: VehicleType = VehicleType.SCOOTER,
     selected_route: str = "safe",
 ) -> None:
-    """
-    Hiển thị khu vực 5.2 — KẾT QUẢ GỢI Ý TUYẾN ĐƯỜNG gồm 2 Card chuẩn thiết kế:
-    - Card 1: Tuyến ngắn nhất (Màu nhận diện Đỏ, cảnh báo độ sâu ngập & rủi ro cao).
-    - Card 2: Tuyến an toàn (Màu nhận diện Xanh lá, nhãn Khuyến nghị, khoảng cách tăng thêm & mức giảm rủi ro).
-    """
+    """Render comparison cards using verified route status, never risk alone."""
     if computation is None:
+        st.info("Nhập điểm đi và điểm đến để xem so sánh tuyến đường.")
+        return
+    presentation = route_presentation(computation)
+    if not presentation.can_navigate:
+        st.warning(presentation.message)
+    c = computation
+    for key, profile, label, color in (
+        ("shortest", c.shortest_path, "Tuyến ngắn nhất — đối chiếu", "#DC2626"),
+        ("safe", c.flood_aware_path, presentation.label, presentation.color),
+    ):
+        selected = " selected" if selected_route == key else ""
+        note = presentation.message if key == "safe" else "Tuyến đối chiếu khoảng cách; không dùng nhãn này để suy ra khả năng đi qua."
         st.markdown(
-            """
-            <div style="background:#F8FAFC; border:1px dashed #CBD5E1; border-radius:10px; padding:0.9rem; text-align:center; color:#486581; font-size:0.82rem;">
-                Nhập <b>Điểm đi</b> và <b>Điểm đến</b> rồi nhấn <b>Tìm đường</b> để xem so sánh giữa <b>Tuyến ngắn nhất</b> và <b>Tuyến an toàn</b>.
+            f"""
+            <div class="route-result-card{selected}" style="border-color:{color};">
+                <div class="route-card-top">
+                    <span class="route-card-label" style="color:{color};">{html.escape(label)}</span>
+                    <span class="route-time-meta">~{_estimate_travel_minutes(profile.total_length_m, active_vehicle)} phút (ước tính)</span>
+                </div>
+                <div class="route-distance-big">{_format_distance(profile.total_length_m)}</div>
+                <div class="route-meta-detail">Điểm rủi ro tương đối: {profile.average_risk_score:.2f}</div>
+                <div class="route-meta-detail" style="color:{color};">{html.escape(note)}</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        return
-
-    c = computation
-    short_len = c.shortest_path.total_length_m
-    safe_len = c.flood_aware_path.total_length_m
-    short_min = _estimate_travel_minutes(short_len, active_vehicle)
-    safe_min = _estimate_travel_minutes(safe_len, active_vehicle)
-    diff_min = max(1, safe_min - short_min)
-
-    short_risk = c.shortest_path.average_risk_score * 100.0
-    safe_risk = c.flood_aware_path.average_risk_score * 100.0
-    max_sink_cm = max(15.0, c.shortest_path.max_sink_depth_m * 100.0)
-    clearance_cm = active_vehicle.safe_clearance_m * 100.0
-
-    veh_label = {
-        VehicleType.SCOOTER: "xe máy",
-        VehicleType.MOTORBIKE: "xe số",
-        VehicleType.CAR: "ô tô",
-    }.get(active_vehicle, "xe máy")
-
-    short_cls = "route-result-card shortest selected" if selected_route == "shortest" else "route-result-card shortest"
-    safe_cls = "route-result-card safe"
-
-    detour_str = _format_distance(c.distance_overhead_m)
-
-    st.markdown(
-        f"""
-        <div class="{short_cls}">
-            <div class="route-card-top">
-                <span class="route-card-label" style="color: #DC2626;">
-                    🔴 Ngắn nhất <span style="font-weight:500; color:#64748B; font-size:0.75rem;">(P_SHORT)</span>
-                </span>
-                <span class="route-time-meta">🕒 ~{short_min} phút ({veh_label})</span>
-            </div>
-            <div class="route-distance-big">{_format_distance(short_len)}</div>
-            <div>
-                <span class="route-badge-danger">⚠️ Ngập sâu ~{max_sink_cm:.0f} cm</span>
-            </div>
-            <div class="route-meta-detail">
-                Rủi ro ngập TB: <b>{short_risk:.0f}%</b> (Đi qua vùng trũng ~{max_sink_cm:.0f}cm, vượt gầm xe {clearance_cm:.0f}cm)
-            </div>
-        </div>
-
-        <div class="{safe_cls}">
-            <div class="route-card-top">
-                <span class="route-card-label" style="color: #059669;">
-                    🟢 An toàn <span style="font-weight:500; color:#64748B; font-size:0.75rem;">(P_SAFE)</span>
-                    <span class="route-recommend-badge">★ Khuyến nghị</span>
-                </span>
-                <span class="route-time-meta">🕒 ~{safe_min} phút ({veh_label})</span>
-            </div>
-            <div class="route-distance-big">{_format_distance(safe_len)}</div>
-            <div>
-                <span class="route-badge-safe">🛡️ Rủi ro thấp</span>
-            </div>
-            <div class="route-meta-detail">
-                Đi vòng <b>+{detour_str}</b> (+{diff_min} phút) &bull; Giảm <b>{c.risk_reduction_percent:.1f}% rủi ro</b>, chỉ còn {safe_risk:.0f}% (An toàn gầm xe {clearance_cm:.0f}cm)
-            </div>
-        </div>
-
-        <div class="route-detour-footer">
-            <span>↔️ Chênh lệch lộ trình: <b>+{detour_str}</b></span>
-            <span>⏱️ Khoảng <b>+{diff_min} phút</b></span>
-        </div>
-        """,
-        unsafe_allow_html=True,
+    st.caption(
+        f"Chênh lệch khoảng cách: {c.distance_overhead_m:+.0f} m. "
+        "Kết quả chỉ ước lượng rủi ro, không bảo đảm không ngập."
     )
 
 
@@ -1079,7 +1031,7 @@ def render_flood_risk_legend_card() -> None:
                     <div class="risk-tier-left">
                         <span class="risk-dot" style="background:#3B82F6;"></span>
                         <div>
-                            <div class="risk-tier-name">An toàn</div>
+                            <div class="risk-tier-name">Ngập nông</div>
                             <div class="risk-tier-desc">Bình thường, cốt nền đường cao ráo</div>
                         </div>
                     </div>
@@ -1104,7 +1056,7 @@ def render_pipeline_stepper(trace: Optional[PipelineExecutionTrace]) -> None:
         ("Bước 3", "ROUTE", trace.decision.branch.value.upper() if has_trace else "5 Nhánh", has_trace),
         ("Bước 4", "COMPUTE", f"{t.get('4_5_compute_reason_ms', 0):.1f}ms" if has_compute else "Dijkstra", has_compute),
         ("Bước 5", "REASON", f"-{trace.computation.risk_reduction_percent:.0f}% rủi ro" if has_compute else "Đánh đổi", has_compute),
-        ("Bước 6", "VERIFY", "An toàn" if (trace and trace.verification and trace.verification.is_valid) else ("Cảnh báo" if has_compute else "Kiểm chứng"), has_compute),
+        ("Bước 6", "VERIFY", "Đạt ngưỡng ước tính" if (has_compute and route_presentation(trace.computation).can_navigate and trace.verification and trace.verification.is_valid) else ("Cảnh báo" if has_compute else "Kiểm chứng"), has_compute),
         ("Bước 7", "RESPOND", f"{t.get('7_respond_ms', 0):.0f}ms" if has_trace else "Trả lời", has_trace),
     ]
 

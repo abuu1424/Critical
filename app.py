@@ -485,7 +485,7 @@ def main() -> None:
                     index=hl_options.index(st.session_state.get("selected_route_highlight", "both")),
                     format_func=lambda x: {
                         "both": "Cả 2 tuyến",
-                        "safe": "🟢 Tuyến an toàn",
+                        "safe": ("🟢 Tuyến đạt ngưỡng mô hình" if active_computation.route_status == "meets_threshold" else "🟠 Chỉ để tham khảo"),
                         "shortest": "🔴 Tuyến ngắn nhất",
                     }[x],
                     horizontal=True,
@@ -494,7 +494,7 @@ def main() -> None:
                 )
                 st.session_state["selected_route_highlight"] = hl_choice
 
-                if active_computation.flood_aware_path.turn_by_turn_steps:
+                if active_computation.route_status == "meets_threshold" and active_computation.flood_aware_path.turn_by_turn_steps:
                     with st.expander("🧭 Xem chỉ dẫn từng chặng (Turn-by-Turn GPS)", expanded=False):
                         for step_txt in active_computation.flood_aware_path.turn_by_turn_steps:
                             st.markdown(f"- {step_txt}")
@@ -616,7 +616,7 @@ def main() -> None:
                 with l_col2:
                     show_buildings = st.checkbox("Tòa nhà", value=True, help="Hiển thị khối công trình 3D")
                 with l_col3:
-                    show_routes = st.checkbox("Tuyến đường", value=True, help="Hiển thị Tuyến an toàn & Tuyến ngắn nhất")
+                    show_routes = st.checkbox("Tuyến đường", value=True, help="Hiển thị tuyến theo ngưỡng mô hình và tuyến ngắn nhất")
 
             if trace and trace.computation:
                 c = trace.computation

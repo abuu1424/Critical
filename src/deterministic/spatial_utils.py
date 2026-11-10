@@ -54,6 +54,7 @@ def clean_address_query(raw_location: str) -> str:
         norm,
     ).strip()
 
+    stripped_suffix = stripped_suffix.rstrip(", ")
     return stripped_suffix if len(stripped_suffix) >= 3 else norm
 
 
