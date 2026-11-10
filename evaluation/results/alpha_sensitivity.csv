@@ -1,0 +1,6 @@
+alpha,after_1_report_cm,after_2_reports_cm,after_3_reports_cm,reports_to_exceed_scooter_15cm,reports_to_exceed_motorbike_25cm,single_false_report_exceeds_scooter,single_false_report_exceeds_motorbike
+0.125,9.38,13.2,16.55,3,7,False,False
+0.25,13.75,20.31,25.23,2,3,False,False
+0.35,17.25,25.21,30.39,1,2,True,False
+0.5,22.5,31.25,35.62,1,2,True,False
+1.0,40.0,40.0,40.0,1,1,True,True

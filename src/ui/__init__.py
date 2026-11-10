@@ -4,8 +4,15 @@ Tầng Giao diện & Trực quan hóa (Apple Liquid Glass SaaS, Bản đồ 2D/3
 Phụ trách bởi: Phạm Thành Lâm & Phan Gia Huy.
 """
 
+from src.ui.address_autocomplete import (
+    AddressAutocompleteService,
+    AddressSuggestion,
+    get_autocomplete_service,
+)
 from src.ui.charts import (
     _build_3d_terrain_surface_figure,
+    build_alpha_ewma_sensitivity_chart,
+    build_beta_pareto_sweep_chart,
     build_flood_hub_forecast_chart,
     build_ors_elevation_chart,
 )
@@ -26,6 +33,9 @@ from src.ui.maps import (
 )
 
 __all__ = [
+    "AddressAutocompleteService",
+    "AddressSuggestion",
+    "get_autocomplete_service",
     "ChatMessage",
     "process_user_chat_turn",
     "inject_liquid_glass_css",
@@ -40,6 +50,8 @@ __all__ = [
     "render_default_support_map",
     "build_ors_elevation_chart",
     "build_flood_hub_forecast_chart",
+    "build_beta_pareto_sweep_chart",
+    "build_alpha_ewma_sensitivity_chart",
     "_build_3d_terrain_surface_figure",
 ]
 
