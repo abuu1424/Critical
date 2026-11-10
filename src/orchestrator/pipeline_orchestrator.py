@@ -75,20 +75,23 @@ class FloodPipelineOrchestrator:
         water_depth_cm: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
-        Ghi nhận phản hồi cộng đồng trực tiếp vào bảng `user_feedback` SQLite
-        đồng thời cập nhật trọng số rủi ro trên đồ thị trong bộ nhớ theo EWMA.
+        Ghi nhận phản hồi cộng đồng trực tiếp vào bảng `user_feedback` SQLite.
+        Đồ thị trong bộ nhớ (EWMA) CHỈ được cập nhật khi đạt đồng thuận (>= 3 báo cáo trùng khớp
+        trong 60 phút), để một báo cáo lẻ (nhầm hoặc cố ý sai) không thể làm đổi lộ trình của mọi người.
         """
         db_result = self.db_manager.insert_user_feedback(
             edge_sub_id=edge_or_road_name,
             reported_status=reported_status,
             water_depth_cm=water_depth_cm,
         )
+        in_memory_updated = 0
         try:
-            in_memory_updated = self.pathfinder.apply_community_feedback_to_graph(
-                location_or_road_name=edge_or_road_name,
-                reported_status=reported_status,
-                water_depth_cm=water_depth_cm,
-            )
+            if db_result.get("consensus_reached"):
+                in_memory_updated = self.pathfinder.apply_community_feedback_to_graph(
+                    location_or_road_name=edge_or_road_name,
+                    reported_status=reported_status,
+                    water_depth_cm=water_depth_cm,
+                )
             db_result["in_memory_edges_updated"] = in_memory_updated
         except Exception as exc:
             logger.warning("Feedback saved; graph refresh failed (%s)", type(exc).__name__)

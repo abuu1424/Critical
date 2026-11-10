@@ -1,12 +1,17 @@
 """
 src/ui/maps.py
-Module hiển thị bản đồ không gian 2D (Folium Google Maps) và 3D (PyDeck Urban Digital Twin / Plotly DEM).
-Hỗ trợ đầy đủ bộ điều khiển Lớp bản đồ (Hiển thị mực nước, Hiển thị tòa nhà, Hiển thị tuyến đường)
-và Thang màu Độ sâu ngập ước tính (cm) chuẩn thiết kế Modern GIS SaaS.
+Module hiển thị bản đồ không gian 2D (Folium) và 3D (PyDeck Urban Digital Twin / Plotly DEM).
+Giai đoạn 3:
+- Chiều cao bản đồ lớn (`calc(100vh - header)` ~ 580-760px) kèm chế độ Toàn màn hình.
+- Tuyến an toàn nét xanh lá dày nổi bật (`weight=9` / `width_min_pixels=9`), tuyến nguy hiểm đỏ `#DC2626`.
+- Thanh chú giải độ sâu ngập gom gọn thành 1 thanh nhỏ nổi ở góc dưới bản đồ (`.map-floating-legend`).
 """
 
+import html
+from src.ui.route_presentation import route_presentation
 from typing import List, Tuple
 import folium
+from folium.plugins import Fullscreen
 import streamlit as st
 
 try:
@@ -21,16 +26,22 @@ except ImportError:
 
 from src.schemas.pipeline_schemas import ComputationResult
 from src.ui.charts import _build_3d_terrain_surface_figure
-from src.ui.route_presentation import route_presentation
 
 
-def _render_folium_component(m: folium.Map, height: int = 430, map_key: str = "folium_map") -> None:
+def _render_folium_component(m: folium.Map, height: int = 580, map_key: str = "folium_map") -> None:
     """
-    Hiển thị bản đồ Folium tức thì qua st_components.html để luôn cập nhật ngay lập tức
-    khi người dùng đang ở tab Bản đồ 2D và bấm Tìm đường mới (không bị kẹt cache của st_folium).
+    Hiển thị bản đồ Folium tức thì qua st_components.html, chuẩn hóa CSS trong iframe
+    và giảm độ đậm nhãn khu phố khi chưa zoom gần.
     """
     if st_components is not None:
-        st_components.html(m._repr_html_(), height=height, scrolling=False)
+        raw_html = m._repr_html_()
+        clean_iframe_css = (
+            "<style>"
+            "html, body { margin: 0 !important; padding: 0 !important; overflow: hidden !important; background: transparent !important; }"
+            ".folium-map { border-radius: 10px !important; overflow: hidden !important; filter: saturate(0.92) contrast(0.98); }"
+            "</style>"
+        )
+        st_components.html(clean_iframe_css + raw_html, height=height, scrolling=False)
     elif st_folium is not None:
         st_folium(m, use_container_width=True, height=height, returned_objects=[], key=map_key)
     else:
@@ -48,22 +59,19 @@ def _make_rect_polygon(lat: float, lon: float, dlat: float, dlon: float) -> List
 
 
 def render_flood_depth_scale_bar() -> None:
-    """Hiển thị thanh chú giải Độ sâu ngập ước tính (cm) bên dưới khu vực bản đồ."""
+    """
+    Hiển thị thanh chú giải Độ sâu ngập ước tính (cm) dạng thanh nhỏ gọn nằm góc dưới bản đồ (.map-floating-legend).
+    """
     st.markdown(
-        """
-        <div class="depth-scale-bar">
-            <div style="font-weight:700; color:#102A43;">
-                📐 Độ sâu ngập ước tính (cm):
-            </div>
-            <div class="depth-swatches">
-                <span class="depth-chip" style="background:#E0F2FE; color:#0369A1; border:1px solid #BAE6FD;">0 – 10 cm (Ngập nông)</span>
-                <span class="depth-chip" style="background:#BAE6FD; color:#075985; border:1px solid #7DD3FC;">10 – 30 cm (Ngập nhẹ)</span>
-                <span class="depth-chip" style="background:#FEF08A; color:#854D0E; border:1px solid #FDE047;">30 – 50 cm (Cảnh báo)</span>
-                <span class="depth-chip" style="background:#FED7AA; color:#9A3412; border:1px solid #FDBA74;">50 – 100 cm (Ngập gầm)</span>
-                <span class="depth-chip" style="background:#FECACA; color:#991B1B; border:1px solid #FCA5A5;">&gt; 100 cm (Ngập sâu nguy hiểm)</span>
-            </div>
-        </div>
-        """,
+        '<div class="map-floating-legend-wrap">'
+        '<div class="map-floating-legend">'
+        '<span class="map-legend-title">📐 Độ sâu minh họa:</span>'
+        '<span class="badge-risk-safe">🟦 &lt;10cm Ngập nông</span>'
+        '<span class="badge-risk-low">🟨 10–30cm Nhẹ</span>'
+        '<span class="badge-risk-mid">🟧 30–100cm Cảnh báo</span>'
+        '<span class="badge-risk-high">🟥 &gt;100cm Nguy hiểm</span>'
+        '</div>'
+        '</div>',
         unsafe_allow_html=True,
     )
 
@@ -76,8 +84,9 @@ def render_2d_route_map(
     dest_name: str,
     show_routes: bool = True,
     selected_route: str = "both",
+    map_height: int = 580,
 ) -> None:
-    """Hiển thị Bản đồ Lộ trình 2D tương tác trên nền Google Maps."""
+    """Hiển thị Bản đồ Lộ trình 2D tương tác kèm nút Toàn màn hình."""
     presentation = route_presentation(computation)
     if not presentation.can_navigate:
         st.warning(presentation.message)
@@ -87,18 +96,24 @@ def render_2d_route_map(
         tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
         attr="Google Maps",
     )
+    Fullscreen(
+        position="topright",
+        title="Mở toàn màn hình",
+        title_cancel="Thoát toàn màn hình",
+        force_separate_button=True,
+    ).add_to(m)
 
     if show_routes:
         if selected_route in ("both", "shortest"):
             folium.PolyLine(
                 computation.shortest_path.coordinates,
-                color="#EF4444",
-                weight=6 if selected_route == "both" else 8,
-                opacity=0.85 if selected_route == "both" else 1.0,
+                color="#DC2626",
+                weight=5 if selected_route == "both" else 7,
+                opacity=0.82 if selected_route == "both" else 0.95,
                 dash_array="8, 8",
                 tooltip=(
                     f"🔴 Tuyến ngắn nhất ({computation.shortest_path.total_length_m:.0f}m - "
-                    f"Độ trũng mô hình ~{computation.shortest_path.max_sink_depth_m*100:.0f}cm)"
+                    f"Ngập sâu ~{computation.shortest_path.max_sink_depth_m*100:.0f}cm)"
                 ),
             ).add_to(m)
 
@@ -106,21 +121,21 @@ def render_2d_route_map(
             folium.PolyLine(
                 computation.flood_aware_path.coordinates,
                 color=presentation.color,
-                weight=7 if selected_route == "both" else 9,
-                opacity=0.95,
+                weight=9 if selected_route == "both" else 10,
+                opacity=0.98,
                 tooltip=f"{presentation.label} ({computation.flood_aware_path.total_length_m:.0f}m)",
             ).add_to(m)
 
     folium.Marker(
         orig_coords,
         tooltip=f"📍 Điểm đi: {origin_name}",
-        popup=f"<b>Điểm đi:</b> {origin_name}",
+        popup=f"<b>Điểm đi:</b> {html.escape(origin_name)}",
         icon=folium.Icon(color="cadetblue", icon="record"),
     ).add_to(m)
     folium.Marker(
         dest_coords,
         tooltip=f"🏁 Điểm đến: {dest_name}",
-        popup=f"<b>Điểm đến:</b> {dest_name}",
+        popup=f"<b>Điểm đến:</b> {html.escape(dest_name)}",
         icon=folium.Icon(color="red", icon="flag"),
     ).add_to(m)
     dynamic_key = (
@@ -128,20 +143,26 @@ def render_2d_route_map(
         f"{dest_coords[0]:.5f}_{dest_coords[1]:.5f}_"
         f"{computation.shortest_path.total_length_m:.0f}_"
         f"{computation.flood_aware_path.total_length_m:.0f}_"
-        f"{show_routes}_{selected_route}_{presentation.color}"
+        f"{show_routes}_{selected_route}_{map_height}_{presentation.color}"
     )
-    _render_folium_component(m, height=440, map_key=dynamic_key)
+    _render_folium_component(m, height=map_height, map_key=dynamic_key)
     render_flood_depth_scale_bar()
 
 
-def render_default_support_map() -> None:
-    """Hiển thị Bản đồ Khu vực Hỗ trợ mặc định (Quận 7, Quận 8, Nhà Bè) kèm các điểm mốc chính."""
+def render_default_support_map(map_height: int = 580) -> None:
+    """Hiển thị Bản đồ Khu vực Hỗ trợ mặc định (Quận 7, Quận 8, Nhà Bè) kèm nút Toàn màn hình."""
     m_default = folium.Map(
         location=[10.7365, 106.7025],
         zoom_start=13,
         tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
         attr="Google Maps",
     )
+    Fullscreen(
+        position="topright",
+        title="Mở toàn màn hình",
+        title_cancel="Thoát toàn màn hình",
+        force_separate_button=True,
+    ).add_to(m_default)
     landmarks = [
         ("Lotte Mart Quận 7", (10.7420, 106.7012), "cadetblue"),
         ("ĐH Tôn Đức Thắng (TDTU)", (10.7325, 106.6992), "green"),
@@ -157,7 +178,7 @@ def render_default_support_map() -> None:
             popup=f"<b>{name}</b>",
             icon=folium.Icon(color=color, icon="info-sign"),
         ).add_to(m_default)
-    _render_folium_component(m_default, height=440)
+    _render_folium_component(m_default, height=map_height)
     render_flood_depth_scale_bar()
 
 
@@ -172,11 +193,12 @@ def render_3d_map(
     show_routes: bool = True,
     selected_route: str = "both",
     terrain_mode: bool = False,
+    map_height: int = 580,
 ) -> None:
     """
     Hiển thị Bản đồ 3D Đa Tầng:
-    - Chế độ mặc định (PyDeck 3D Urban Digital Twin): Tòa nhà, Cột độ sâu ngập theo thang màu, Tuyến ngắn nhất (Đỏ) & Tuyến an toàn (Xanh lá).
-    - Chế độ Địa hình DEM 3D (Plotly 3D Topographic Terrain Surface): Bề mặt địa hình lòng chảo.
+    - Tuyến an toàn nét xanh lá dày (`width_min_pixels=9`), tuyến nguy hiểm đỏ `#DC2626` (`width_min_pixels=5`).
+    - Nhãn công trình/khu phố chỉ hiển thị gọn qua tooltip khi trỏ chuột hoặc zoom gần.
     """
     presentation = route_presentation(computation)
     if not presentation.can_navigate:
@@ -185,6 +207,7 @@ def render_3d_map(
         st.plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
             use_container_width=True,
+            config={"displayModeBar": False},
         )
         render_flood_depth_scale_bar()
         return
@@ -195,6 +218,7 @@ def render_3d_map(
         st.plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
             use_container_width=True,
+            config={"displayModeBar": False},
         )
         render_flood_depth_scale_bar()
         return
@@ -209,38 +233,38 @@ def render_3d_map(
     if show_buildings:
         urban_buildings = []
         highrise_landmarks = [
-            ("🏢 Lotte Mart & Sunrise City Towers (Cao ốc 35 tầng)", 10.7422, 106.7018, 95, [56, 189, 248, 215], 0.00055),
-            ("🏢 Khu phức hợp Cao ốc Him Lam", 10.7448, 106.7008, 75, [56, 189, 248, 205], 0.00050),
-            ("🏢 ĐH Tôn Đức Thắng (Tòa nhà trung tâm)", 10.7328, 106.6986, 55, [96, 165, 250, 215], 0.00055),
-            ("🏢 Khu ĐH RMIT Việt Nam", 10.7292, 106.6940, 48, [96, 165, 250, 210], 0.00055),
-            ("🏢 SC VivoCity & Sky Garden Towers", 10.7302, 106.7038, 88, [56, 189, 248, 215], 0.00060),
-            ("🏢 Crescent Mall & Phú Mỹ Hưng Midtown", 10.7294, 106.7210, 92, [56, 189, 248, 215], 0.00060),
-            ("🏢 Chung cư Cao tầng Tạ Quang Bửu (Q8)", 10.7396, 106.6752, 82, [56, 189, 248, 210], 0.00055),
-            ("🏢 Cao ốc Hoàng Anh Gia Lai (Lê Văn Lương)", 10.7362, 106.6952, 85, [56, 189, 248, 210], 0.00050),
+            ("🏢 Lotte Mart & Sunrise City", 10.7422, 106.7018, 95, [37, 99, 235, 195], 0.00055),
+            ("🏢 KDC Him Lam", 10.7448, 106.7008, 75, [37, 99, 235, 185], 0.00050),
+            ("🏢 ĐH Tôn Đức Thắng", 10.7328, 106.6986, 55, [14, 165, 233, 195], 0.00055),
+            ("🏢 ĐH RMIT Việt Nam", 10.7292, 106.6940, 48, [14, 165, 233, 190], 0.00055),
+            ("🏢 SC VivoCity", 10.7302, 106.7038, 88, [37, 99, 235, 195], 0.00060),
+            ("🏢 Crescent Mall", 10.7294, 106.7210, 92, [37, 99, 235, 195], 0.00060),
+            ("🏢 Chung cư Tạ Quang Bửu", 10.7396, 106.6752, 82, [37, 99, 235, 190], 0.00055),
+            ("🏢 HAGL Lê Văn Lương", 10.7362, 106.6952, 85, [37, 99, 235, 190], 0.00050),
         ]
         for b_name, blat, blon, b_height, b_color, b_size in highrise_landmarks:
             urban_buildings.append(
                 {
                     "name": b_name,
-                    "label": f"Chiều cao công trình: ~{b_height}m (Cao ốc)",
+                    "label": f"Chiều cao: ~{b_height}m",
                     "polygon": _make_rect_polygon(blat, blon, b_size, b_size),
                     "height": b_height,
                     "color": b_color,
                 }
             )
 
-        all_route_pts = short_coords[::2] + safe_coords[::2]
+        all_route_pts = short_coords[::3] + safe_coords[::3]
         for idx, (rlat, rlon) in enumerate(all_route_pts):
             offset_lat = 0.00065 if idx % 2 == 0 else -0.00065
             offset_lon = 0.00065 if idx % 3 == 0 else -0.00065
             house_h = 9 + (idx % 3) * 3
             urban_buildings.append(
                 {
-                    "name": "🏠 Khu nhà mặt đất / Nhà phố dân cư (1-3 tầng)",
-                    "label": f"Chiều cao nhà dân: ~{house_h}m | Cốt nền ổn định",
-                    "polygon": _make_rect_polygon(rlat + offset_lat, rlon + offset_lon, 0.00028, 0.00028),
+                    "name": "🏠 Nhà phố dân cư",
+                    "label": f"Cao ~{house_h}m",
+                    "polygon": _make_rect_polygon(rlat + offset_lat, rlon + offset_lon, 0.00026, 0.00026),
                     "height": house_h,
-                    "color": [245, 158, 11, 175],
+                    "color": [148, 163, 184, 145],
                 }
             )
 
@@ -253,7 +277,7 @@ def render_3d_map(
             extruded=True,
             wireframe=True,
             get_fill_color="color",
-            get_line_color=[255, 255, 255, 90],
+            get_line_color=[255, 255, 255, 70],
             pickable=True,
         )
         active_layers.append(buildings_layer)
@@ -266,10 +290,10 @@ def render_3d_map(
                 road_terrain_blocks.append(
                     {
                         "name": presentation.label,
-                        "label": f"Cao độ mặt đường ước tính: {pt.elevation_m:.2f}m",
+                        "label": f"Cao độ ước tính: {pt.elevation_m:.2f}m",
                         "lon": lon,
                         "lat": lat,
-                        "height": 14.0,
+                        "height": 12.0,
                         "color": list(presentation.rgba),
                     }
                 )
@@ -280,11 +304,11 @@ def render_3d_map(
                 lat, lon = short_coords[i + 1]
                 depth_cm = round(pt.sink_depth_m * 100.0, 0)
                 if pt.sink_depth_m >= 0.3:
-                    col_color = [239, 68, 68, 205] if depth_cm >= 80 else [245, 158, 11, 195]
+                    col_color = [220, 38, 38, 215] if depth_cm >= 100 else [249, 115, 22, 205]
                     flood_water_columns.append(
                         {
-                            "name": f"⚠️ Khu vực ngập sâu ~{depth_cm:.0f} cm (P_short)",
-                            "label": f"Cao độ mặt đường: {pt.elevation_m:.2f}m (Độ sâu ngập ước tính ~{depth_cm:.0f}cm)",
+                            "name": f"🟥 Ngập sâu ~{depth_cm:.0f} cm (P_short)",
+                            "label": f"Cao độ: {pt.elevation_m:.2f}m • Nguy hiểm",
                             "lon": lon,
                             "lat": lat,
                             "height": max(24.0, pt.sink_depth_m * 42.0),
@@ -298,7 +322,7 @@ def render_3d_map(
             get_position=["lon", "lat"],
             get_elevation="height",
             elevation_scale=1,
-            radius=16,
+            radius=14,
             get_fill_color="color",
             pickable=True,
             extruded=True,
@@ -319,41 +343,48 @@ def render_3d_map(
     if show_routes:
         short_path_lonlat = [[lon, lat] for lat, lon in short_coords]
         safe_path_lonlat = [[lon, lat] for lat, lon in safe_coords]
-        paths_data = []
 
         if selected_route in ("both", "shortest"):
-            paths_data.append(
-                {
-                    "name": f"🔴 Tuyến ngắn nhất ({computation.shortest_path.total_length_m:.0f}m)",
-                    "label": f"Ngập sâu ~{computation.shortest_path.max_sink_depth_m*100:.0f}cm • Rủi ro cao",
-                    "path": short_path_lonlat,
-                    "color": [239, 68, 68, 240],
-                }
+            short_layer = pdk.Layer(
+                "PathLayer",
+                data=[
+                    {
+                        "name": f"🔴 Tuyến ngắn nhất ({computation.shortest_path.total_length_m:.0f}m)",
+                        "label": f"Ngập sâu ~{computation.shortest_path.max_sink_depth_m*100:.0f}cm • Nguy hiểm",
+                        "path": short_path_lonlat,
+                        "color": [220, 38, 38, 235],
+                    }
+                ],
+                get_path="path",
+                get_color="color",
+                width_scale=8,
+                width_min_pixels=5,
+                pickable=True,
             )
-        if selected_route in ("both", "safe"):
-            paths_data.append(
-                {
-                    "name": f"{presentation.label} ({computation.flood_aware_path.total_length_m:.0f}m)",
-                    "label": presentation.message,
-                    "path": safe_path_lonlat,
-                    "color": list(presentation.rgba),
-                }
-            )
+            active_layers.append(short_layer)
 
-        path_layer = pdk.Layer(
-            "PathLayer",
-            data=paths_data,
-            get_path="path",
-            get_color="color",
-            width_scale=10,
-            width_min_pixels=6,
-            pickable=True,
-        )
-        active_layers.append(path_layer)
+        if selected_route in ("both", "safe"):
+            safe_layer = pdk.Layer(
+                "PathLayer",
+                data=[
+                    {
+                        "name": f"{presentation.label} ({computation.flood_aware_path.total_length_m:.0f}m)",
+                        "label": presentation.message,
+                        "path": safe_path_lonlat,
+                        "color": list(presentation.rgba),
+                    }
+                ],
+                get_path="path",
+                get_color="color",
+                width_scale=12,
+                width_min_pixels=9,
+                pickable=True,
+            )
+            active_layers.append(safe_layer)
 
     beacons = [
-        {"name": f"📍 Điểm đi: {origin_name}", "label": "Điểm bắt đầu lộ trình", "lon": orig_coords[1], "lat": orig_coords[0], "height": 125, "color": [15, 118, 110, 255]},
-        {"name": f"🏁 Điểm đến: {dest_name}", "label": "Điểm kết thúc lộ trình", "lon": dest_coords[1], "lat": dest_coords[0], "height": 125, "color": [239, 68, 68, 255]},
+        {"name": f"📍 Điểm đi: {origin_name}", "label": "Điểm bắt đầu", "lon": orig_coords[1], "lat": orig_coords[0], "height": 120, "color": [15, 118, 110, 255]},
+        {"name": f"🏁 Điểm đến: {dest_name}", "label": "Điểm kết thúc", "lon": dest_coords[1], "lat": dest_coords[0], "height": 120, "color": [220, 38, 38, 255]},
     ]
     beacon_layer = pdk.Layer(
         "ColumnLayer",
@@ -361,7 +392,7 @@ def render_3d_map(
         get_position=["lon", "lat"],
         get_elevation="height",
         elevation_scale=1,
-        radius=30,
+        radius=28,
         get_fill_color="color",
         pickable=True,
         extruded=True,
@@ -372,15 +403,15 @@ def render_3d_map(
         latitude=(orig_coords[0] + dest_coords[0]) / 2.0,
         longitude=(orig_coords[1] + dest_coords[1]) / 2.0,
         zoom=14.3,
-        pitch=56,
-        bearing=-18,
+        pitch=54,
+        bearing=-16,
     )
 
     deck = pdk.Deck(
         layers=active_layers,
         initial_view_state=view_state,
-        map_style="https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
+        map_style="https://basemaps.cartocdn.com/gl/dark-matter-nolabels-gl-style/style.json",
         tooltip={"text": "{name}\n{label}"},
     )
-    st.pydeck_chart(deck, use_container_width=True, height=430)
+    st.pydeck_chart(deck, use_container_width=True, height=map_height)
     render_flood_depth_scale_bar()

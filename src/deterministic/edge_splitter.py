@@ -11,13 +11,42 @@ Mục đích:
 """
 
 import math
+import sys
 from dataclasses import dataclass, field
-from typing import List, Tuple, Dict, Any, Optional, Set
+from typing import List, Tuple, Dict, Any, Optional, Set, FrozenSet
 import networkx as nx
 from shapely import wkt
 from shapely import wkt as shapely_wkt
 from shapely.geometry import LineString
 from shapely.ops import substring
+
+# [Nhiệm vụ Thứ Năm - Tuần 2] Tập thuộc tính thiết yếu cần giữ lại trong RAM cho thuật toán tìm đường & hiển thị
+ESSENTIAL_NODE_ATTRS: FrozenSet[str] = frozenset({
+    "y",
+    "x",
+    "name",
+    "is_interpolated",
+    "virtual_id",
+    "elevation_m",
+})
+
+ESSENTIAL_EDGE_ATTRS: FrozenSet[str] = frozenset({
+    "length_m",
+    "name",
+    "risk_score",
+    "sink_depth_m",
+    "elevation_m",
+    "water_depth_m",
+    "_depth_unknown",
+    "geometry",
+    "sub_edge_id",
+    "parent_edge_id",
+    "is_subsegment",
+    "seg_index",
+    "key_id",
+    "orig_key",
+    "oneway",
+})
 
 
 def haversine_distance(coord1: Tuple[float, float], coord2: Tuple[float, float]) -> float:
@@ -563,3 +592,114 @@ class EdgeSplitter:
                     new_graph.add_edge(seg.u, seg.v, **seg_attrs)
 
         return new_graph
+
+
+def estimate_graph_attribute_bytes(graph: nx.Graph) -> int:
+    """
+    [Nhiệm vụ Thứ Năm - Tuần 2] Ước lượng dung lượng bộ nhớ RAM (bytes) của toàn bộ
+    từ điển thuộc tính đỉnh (nodes) và cạnh (edges) trong đồ thị NetworkX.
+
+    Input:
+        - graph (nx.Graph): Đồ thị NetworkX cần đo dung lượng thuộc tính.
+    Output:
+        - int: Tổng dung lượng bộ nhớ xấp xỉ (tính theo bytes).
+    """
+    total_bytes = sys.getsizeof(graph.graph)
+    for node_id, n_attrs in graph.nodes(data=True):
+        total_bytes += sys.getsizeof(node_id) + sys.getsizeof(n_attrs)
+        for k, v in n_attrs.items():
+            total_bytes += sys.getsizeof(k) + sys.getsizeof(v)
+
+    for _, _, e_attrs in graph.edges(data=True):
+        total_bytes += sys.getsizeof(e_attrs)
+        for k, v in e_attrs.items():
+            total_bytes += sys.getsizeof(k) + sys.getsizeof(v)
+
+    return total_bytes
+
+
+def prune_bloated_graph_attributes(
+    graph: nx.Graph,
+    keep_geometry: bool = True,
+    extra_allowed_edge_keys: Optional[Set[str]] = None,
+) -> Dict[str, Any]:
+    """
+    [Nhiệm vụ Thứ Năm - Tuần 2] Tối ưu hóa bộ nhớ RAM bằng cách xóa bỏ các thuộc tính
+    OSM cồng kềnh, dư thừa khỏi các đỉnh và cạnh của đồ thị trong bộ nhớ (in-place).
+
+    Các thuộc tính rác thường gặp từ OSMnx như: 'highway', 'lanes', 'ref', 'bridge',
+    'tunnel', 'access', 'service', 'width', 'maxspeed', 'reversed', 'osmid', 'edge_uid',
+    'unique_id', 'virtual_u_id', 'virtual_v_id', 'historical_flood_Dynamic'... sẽ bị
+    dọn sạch sau khi đã chuẩn hóa thành các chỉ số cốt lõi (length_m, risk_score, sink_depth_m).
+
+    Input:
+        - graph (nx.Graph): Đồ thị NetworkX trong RAM cần thu gọn thuộc tính.
+        - keep_geometry (bool): Nếu True (mặc định), giữ lại chuỗi WKT 'geometry' để vẽ bản đồ;
+          nếu False, xóa luôn 'geometry' để tiết kiệm RAM tối đa cho chế độ thuần tìm đường.
+        - extra_allowed_edge_keys (Optional[Set[str]]): Tập khóa thuộc tính cạnh bổ sung muốn giữ lại.
+    Output:
+        - Dict[str, Any]: Báo cáo thống kê kết quả tối ưu hóa bộ nhớ gồm:
+          {
+              "removed_node_attr_count": int,
+              "removed_edge_attr_count": int,
+              "bytes_before": int,
+              "bytes_after": int,
+              "memory_saved_bytes": int,
+              "memory_saved_percent": float,
+          }
+    """
+    bytes_before = estimate_graph_attribute_bytes(graph)
+
+    allowed_edge_keys: Set[str] = set(ESSENTIAL_EDGE_ATTRS)
+    if not keep_geometry:
+        allowed_edge_keys.discard("geometry")
+    if extra_allowed_edge_keys:
+        allowed_edge_keys.update(extra_allowed_edge_keys)
+
+    removed_node_attrs = 0
+    for _, n_attrs in graph.nodes(data=True):
+        stale_keys = [k for k in list(n_attrs.keys()) if k not in ESSENTIAL_NODE_ATTRS]
+        for k in stale_keys:
+            n_attrs.pop(k, None)
+            removed_node_attrs += 1
+
+    removed_edge_attrs = 0
+    for _, _, e_attrs in graph.edges(data=True):
+        # Đảm bảo length_m đã được chuẩn hóa trước khi xóa 'length'
+        if "length_m" not in e_attrs and "length" in e_attrs:
+            try:
+                e_attrs["length_m"] = round(float(e_attrs["length"]), 2)
+            except (ValueError, TypeError):
+                pass
+
+        stale_e_keys = [k for k in list(e_attrs.keys()) if k not in allowed_edge_keys]
+        for k in stale_e_keys:
+            e_attrs.pop(k, None)
+            removed_edge_attrs += 1
+
+    bytes_after = estimate_graph_attribute_bytes(graph)
+    saved_bytes = max(0, bytes_before - bytes_after)
+    saved_pct = (saved_bytes / bytes_before * 100.0) if bytes_before > 0 else 0.0
+
+    return {
+        "removed_node_attr_count": removed_node_attrs,
+        "removed_edge_attr_count": removed_edge_attrs,
+        "bytes_before": bytes_before,
+        "bytes_after": bytes_after,
+        "memory_saved_bytes": saved_bytes,
+        "memory_saved_percent": round(saved_pct, 2),
+    }
+
+
+__all__ = [
+    "ESSENTIAL_NODE_ATTRS",
+    "ESSENTIAL_EDGE_ATTRS",
+    "haversine_distance",
+    "interpolate_segment_points",
+    "parse_edge_linestring",
+    "compute_relative_sink_depth",
+    "estimate_graph_attribute_bytes",
+    "prune_bloated_graph_attributes",
+    "SubEdgeInfo",
+    "EdgeSplitter",
+]

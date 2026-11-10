@@ -25,7 +25,17 @@ def pytest_configure(config: pytest.Config) -> None:
     def deny_network(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("Network access is forbidden in the offline test suite", pytrace=False)
 
-    for method in ("connect", "connect_ex", "sendto"):
+    # Streamlit AppTest creates an asyncio socketpair on Windows. Permit only
+    # loopback connections for this local IPC; external traffic stays blocked.
+    real_socket_connect = socket.socket.connect
+
+    def local_ipc_connect(sock: socket.socket, address: Any) -> Any:
+        if isinstance(address, tuple) and address[0] in ("127.0.0.1", "::1"):
+            return real_socket_connect(sock, address)
+        return deny_network(sock, address)
+
+    guard.setattr(socket.socket, "connect", local_ipc_connect)
+    for method in ("connect_ex", "sendto"):
         guard.setattr(socket.socket, method, deny_network)
     guard.setattr(socket, "create_connection", deny_network)
     guard.setattr(socket, "getaddrinfo", deny_network)

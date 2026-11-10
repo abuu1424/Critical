@@ -1,7 +1,11 @@
 """
 evaluation/benchmark_runner.py
 Script Benchmark Thực nghiệm 100 Truy vấn Tự động (Phục vụ Báo cáo Mục 6 - Evaluation):
-- Chạy qua các cặp tọa độ ngẫu nhiên trên đồ thị Quận 7, Quận 8 & Nhà Bè.
+- Chạy qua 100 cặp (điểm đi, điểm đến) ghép từ các nút trong `OSM_CORRIDOR_NODES`
+  (hành lang Quận 7 - Quận 8 - Nhà Bè, ~16 nút có tên), KHÔNG phải ngẫu nhiên trên toàn bộ
+  đồ thị OSM 28k nút. Mức mưa/loại xe xoay vòng theo chỉ số truy vấn.
+- LƯU Ý TRUNG THỰC: điểm rủi ro của đồ thị này là giá trị gán tay; kết quả đo hiệu năng thuật toán,
+  không phải đo độ chính xác ngập ngoài đời thực.
 - Đánh giá trên 4 kịch bản mưa (NONE, LIGHT, MEDIUM, HEAVY) và 3 loại phương tiện (SCOOTER, MOTORBIKE, CAR).
 - Đo lường:
   1. Thời gian chạy Dijkstra 2 tuyến trung bình (Mục tiêu SLA < 50ms).
@@ -96,6 +100,11 @@ def run_100_query_benchmark(output_json_path: str = "evaluation/benchmark_result
     )
 
     summary = {
+        # Ghi rõ phạm vi đo để không bị hiểu nhầm là đo trên toàn bộ đồ thị OSM:
+        "graph_nodes": pathfinder.graph.number_of_nodes(),
+        "graph_edges": pathfinder.graph.number_of_edges(),
+        "distinct_origin_dest_nodes": len(node_keys),
+        "risk_source": "gán tay trong osm_corridor_geometries.py (chưa hiệu chỉnh bằng dữ liệu quan sát)",
         "total_queries": len(records),
         "avg_latency_ms": round(avg_latency, 3),
         "max_latency_ms": round(max_latency, 3),

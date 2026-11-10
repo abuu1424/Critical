@@ -8,7 +8,13 @@ Phụ trách bởi: Nguyễn Hoàng Nhật (Core Engine & Thuật toán).
 import unittest
 import networkx as nx
 from src.deterministic.pathfinder import (
+    DEFAULT_ROAD_CAMBER_DELTA_H_M,
+    DEFAULT_W_RAIN,
+    DEFAULT_W_TIDE,
+    RoutingEngineConfig,
+    compute_comprehensive_flood_risk,
     compute_flood_penalty_weight,
+    find_optimal_flood_aware_routes,
     FloodAwarePathfinder,
 )
 from src.schemas.pipeline_schemas import RainLevel, VehicleType
@@ -223,6 +229,87 @@ class TestFloodAwarePathfinder(unittest.TestCase):
         self.assertGreaterEqual(res.distance_overhead_percent, 30.0)
         self.assertGreater(res.risk_reduction_percent, 60.0)
         self.assertEqual(res.data_provenance_summary["calibration_status"], "CALIBRATED_WITHIN_BOUND")
+
+    def test_thursday_week2_pathfinder_optimize_graph_memory(self):
+        """
+        [Nhiệm vụ Thứ Năm - Tuần 2] Kiểm tra tối ưu hóa bộ nhớ RAM trên FloodAwarePathfinder:
+        xóa các thuộc tính cồng kềnh nhưng bảo toàn kết quả định tuyến và chỉ mục nút giao.
+        """
+        pf = FloodAwarePathfinder(enable_edge_splitting=True, optimize_ram=True)
+        self.assertIn("memory_saved_bytes", pf.memory_optimization_stats)
+        self.assertGreater(pf.memory_optimization_stats["removed_edge_attr_count"], 0)
+
+        # Kiểm tra xóa thêm cả geometry khi chỉ cần chạy thuật toán thuần túy
+        stats_no_geom = pf.optimize_graph_memory(keep_geometry=False)
+        self.assertGreaterEqual(stats_no_geom["removed_edge_attr_count"], 0)
+
+    def test_friday_week2_clean_internal_routing_api_and_config(self):
+        """
+        [Nhiệm vụ Thứ Sáu - Tuần 2] Kiểm tra API nội bộ đóng gói sạch sẽ
+        (RoutingEngineConfig, FloodAwarePathfinder.route và find_optimal_flood_aware_routes).
+        """
+        cfg = RoutingEngineConfig(beta=4.5, max_detour_ratio=0.50, enable_pruning=True)
+        res = find_optimal_flood_aware_routes(
+            origin_coords=(10.7420, 106.7012),
+            dest_coords=(10.7325, 106.6992),
+            rain_level=RainLevel.HEAVY,
+            vehicle_type=VehicleType.SCOOTER,
+            tide_level=1.45,
+            config=cfg,
+        )
+        self.assertGreater(res.shortest_path.total_length_m, 0.0)
+        self.assertGreater(res.flood_aware_path.total_length_m, 0.0)
+        self.assertIn("routing_latency_ms", res.data_provenance_summary)
+
+    def test_week3_comprehensive_flood_risk_w_rain_w_tide_and_road_camber_010m(self):
+        """
+        [Nhiệm vụ Tuần 3] Kiểm tra mô hình thủy văn toàn diện tách bạch:
+        - Trọng số mưa w_rain (0.60) và trọng số triều w_tide (0.40)
+        - Độ dốc ngang mặt đường Delta_h = 0.10m giúp thoát nước bề mặt
+        - Hiệu ứng cộng hưởng Mưa lớn + Đỉnh triều Phú An (>= 1.40m).
+        """
+        # 1. Trời khô ráo, không triều -> rủi ro tổng hợp = 0.0
+        dry_profile = compute_comprehensive_flood_risk(
+            sink_depth_m=0.80,
+            topographic_risk_score=0.60,
+            rain_level=RainLevel.NONE,
+            tide_level=1.10,
+            w_rain=DEFAULT_W_RAIN,
+            w_tide=DEFAULT_W_TIDE,
+            road_camber_delta_h_m=DEFAULT_ROAD_CAMBER_DELTA_H_M,
+        )
+        self.assertEqual(dry_profile["comprehensive_risk_score"], 0.0)
+        self.assertEqual(dry_profile["effective_water_depth_m"], 0.0)
+
+        # 2. So sánh mặt đường có độ dốc ngang tiêu chuẩn (Delta_h = 0.10m) vs mặt đường phẳng (Delta_h = 0.0m)
+        with_camber = compute_comprehensive_flood_risk(
+            sink_depth_m=0.50,
+            topographic_risk_score=0.30,
+            rain_level=RainLevel.MEDIUM,
+            tide_level=1.20,
+            road_camber_delta_h_m=0.10,
+        )
+        flat_road = compute_comprehensive_flood_risk(
+            sink_depth_m=0.50,
+            topographic_risk_score=0.30,
+            rain_level=RainLevel.MEDIUM,
+            tide_level=1.20,
+            road_camber_delta_h_m=0.0,
+        )
+        self.assertLess(with_camber["rain_depth_m"], flat_road["rain_depth_m"])
+        self.assertLess(with_camber["comprehensive_risk_score"], flat_road["comprehensive_risk_score"])
+
+        # 3. Cộng hưởng Mưa lớn (HEAVY) + Triều cường cao (1.60m >= 1.40m) trên rốn ngập
+        pf = FloodAwarePathfinder(enable_edge_splitting=False)
+        storm_tide = pf.compute_comprehensive_edge_hydrology(
+            edge_data={"sink_depth_m": 1.20, "risk_score": 0.85},
+            rain_level=RainLevel.HEAVY,
+            tide_level=1.60,
+        )
+        self.assertGreater(storm_tide["rain_depth_m"], 0.50)
+        self.assertGreater(storm_tide["tide_depth_m"], 0.10)
+        self.assertGreater(storm_tide["synergy_bonus"], 0.0)
+        self.assertGreater(storm_tide["comprehensive_risk_score"], 0.80)
 
 
 if __name__ == "__main__":

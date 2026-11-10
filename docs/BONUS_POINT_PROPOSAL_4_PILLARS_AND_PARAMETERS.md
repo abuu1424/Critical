@@ -66,18 +66,18 @@ Trong đó:
 > **Liên hệ trực tiếp gợi ý của Thầy:** Trong giao thức TCP/IP (RFC 6298), tham số $\alpha$ được dùng để tính toán thời gian truyền gói tin khứ hồi ước lượng (*Estimated Round Trip Time - Estimated RTT*):
 >
 > $$
-> \text{EstimatedRTT}_t = (1 - \alpha) \cdot \text{EstimatedRTT}_{t-1} + \alpha \cdot \text{SampleRTT}_t \quad (\alpha = 0.125)
+> \text{EstimatedRTT}_t = (1 - \alpha) \cdot \text{EstimatedRTT}_{t-1} + \alpha \cdot \text{SampleRTT}_t \quad (\alpha_{\text{TCP}} = 0.125)
 > $$
 
-Trong đồ án FloodAware, dữ liệu ngập đến từ 2 nguồn: **Dữ liệu tĩnh từ trạm đo Phú An** và **Báo cáo ngập cộng đồng thời gian thực** (`is_community_report`). Nhóm áp dụng kỹ thuật EWMA tương tự:
+Trong đồ án FloodAware (`src/deterministic/pathfinder.py`), dữ liệu ngập đến từ 2 nguồn: **Dữ liệu nền từ trạm đo Phú An** và **Báo cáo ngập cộng đồng thời gian thực** (`user_feedback`). Nhóm áp dụng kỹ thuật EWMA tương tự với **$\alpha = 0.35$** kết hợp **chốt chặn đồng thuận $\ge 3$ báo cáo trong 60 phút**:
 
 $$
-\hat{h}_t(e) = (1 - \alpha) \cdot \hat{h}_{t-1}(e) + \alpha \cdot h_{\text{sensor/community}}(e)
+\hat{h}_t(e) = (1 - \alpha) \cdot \hat{h}_{t-1}(e) + \alpha \cdot h_{\text{sensor/community}}(e) \quad (\alpha = 0.35)
 $$
 
 - $\hat{h}_t(e)$: Độ sâu ngập ước lượng tại thời điểm $t$.
 - $h_{\text{sensor/community}}(e)$: Độ sâu ngập ghi nhận từ cảm biến hoặc người dùng báo cáo tại thời điểm $t$.
-- **$\alpha \in [0, 1]$**: Hệ số phản ứng nhanh (Responsiveness Parameter).
+- **$\alpha = 0.35 \in [0, 1]$**: Hệ số phản ứng nhanh (Responsiveness Parameter) đã được hiệu chỉnh cho giao thông đô thị (vì tần suất người dân nhắn tin báo ngập thưa hơn rất nhiều so với gói tin TCP/IP).
 
 ---
 
@@ -95,7 +95,7 @@ Sự phụ thuộc của nghiệm tối ưu $P^*$ vào tham số $\beta$:
 | ------------------------------------------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **$\beta = 0$**                                | $W_{\text{safe}}(e) = L_e$. Bỏ qua hoàn toàn rủi ro ngập nước.                | **Tuyến ngắn nhất hình học $P_{\text{short}}$**: Đi thẳng qua trục Nguyễn Hữu Thọ / Huỳnh Tấn Phát (Cự ly: 850m).                    | **Nguy hiểm cực độ:** Tuyến đường rơi thẳng vào rốn ngập sâu 120cm, xe máy bị chết máy 100%.                                                                                                           |
 | **$\beta = 1.0 - 2.5$**                        | Phạt nhẹ rủi ro ngập.                                                              | Vẫn ưu tiên đường thẳng, chỉ né những đoạn ngập cực sâu.                                                                                     | Một số đoạn ngập trung bình (20–30cm) vẫn bị chọn, xe tay ga vẫn có nguy cơ thủy kích.                                                                                                                          |
-| **$\beta = 4.5$ (Điểm tối ưu hiện tại)** | Cân bằng hoàn hảo giữa chiều dài đi vòng và độ an toàn gầm xe.           | **Tuyến tránh ngập $P_{\text{safe}}$**: Rẽ qua các đại lộ có cốt nền cao (Nguyễn Thị Thập $\to$ Nguyễn Văn Linh, cự ly: 3.63km). | **Tối ưu Pareto:** Giảm được **77.6% rủi ro ngập**, độ sâu nước $< 15\text{cm}$ (an toàn cho xe tay ga), cự ly đi vòng tăng $+2.78\text{km}$ (nằm trong ngưỡng chấp nhận $\le 50\%$). |
+| **$\beta = 4.5$ (Điểm tối ưu hiện tại)** | Cân bằng hoàn hảo giữa chiều dài đi vòng và độ an toàn gầm xe.           | **Tuyến tránh ngập $P_{\text{safe}}$**: Rẽ qua các đại lộ có cốt nền cao (Nguyễn Thị Thập $\to$ Nguyễn Văn Linh, cự ly: 3.63km). | **Tối ưu Pareto:** Giảm **85.9% rủi ro trên tuyến Lotte Q7 $\to$ ĐH TĐT** (và trung bình **40.79%** trên toàn bộ 75 kịch bản có mưa), độ đi vòng trung bình toàn bộ 100 kịch bản là **48.47% $\le 50\%$**, thời gian tính toán trung bình **6.851ms**. |
 | **$\beta \ge 20.0$**                           | Phạt cực đại mọi đoạn đường có rủi ro dù là nhỏ nhất ($R_e > 0.05$). | Thuật toán bắt người dùng đi vòng cực xa qua Quận 4 hoặc Bình Chánh (Cự ly $> 8\text{km}$).                                                 | **Nghiệm thoái hóa (Degenerate):** Đi vòng quá xa ($> +150\%$), người dùng từ chối đi theo; hoặc đồ thị bị cô lập, báo không tìm thấy đường đi.                                             |
 
 > **Kết luận:** Giá trị $\beta$ quyết định sự dịch chuyển của nghiệm tối ưu trên **Đường biên Pareto (Pareto Frontier)** giữa 2 mục tiêu mâu thuẫn: **Tối thiểu hóa khoảng cách ($\min L$)** vs **Tối đa hóa độ an toàn ($\min \text{Risk}$)**.

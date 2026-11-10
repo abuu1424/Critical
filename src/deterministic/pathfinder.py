@@ -14,6 +14,7 @@ Tìm song song 2 tuyến đường:
 import os
 import re
 import time
+from dataclasses import dataclass
 from typing import Callable, Dict, Any, List, Optional, Tuple
 import networkx as nx
 
@@ -25,7 +26,7 @@ from src.schemas.pipeline_schemas import (
     VehicleType,
 )
 from src.deterministic.spatial_utils import SpatialService, strip_vietnamese_accents
-from src.deterministic.edge_splitter import EdgeSplitter
+from src.deterministic.edge_splitter import EdgeSplitter, prune_bloated_graph_attributes
 from src.deterministic.route_verifier import (
     estimate_water_depth, finite_nonnegative, verify_selected_edges,
 )
@@ -34,6 +35,161 @@ from src.deterministic.osm_corridor_geometries import (
     OSM_BASE_EDGES,
     OSM_EXTRA_EDGES,
 )
+
+# [Nhiệm vụ Tuần 3] Hằng số chuẩn cho mô hình rủi ro thủy văn toàn diện
+DEFAULT_W_RAIN: float = 0.60
+DEFAULT_W_TIDE: float = 0.40
+DEFAULT_ROAD_CAMBER_DELTA_H_M: float = 0.10
+
+
+@dataclass(frozen=True)
+class RoutingEngineConfig:
+    """
+    [Nhiệm vụ Thứ Sáu - Tuần 2] Cấu hình chuẩn hóa cho API nội bộ của bộ định tuyến tránh ngập.
+
+    Attributes:
+        beta (float): Hệ số phạt rủi ro ngập địa hình (mặc định 4.5).
+        max_detour_ratio (float): Tỷ lệ đi vòng tối đa cho phép so với P_short (mặc định 0.50 = 50%).
+        enable_pruning (bool): Bật/tắt cơ chế tỉa cạnh vượt ngưỡng gầm xe (mặc định True).
+        w_rain (float): Trọng số thành phần nước mưa trong mô hình thủy văn Tuần 3 (mặc định 0.60).
+        w_tide (float): Trọng số thành phần triều cường trong mô hình thủy văn Tuần 3 (mặc định 0.40).
+        road_camber_delta_h_m (float): Độ dốc ngang mặt đường chuẩn TCVN (mặc định 0.10m).
+    """
+
+    beta: float = 4.5
+    max_detour_ratio: float = 0.50
+    enable_pruning: bool = True
+    w_rain: float = DEFAULT_W_RAIN
+    w_tide: float = DEFAULT_W_TIDE
+    road_camber_delta_h_m: float = DEFAULT_ROAD_CAMBER_DELTA_H_M
+
+
+def compute_comprehensive_flood_risk(
+    sink_depth_m: float,
+    topographic_risk_score: float,
+    rain_level: RainLevel = RainLevel.MEDIUM,
+    tide_level: Optional[float] = None,
+    w_rain: float = DEFAULT_W_RAIN,
+    w_tide: float = DEFAULT_W_TIDE,
+    road_camber_delta_h_m: float = DEFAULT_ROAD_CAMBER_DELTA_H_M,
+    measured_water_depth_m: Optional[float] = None,
+) -> Dict[str, float]:
+    """
+    [Nhiệm vụ Tuần 3] Công thức tính rủi ro ngập thủy văn toàn diện tách bạch 3 yếu tố vật lý:
+      1. Thành phần nước mưa (w_rain = 0.60): phụ thuộc độ trũng lòng chảo (sink_depth_m) và cường độ mưa (gamma_rain).
+      2. Thành phần triều cường (w_tide = 0.40): phụ thuộc mực nước trạm Phú An (tide_level so với ngưỡng báo động 1.35m).
+      3. Độ dốc ngang mặt đường (Road Camber Delta_h = 0.10m): mặt đường vồng ở tim và dốc về 2 rãnh thoát nước
+         giúp 10cm nước ban đầu thoát về hai bên mép vỉa hè trước khi gây ngập phần tim đường xe chạy.
+
+    Công thức toán học:
+      - Chuẩn hóa trọng số: w_r = w_rain / (w_rain + w_tide), w_t = w_tide / (w_rain + w_tide)
+      - Độ thoát nước nhờ độ dốc ngang mặt đường:
+            Delta_h_relief = road_camber_delta_h_m * max(0.20, 1.0 - R_topo) * 0.50
+      - Độ sâu ngập do mưa (m):
+            h_rain = max(0.0, sink_depth_m * 0.25 * gamma_rain - Delta_h_relief)
+      - Độ sâu ngập do triều (m):
+            h_tide = max(0.0, (tide_level - 1.35) * 0.50)  (nếu tide_level > 1.35m)
+      - Điểm rủi ro thành phần mưa & triều:
+            R_rain = min(1.0, R_topo * (gamma_rain / 1.5) + h_rain / 0.45)
+            R_tide = min(1.0, max(0.0, tide_level - 1.35) / 0.35)
+      - Điểm rủi ro tổng hợp (kèm cộng hưởng phi tuyến khi vừa mưa vừa triều >= 1.40m):
+            R_comprehensive = clamp(w_r * R_rain + w_t * R_tide + R_synergy - camber_risk_discount, 0.0, 1.0)
+
+    Input:
+        - sink_depth_m (float): Độ trũng tương đối của phân đoạn đường (mét, >= 0).
+        - topographic_risk_score (float): Chỉ số rủi ro địa hình cơ sở R_topo thuộc [0.0, 1.0].
+        - rain_level (RainLevel): Cấp độ mưa (NONE, LIGHT, MEDIUM, HEAVY).
+        - tide_level (Optional[float]): Mực nước triều trạm Phú An (mét), ví dụ 1.50.
+        - w_rain (float): Trọng số thành phần nước mưa (mặc định 0.60).
+        - w_tide (float): Trọng số thành phần thủy triều (mặc định 0.40).
+        - road_camber_delta_h_m (float): Độ dốc ngang mặt đường (mặc định 0.10m).
+        - measured_water_depth_m (Optional[float]): Độ sâu nước thực đo từ cảm biến/cộng đồng (nếu có).
+    Output:
+        - Dict[str, float]: Từ điển chứa đầy đủ các chỉ số thủy văn tách bạch:
+          {
+              "rain_depth_m": float,
+              "tide_depth_m": float,
+              "camber_relief_m": float,
+              "effective_water_depth_m": float,
+              "rain_risk": float,
+              "tide_risk": float,
+              "synergy_bonus": float,
+              "comprehensive_risk_score": float,
+              "w_rain": float,
+              "w_tide": float,
+              "road_camber_delta_h_m": float,
+          }
+    """
+    rain_gamma_map = {
+        RainLevel.NONE: 0.0,
+        RainLevel.LIGHT: 0.5,
+        RainLevel.MEDIUM: 1.0,
+        RainLevel.HEAVY: 2.0,
+    }
+    gamma_rain = rain_gamma_map.get(rain_level, 1.0)
+
+    weight_sum = max(1e-6, float(w_rain) + float(w_tide))
+    norm_w_rain = float(w_rain) / weight_sum
+    norm_w_tide = float(w_tide) / weight_sum
+    camber_h = max(0.0, float(road_camber_delta_h_m))
+
+    sink_m = max(0.0, float(sink_depth_m))
+    r_topo = max(0.0, min(1.0, float(topographic_risk_score)))
+
+    # 1. Lượng nước giảm nhẹ ở tim đường nhờ độ dốc ngang mặt đường (Delta_h = 0.10m)
+    camber_relief_m = round(camber_h * max(0.20, 1.0 - r_topo) * 0.50, 4) if gamma_rain > 0.0 else 0.0
+
+    # 2. Độ sâu nước mưa tích tụ và độ sâu nước dâng do triều cường
+    raw_rain_depth_m = sink_m * 0.25 * gamma_rain
+    rain_depth_m = max(0.0, round(raw_rain_depth_m - camber_relief_m, 3))
+    tide_depth_m = max(0.0, round((float(tide_level) - 1.35) * 0.50, 3)) if (tide_level is not None and tide_level > 1.35) else 0.0
+
+    if measured_water_depth_m is not None:
+        effective_water_depth_m = max(0.0, round(float(measured_water_depth_m), 3))
+    else:
+        effective_water_depth_m = round(rain_depth_m + tide_depth_m, 3)
+
+    # 3. Điểm rủi ro thành phần mưa (R_rain) và thành phần triều (R_tide)
+    if gamma_rain <= 0.0:
+        rain_risk = 0.0
+    else:
+        rain_risk = min(1.0, round(0.65 * r_topo * min(1.5, gamma_rain) + 0.35 * min(1.0, rain_depth_m / 0.35), 3))
+
+    if tide_level is not None and tide_level > 1.35:
+        tide_factor = min(1.0, (float(tide_level) - 1.35) / 0.35)
+        # Những đoạn trũng (r_topo cao) chịu tác động triều mạnh hơn đường cao ráo
+        tide_risk = min(1.0, round(tide_factor * (0.40 + 0.60 * r_topo), 3))
+    else:
+        tide_risk = 0.0
+
+    # 4. Hiệu ứng cộng hưởng phi tuyến (Tidal-Rain Superposition) khi đỉnh triều >= 1.40m gặp mưa
+    if gamma_rain > 0.0 and tide_level is not None and tide_level >= 1.40:
+        synergy_bonus = round(min(0.20, 0.12 * rain_risk * tide_risk + 0.05 * r_topo), 3)
+    else:
+        synergy_bonus = 0.0
+
+    # 5. Giảm nhẹ điểm rủi ro nhờ độ dốc ngang mặt đường thoát nước tốt trên các đường ít trũng
+    camber_risk_discount = round(min(0.08, camber_h * 0.40 * (1.0 - r_topo)), 3) if (gamma_rain > 0.0 or tide_risk > 0.0) else 0.0
+
+    raw_comp_risk = norm_w_rain * rain_risk + norm_w_tide * tide_risk + synergy_bonus - camber_risk_discount
+    if gamma_rain <= 0.0 and tide_risk <= 0.0 and measured_water_depth_m is None:
+        comprehensive_risk = 0.0
+    else:
+        comprehensive_risk = max(0.02, min(1.0, round(raw_comp_risk, 3)))
+
+    return {
+        "rain_depth_m": rain_depth_m,
+        "tide_depth_m": tide_depth_m,
+        "camber_relief_m": round(camber_relief_m, 3),
+        "effective_water_depth_m": effective_water_depth_m,
+        "rain_risk": rain_risk,
+        "tide_risk": tide_risk,
+        "synergy_bonus": synergy_bonus,
+        "comprehensive_risk_score": comprehensive_risk,
+        "w_rain": round(norm_w_rain, 2),
+        "w_tide": round(norm_w_tide, 2),
+        "road_camber_delta_h_m": round(camber_h, 3),
+    }
 
 
 def compute_flood_penalty_weight(
@@ -109,6 +265,7 @@ class FloodAwarePathfinder:
         graph_path: str = "data/processed/road_graph_q7.graphml",
         enable_edge_splitting: bool = True,
         graph: Optional[nx.Graph] = None,
+        optimize_ram: bool = True,
     ):
         if graph is not None:
             self.graph = graph.copy()
@@ -130,8 +287,29 @@ class FloodAwarePathfinder:
             splitter = EdgeSplitter(max_length_m=100.0, target_sub_length_m=75.0)
             self.graph = splitter.subdivide_graph(self.graph)
 
-        self._intersection_nodes_index: List[Tuple[str, float, float]] = []
+        self.memory_optimization_stats: Dict[str, Any] = {}
+        if optimize_ram:
+            self.memory_optimization_stats = self.optimize_graph_memory(keep_geometry=True)
+        else:
+            self._intersection_nodes_index: List[Tuple[str, float, float]] = []
+            self._rebuild_intersection_index()
+
+    def optimize_graph_memory(self, keep_geometry: bool = True) -> Dict[str, Any]:
+        """
+        [Nhiệm vụ Thứ Năm - Tuần 2] Tối ưu hóa bộ nhớ RAM của đồ thị hiện tại bằng cách
+        xóa bỏ các thuộc tính OSM cồng kềnh, dư thừa trên toàn bộ đỉnh và cạnh, đồng thời
+        xây dựng lại chỉ mục tọa độ nút giao trong RAM.
+
+        Input:
+            - keep_geometry (bool): Giữ lại thuộc tính WKT 'geometry' phục vụ vẽ bản đồ (mặc định True).
+        Output:
+            - Dict[str, Any]: Từ điển thống kê số lượng thuộc tính đã xóa và lượng RAM tiết kiệm được.
+        """
+        stats = prune_bloated_graph_attributes(self.graph, keep_geometry=keep_geometry)
+        self._intersection_nodes_index = []
         self._rebuild_intersection_index()
+        self.memory_optimization_stats = stats
+        return stats
 
     def _rebuild_intersection_index(self) -> None:
         """Tạo chỉ mục tọa độ các nút giao chính trong RAM để tăng tốc find_nearest_node."""
@@ -1029,3 +1207,126 @@ class FloodAwarePathfinder:
             elevation_profile=elevation_points,
             turn_by_turn_steps=turn_by_turn_steps,
         )
+
+    def compute_comprehensive_edge_hydrology(
+        self,
+        edge_data: Dict[str, Any],
+        rain_level: RainLevel = RainLevel.MEDIUM,
+        tide_level: Optional[float] = None,
+        w_rain: float = DEFAULT_W_RAIN,
+        w_tide: float = DEFAULT_W_TIDE,
+        road_camber_delta_h_m: float = DEFAULT_ROAD_CAMBER_DELTA_H_M,
+    ) -> Dict[str, float]:
+        """
+        [Nhiệm vụ Tuần 3] Đánh giá toàn diện rủi ro thủy văn của một cạnh đồ thị dựa trên
+        tách biệt thành phần nước mưa (w_rain), thủy triều (w_tide) và độ dốc ngang mặt đường (Delta_h = 0.10m).
+
+        Input:
+            - edge_data (Dict[str, Any]): Từ điển thuộc tính của đoạn đường (sink_depth_m, risk_score, water_depth_m).
+            - rain_level (RainLevel): Cấp độ mưa hiện tại.
+            - tide_level (Optional[float]): Mực nước triều trạm Phú An (m).
+            - w_rain (float): Trọng số thành phần nước mưa (mặc định 0.60).
+            - w_tide (float): Trọng số thành phần thủy triều (mặc định 0.40).
+            - road_camber_delta_h_m (float): Độ dốc ngang mặt đường chuẩn (mặc định 0.10m).
+        Output:
+            - Dict[str, float]: Hồ sơ chỉ số thủy văn toàn diện của đoạn đường.
+        """
+        sink_depth = float(edge_data.get("sink_depth_m", 0.0))
+        topo_risk = float(edge_data.get("risk_score", 0.05))
+        measured_depth = (
+            float(edge_data["water_depth_m"])
+            if ("water_depth_m" in edge_data and edge_data["water_depth_m"] is not None)
+            else None
+        )
+        return compute_comprehensive_flood_risk(
+            sink_depth_m=sink_depth,
+            topographic_risk_score=topo_risk,
+            rain_level=rain_level,
+            tide_level=tide_level,
+            w_rain=w_rain,
+            w_tide=w_tide,
+            road_camber_delta_h_m=road_camber_delta_h_m,
+            measured_water_depth_m=measured_depth,
+        )
+
+    def route(
+        self,
+        origin_coords: Tuple[float, float],
+        dest_coords: Tuple[float, float],
+        rain_level: RainLevel = RainLevel.MEDIUM,
+        vehicle_type: VehicleType = VehicleType.SCOOTER,
+        tide_level: Optional[float] = None,
+        config: Optional[RoutingEngineConfig] = None,
+    ) -> ComputationResult:
+        """
+        [Nhiệm vụ Thứ Sáu - Tuần 2] Phương thức API nội bộ chuẩn hóa nhận đối tượng
+        RoutingEngineConfig và trả về ComputationResult (tuyến ngắn nhất & tuyến tránh ngập).
+
+        Input:
+            - origin_coords (Tuple[float, float]): Tọa độ GPS điểm đi (lat, lon).
+            - dest_coords (Tuple[float, float]): Tọa độ GPS điểm đến (lat, lon).
+            - rain_level (RainLevel): Cấp độ mưa (NONE, LIGHT, MEDIUM, HEAVY).
+            - vehicle_type (VehicleType): Loại phương tiện (SCOOTER, MOTORBIKE, CAR).
+            - tide_level (Optional[float]): Mực nước triều trạm Phú An (m).
+            - config (Optional[RoutingEngineConfig]): Cấu hình tham số định tuyến.
+        Output:
+            - ComputationResult: Kết quả lộ trình P_short, P_safe và thống kê đánh đổi rủi ro.
+        """
+        cfg = config or RoutingEngineConfig()
+        return self.compute_routes(
+            origin_coords=origin_coords,
+            dest_coords=dest_coords,
+            rain_level=rain_level,
+            vehicle_type=vehicle_type,
+            tide_level=tide_level,
+            enable_pruning=cfg.enable_pruning,
+            beta=cfg.beta,
+            max_detour_ratio=cfg.max_detour_ratio,
+        )
+
+
+def find_optimal_flood_aware_routes(
+    origin_coords: Tuple[float, float],
+    dest_coords: Tuple[float, float],
+    rain_level: RainLevel = RainLevel.MEDIUM,
+    vehicle_type: VehicleType = VehicleType.SCOOTER,
+    tide_level: Optional[float] = None,
+    config: Optional[RoutingEngineConfig] = None,
+    pathfinder: Optional[FloodAwarePathfinder] = None,
+) -> ComputationResult:
+    """
+    [Nhiệm vụ Thứ Sáu - Tuần 2] Hàm API nội bộ cấp cao (Clean Internal Routing API)
+    dành cho các module Orchestrator / UI / Benchmark gọi trực tiếp bằng 1 lời gọi hàm duy nhất.
+
+    Input:
+        - origin_coords (Tuple[float, float]): Tọa độ GPS điểm xuất phát (lat, lon).
+        - dest_coords (Tuple[float, float]): Tọa độ GPS điểm đích (lat, lon).
+        - rain_level (RainLevel): Cường độ mưa.
+        - vehicle_type (VehicleType): Loại phương tiện giao thông.
+        - tide_level (Optional[float]): Mực nước triều trạm Phú An (m).
+        - config (Optional[RoutingEngineConfig]): Đối tượng cấu hình tham số (beta, max_detour_ratio, w_rain, w_tide).
+        - pathfinder (Optional[FloodAwarePathfinder]): Thực thể FloodAwarePathfinder tái sử dụng (nếu có).
+    Output:
+        - ComputationResult: Đối tượng Pydantic chứa 2 lộ trình P_short, P_safe và dữ liệu kiểm toán.
+    """
+    engine = pathfinder if pathfinder is not None else FloodAwarePathfinder()
+    return engine.route(
+        origin_coords=origin_coords,
+        dest_coords=dest_coords,
+        rain_level=rain_level,
+        vehicle_type=vehicle_type,
+        tide_level=tide_level,
+        config=config,
+    )
+
+
+__all__ = [
+    "DEFAULT_W_RAIN",
+    "DEFAULT_W_TIDE",
+    "DEFAULT_ROAD_CAMBER_DELTA_H_M",
+    "RoutingEngineConfig",
+    "compute_flood_penalty_weight",
+    "compute_comprehensive_flood_risk",
+    "find_optimal_flood_aware_routes",
+    "FloodAwarePathfinder",
+]
