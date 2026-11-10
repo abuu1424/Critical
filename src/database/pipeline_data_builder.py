@@ -12,7 +12,6 @@ Quy trinh thuc hien:
 
 import os
 import sys
-import time
 import argparse
 import networkx as nx
 

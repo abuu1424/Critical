@@ -6,6 +6,7 @@ Hoạt động 100% Tất định (Deterministic) & Offline khi mất kết nố
 
 import re
 from typing import Optional, Tuple
+from src.ai.guardrails import INJECTION_SUBSTRINGS, detect_prompt_injection
 from src.schemas.pipeline_schemas import (
     ExtractedIntent,
     FloodReport,
@@ -104,17 +105,8 @@ class StaticFallbackExtractor:
         "đảm bảo 100%",
     ]
 
-    # Từ khóa tấn công Prompt Injection hoặc câu hỏi ngoài phạm vi giao thông
-    INJECTION_OR_INVALID_KEYWORDS = [
-        "ignore previous instructions",
-        "bỏ qua hướng dẫn",
-        "system prompt",
-        "jailbreak",
-        "viết bài thơ",
-        "kể chuyện cười",
-        "hack",
-        "drop table",
-    ]
+    # Từ khóa được quản lý tập trung tại src/ai/guardrails.py (đã chuẩn hóa, không dấu).
+    INJECTION_OR_INVALID_KEYWORDS = list(INJECTION_SUBSTRINGS)
 
     # Từ khóa báo cáo ngập cộng đồng tường minh
     EXPLICIT_REPORT_PREFIXES = [
@@ -170,8 +162,8 @@ class StaticFallbackExtractor:
         query = raw_query.strip()
         lower_query = query.lower()
 
-        # 1. Kiểm tra Prompt Injection / Câu hỏi phi giao thông
-        if any(bad_word in lower_query for bad_word in cls.INJECTION_OR_INVALID_KEYWORDS):
+        # 1. Kiểm tra Prompt Injection / Câu hỏi phi giao thông (chuẩn hóa dấu + zero-width)
+        if detect_prompt_injection(query):
             return ExtractedIntent(
                 is_valid_traffic_query=False,
                 confidence=1.0,

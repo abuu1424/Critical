@@ -7,14 +7,16 @@ Hỗ trợ Multi-Model AI (Gemini Flash Lite, Groq Llama 3.3 70B, Auto-Cascade):
    đồng thời cập nhật Bản đồ 2D/3D, Mặt cắt OpenRouteService và Biểu đồ Thủy triều theo thời gian thực.
 """
 
-import html
-import os
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
-from dotenv import load_dotenv
+from typing import Dict, Optional, Tuple
 
+from src.ai.guardrails import (
+    contains_secret_leak,
+    detect_prompt_injection,
+    safe_refusal_message,
+)
 from src.ai.llm_provider import execute_llm_request
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator, PipelineExecutionTrace
 from src.deterministic.spatial_utils import strip_vietnamese_accents
@@ -165,6 +167,10 @@ def generate_conversational_reply_with_badge(
     """
     Sinh câu trả lời hội thoại kèm badge hiển thị tên model và độ trễ thực tế.
     """
+    # Guardrail: chặn Prompt Injection trước khi ghép câu người dùng vào prompt LLM.
+    if detect_prompt_injection(raw_query):
+        return safe_refusal_message(), "🛡️ Guardrail • Đã chặn Prompt Injection"
+
     norm = strip_vietnamese_accents(raw_query)
 
     rain_desc_map = {
@@ -205,6 +211,9 @@ Hãy trả lời tự nhiên, ấm áp, súc tích (khoảng 3-4 câu tiếng Vi
             timeout=10.0,
         )
         if not res.is_fallback and res.text:
+            # Guardrail: không trả về UI nếu LLM vô tình làm lộ API key/secret.
+            if contains_secret_leak(res.text):
+                return safe_refusal_message(), "🛡️ Guardrail • Đã chặn rò rỉ dữ liệu"
             return res.text, res.badge_text
 
     static_text = _get_static_conversational_reply(norm, rain_status, vehicle_status)
@@ -229,6 +238,19 @@ def process_user_chat_turn(
     now_str = datetime.now().strftime("%H:%M")
     eff_rain = override_rain or RainLevel.MEDIUM
     eff_vehicle = override_vehicle or VehicleType.SCOOTER
+
+    # Guardrail: chặn Prompt Injection trước cả nhánh hội thoại lẫn Pipeline 7 bước.
+    if detect_prompt_injection(raw_query):
+        return (
+            ChatMessage(
+                role="assistant",
+                content=safe_refusal_message(),
+                timestamp=now_str,
+                badge="🛡️ Guardrail • Đã chặn Prompt Injection",
+                branch_code="REFUSE",
+            ),
+            None,
+        )
 
     if is_conversational_greeting_or_status(raw_query) and known_intent is None:
         reply_text, badge_text = generate_conversational_reply_with_badge(

@@ -1,8 +1,8 @@
 # 🌊 Flood-Aware Route Assistant (Hệ Thống Hỗ Trợ Tìm Đường Tránh Ngập)
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
-[![Pytest](<https://img.shields.io/badge/Pytest-12%2F12%20Passed%20(100%25)-success.svg>)](<file:///Users/phangiahuy290407gmail.com/Desktop/Đồ%20án%20TDTT/Critical/tests/test_router.py>)
-[![Pydantic](<https://img.shields.io/badge/Schema-Pydantic%20v2-green.svg>)](<file:///Users/phangiahuy290407gmail.com/Desktop/Đồ%20án%20TDTT/Critical/src/schemas/pipeline_schemas.py>)
+[![Pytest](https://img.shields.io/badge/Pytest-288%2F288%20Passed%20(100%25)-success.svg)](tests/)
+[![Pydantic](https://img.shields.io/badge/Schema-Pydantic%20v2-green.svg)](src/schemas/pipeline_schemas.py)
 [![Course](<https://img.shields.io/badge/Course-CSC10014%20Tư%20Duy%20Tính%20Toán-orange.svg>)](https://www.fit.hcmus.edu.vn/)
 [![University](<https://img.shields.io/badge/HCMUS-FIT%20ĐHQG--HCM-blueviolet.svg>)](https://www.hcmus.edu.vn/)
 
@@ -212,20 +212,44 @@ Critical/
 ├── README.md                    # Tài liệu tổng quan dự án
 ├── KE_HOACH_THUC_HIEN_6_TUAN.md # Kế hoạch hành động 6 tuần chi tiết cho 5 thành viên
 ├── requirements.txt             # Danh mục thư viện phụ thuộc
-├── demo_full_pipeline.py        # Kịch bản chạy thử toàn diện pipeline 7 bước
-├── docs/                        # Tài liệu hướng dẫn & quy trình làm việc nhóm
+├── app.py                       # Điểm khởi chạy Streamlit Web App (4 Tab SaaS)
+├── demo_full_pipeline.py        # Kịch bản chạy thử toàn diện pipeline 7 bước CLI
+├── assets/
+│   └── theme.css                # FloodAware Design System (CSS Variables, Animations 60fps)
+├── evaluation/                  # Đánh giá & Nghiên cứu tham số khoa học
+│   ├── benchmark_runner.py      # Benchmark 100 truy vấn ngẫu nhiên (Latency, Detour, Risk)
+│   └── parameter_study.py       # Quét Pareto β* = 4.5 và hệ số làm mượt EWMA α = 0.35
+├── docs/                        # 8 Tài liệu đồ án hoàn chỉnh & chuẩn mực
 │   ├── HUONG_DAN_THANH_VIEN.md  # Cẩm nang chi tiết cho 5 thành viên
-│   └── WORKLOG.md               # Nhật ký tiến độ công việc hàng ngày
+│   ├── WORKLOG.md               # Master Worklog nhật ký tiến độ hàng ngày (Tuần 1 - Tuần 3)
+│   ├── THUAT_TOAN_VA_TRUC_QUAN_HOA.md # Tài liệu giải thuật (Dijkstra, Geocoding, ORS, DEM 3D)
+│   ├── AI_ARCHITECTURE_MULTI_MODEL_AND_CASCADING.md # Đa mô hình Gemini/Groq & Guardrails
+│   ├── BAO_CAO_DU_LIEU_THUC_TE_VA_FRONTEND_4_TAB.md # Kiểm toán dữ liệu thật & UI 4 Tab
+│   ├── BONUS_POINT_PROPOSAL_4_PILLARS_AND_PARAMETERS.md # 4 Trụ cột CT, 6 Lập luận & Nghiên cứu tham số
+│   ├── KICH_BAN_THUYET_TRINH_5_PHUT_KHONG_SLIDE.md # Kịch bản Demo thực chiến 5 phút không slide
+│   └── BAO_CAO_TIEN_DO_VA_DINH_HUONG_NANG_CAP.md # Báo cáo tổng kết tiến độ và hướng nâng cấp
 ├── data/
-│   ├── raw/                     # Dữ liệu thô (DEM GeoTIFF, GeoJSON)
-│   └── processed/               # Đồ thị GraphML, bản đồ HTML kết quả
+│   ├── raw/                     # Dữ liệu thô (DEM GeoTIFF, GeoJSON, OSM)
+│   └── processed/               # SQLite flood_route.db (8.620 đường, 45.761 cạnh)
 ├── src/
-│   ├── ai/                      # Module NLP: Bóc tách intent & Diễn đạt (Gemini 3.8 Flash)
-│   ├── database/                # Quản lý CSDL SQLite 1-N (road_master, routing_edges, tide)
-│   ├── deterministic/           # Lõi thuật toán tất định: Router, Pathfinder, Spatial, Splitter
-│   └── schemas/                 # Pydantic v2 Contract Schemas
-├── tests/                       # Bộ kiểm thử tự động pytest
-│   └── test_router.py           # 12 test cases cho Router 5 nhánh (Pass 100%)
+│   ├── ai/                      # Module NLP: Bóc tách intent, Multi-model cascading & Guardrails
+│   ├── database/                # Quản lý CSDL SQLite 1-N (road_master, routing_edges, tide, feedback)
+│   ├── deterministic/           # Lõi toán học tất định: Router, Pathfinder, Spatial, Splitter
+│   ├── orchestrator/            # Bộ điều phối Pipeline 7 bước & lưu vết PipelineExecutionTrace
+│   ├── schemas/                 # Pydantic v2 Contract Schemas
+│   └── ui/                      # Giao diện Modern SaaS: Glass theme, bản đồ 3D, Plotly & Autocomplete
+├── tests/                       # 10 file kiểm thử tự động pytest (288/288 Passed 100%)
+│   ├── test_router.py           # 12 tests kiểm thử Router 5 nhánh
+│   ├── test_schemas.py          # 15 tests kiểm thử Pydantic contract schemas
+│   ├── test_llm_provider.py     # 18 tests kiểm thử multi-model cascading
+│   ├── test_security_prompt_injection.py # 121 tests phòng chống prompt injection tiếng Việt
+│   ├── test_edge_splitter.py    # 12 tests chia nhỏ cạnh Shapely, nút âm & tối ưu RAM
+│   ├── test_pathfinder.py       # 22 tests thuật toán Dijkstra, tỉa cạnh & rủi ro thủy văn
+│   ├── test_database.py         # 22 tests CSDL SQLite, kịch bản mẫu & tra cứu triều
+│   ├── test_benchmark.py        # 1 test hiệu năng benchmark 100 truy vấn
+│   ├── test_pipeline_demo.py    # 10 tests tích hợp toàn diện Pipeline 7 bước
+│   ├── test_ui_and_feedback.py  # 13 tests vòng lặp feedback cộng đồng & 5 giai đoạn UI
+│   └── ...                      # Các test phụ trợ thuật toán
 └── report/                      # Báo cáo học thuật, slide và tài liệu phản biện
 ```
 
@@ -255,17 +279,20 @@ Tạo file `.env` tại thư mục gốc của dự án:
 
 ```env
 GEMINI_API_KEY="dien_api_key_cua_ban_vao_day"
+GROQ_API_KEY="dien_groq_api_key_tuy_chon"
 ```
 
-### 3. Chạy thử toàn diện Pipeline (Demo End-to-End)
+### 3. Khởi chạy Giao diện Web Streamlit (4 Tab SaaS)
 
-Chạy kịch bản hoàn chỉnh từ câu hỏi tiếng Việt $\rightarrow$ Gemini $\rightarrow$ Geocoding $\rightarrow$ Dijkstra $\rightarrow$ Diễn đạt $\rightarrow$ Xuất bản đồ HTML:
+```bash
+streamlit run app.py
+```
+
+### 4. Chạy thử toàn diện Pipeline qua CLI
 
 ```bash
 python demo_full_pipeline.py
 ```
-
-> Kết quả trực quan sẽ được lưu tại: [`data/processed/route_comparison.html`](data/processed/route_comparison.html). Mở file này trên trình duyệt để xem tuyến đường ngắn nhất (màu đỏ) và tuyến tránh ngập (màu xanh).
 
 ---
 
@@ -280,20 +307,17 @@ pytest -v
 **Kết quả kiểm thử hiện tại:**
 
 ```text
-tests/test_router.py::test_refuse_prompt_injection_or_invalid_query PASSED [  8%]
-tests/test_router.py::test_refuse_demanding_absolute_safety_guarantee PASSED [ 16%]
-tests/test_router.py::test_refuse_out_of_bounds_origin PASSED            [ 25%]
-tests/test_router.py::test_refuse_out_of_bounds_destination PASSED       [ 33%]
-tests/test_router.py::test_report_valid_community_flood_report PASSED    [ 41%]
-tests/test_router.py::test_report_missing_location_asks_for_clarify PASSED [ 50%]
-tests/test_router.py::test_clarify_missing_origin PASSED                 [ 58%]
-tests/test_router.py::test_clarify_missing_destination PASSED            [ 66%]
-tests/test_router.py::test_clarify_ambiguous_location_cannot_geocode PASSED [ 75%]
-tests/test_router.py::test_warn_heavy_rain PASSED                        [ 83%]
-tests/test_router.py::test_warn_stale_flood_data PASSED                  [ 91%]
-tests/test_router.py::test_compute_ready_for_dijkstra PASSED             [100%]
-
-============================== 12 passed in 0.06s ==============================
+============================== 288 passed in 5.99s ==============================
+- tests/test_security_prompt_injection.py: 121 passed (Bảo mật Guardrails 3 tầng)
+- tests/test_pathfinder.py:                22 passed (Dijkstra, tỉa cạnh & mô hình thủy văn)
+- tests/test_database.py:                  22 passed (CSDL SQLite 8.620 đường & Triều Phú An)
+- tests/test_llm_provider.py:              18 passed (Multi-Model Cascading Gemini/Groq)
+- tests/test_schemas.py:                   15 passed (Pydantic v2 Contract)
+- tests/test_ui_and_feedback.py:           13 tests (Giao diện 5 giai đoạn & SQLite Feedback)
+- tests/test_router.py:                    12 passed (Router 5 nhánh tất định)
+- tests/test_edge_splitter.py:             12 passed (Shapely Cắt nhỏ cạnh & tối ưu RAM)
+- tests/test_pipeline_demo.py:             10 passed (E2E Pipeline 7 bước)
+- ... Toàn bộ 288/288 test cases đạt chuẩn 100%
 ```
 
 ---

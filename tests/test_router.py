@@ -5,7 +5,7 @@ Tac gia: Phan Gia Huy (Team Leader & Backend)
 """
 
 import pytest
-from src.deterministic.router import DeterministicRouter, ALLOWED_BOUNDING_BOX
+from src.deterministic.router import DeterministicRouter
 from src.schemas.pipeline_schemas import (
     ExtractedIntent, 
     RouteBranch, 

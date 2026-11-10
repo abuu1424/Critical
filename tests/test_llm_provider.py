@@ -3,16 +3,12 @@ tests/test_llm_provider.py
 Kiểm thử bộ điều phối Multi-Model AI (Gemini, Groq, Auto-Cascade & Fallback).
 """
 
-from unittest.mock import patch
-import pytest
-
 from src.ai.llm_provider import (
     SUPPORTED_MODELS,
     execute_llm_request,
     format_badge,
 )
 from src.ui.chat_assistant import (
-    generate_conversational_reply_with_badge,
     process_user_chat_turn,
 )
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
