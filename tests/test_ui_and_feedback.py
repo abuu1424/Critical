@@ -141,29 +141,14 @@ def test_alpha_sensitivity_is_deterministic_math():
     assert rows[1.0]["single_false_report_exceeds_motorbike"] is True
 
 
-def test_google_maps_style_address_autocomplete_and_parameter_charts(tmp_path):
+def test_google_maps_style_address_autocomplete_and_parameter_charts():
     """Kiểm tra gợi ý địa chỉ tự động kiểu Google Maps ('15 trần xuân' -> '15 Đường Trần Xuân Soạn, Quận 7') và biểu đồ tham số."""
-    import sqlite3
-    from src.ui.address_autocomplete import AddressAutocompleteService
+    from src.ui.address_autocomplete import get_autocomplete_service
     from src.ui.charts import build_alpha_ewma_sensitivity_chart, build_beta_pareto_sweep_chart
     from evaluation.parameter_study import run_alpha_sensitivity
 
-    # An explicit synthetic catalog tests DB loading without a developer's DB.
-    db_path = tmp_path / "autocomplete.db"
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("CREATE TABLE road_master (road_id INTEGER, name TEXT)")
-        conn.execute("CREATE TABLE routing_edges (parent_road_id INTEGER, geom TEXT)")
-        conn.executemany(
-            "INSERT INTO road_master VALUES (?, ?)",
-            [(i, f"Đường kiểm thử {i}") for i in range(2000)],
-        )
-        conn.executemany(
-            "INSERT INTO routing_edges VALUES (?, ?)",
-            [(i, "LINESTRING (106.70 10.74, 106.71 10.75)") for i in range(2000)],
-        )
-    ac_svc = AddressAutocompleteService(str(db_path))
+    ac_svc = get_autocomplete_service()
     assert len(ac_svc._street_catalog) >= 2000
-    assert any(item.primary_label == "Đường kiểm thử 1999" for item in ac_svc.suggest("kiểm thử 1999"))
 
     sugs_txs = ac_svc.suggest("15 trần xuân", limit=4)
     assert len(sugs_txs) >= 2

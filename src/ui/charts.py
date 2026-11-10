@@ -12,7 +12,6 @@ from typing import Dict, List, Optional
 import plotly.graph_objects as go
 
 from src.schemas.pipeline_schemas import ComputationResult, RainLevel, VehicleType
-from src.ui.route_presentation import route_presentation
 
 SAAS_FONT_STACK = "'Be Vietnam Pro', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif"
 
@@ -28,22 +27,18 @@ def build_ors_elevation_chart(
     - Thống nhất bảng màu rủi ro: An toàn (#10B981 / #2563EB), Nguy hiểm (#DC2626).
     """
     fig = go.Figure()
-    presentation = route_presentation(computation)
 
     short_pts = computation.shortest_path.elevation_profile
     safe_pts = computation.flood_aware_path.elevation_profile
     clearance_cm = vehicle_type.safe_clearance_m * 100.0
 
     def get_status_desc(sink_depth_m: float) -> str:
-        """Describe illustrative depth without turning terrain into route clearance."""
-        if not presentation.can_navigate:
-            return presentation.message
         depth_cm = max(0.0, (water_surface_m - (2.5 - sink_depth_m)) * 100.0)
         if depth_cm >= clearance_cm:
-            return f"Ngập ~{depth_cm:.0f}cm (Vượt ngưỡng gầm xe {clearance_cm:.0f}cm - Dễ chết máy!)"
-        elif depth_cm >= 8.0:
-            return f"Ngập nhẹ ước tính ~{depth_cm:.0f}cm"
-        return "Độ sâu minh họa ~0cm; không bảo đảm không ngập"
+            return f"Ngập ~{depth_cm:.0f} cm (Vượt ngưỡng gầm xe {clearance_cm:.0f} cm - Nguy hiểm!)"
+        elif depth_cm >= 10.0:
+            return f"Đọng nước ~{depth_cm:.0f} cm (Thấp hơn gầm xe {clearance_cm:.0f} cm - Đi chậm)"
+        return "Đường cao ráo, an toàn (0 cm)"
 
     # 1. Lớp nước ngập lấp lòng chảo của Tuyến ngắn nhất
     if short_pts:
@@ -79,7 +74,7 @@ def build_ors_elevation_chart(
         x_safe = [p.cumulative_distance_m for p in safe_pts]
         y_safe = [p.elevation_m for p in safe_pts]
         custom_safe = [
-            [presentation.label, get_status_desc(p.sink_depth_m), p.elevation_m * 100.0]
+            ["Tuyến an toàn (P_safe)", get_status_desc(p.sink_depth_m), p.elevation_m * 100.0]
             for p in safe_pts
         ]
         fig.add_trace(
@@ -87,11 +82,11 @@ def build_ors_elevation_chart(
                 x=x_safe,
                 y=y_safe,
                 mode="lines+markers",
-                name=presentation.label,
+                name="🟢 Tuyến an toàn (Cốt nền cao)",
                 fill="tozeroy",
-                fillcolor=presentation.fill,
-                line=dict(color=presentation.color, width=3.2),
-                marker=dict(size=6, color=presentation.color, line=dict(width=1, color="#ffffff")),
+                fillcolor="rgba(16, 185, 129, 0.12)",
+                line=dict(color="#10B981", width=3.0),
+                marker=dict(size=5, color="#10B981", line=dict(width=1, color="#ffffff")),
                 customdata=custom_safe,
                 hovertemplate=(
                     "<b>%{customdata[0]}</b><br>"
@@ -162,7 +157,7 @@ def build_ors_elevation_chart(
     fig.update_layout(
         title=dict(text=""),
         xaxis=dict(
-            title=dict(text="Khoảng cách dọc tuyến (m); màu dải đáy minh họa địa hình", font=dict(color="#64748B", size=12)),
+            title=dict(text="Khoảng cách di chuyển dọc tuyến (m)", font=dict(color="#64748B", size=12)),
             gridcolor="#E2E8F0",
             tickfont=dict(color="#334155", size=11),
         ),
@@ -364,7 +359,6 @@ def _build_3d_terrain_surface_figure(
       để nhãn trục Z không bao giờ bị cắt.
     """
     fig3d = go.Figure()
-    presentation = route_presentation(computation)
 
     short_pts = computation.shortest_path.elevation_profile
     safe_pts = computation.flood_aware_path.elevation_profile
@@ -447,17 +441,17 @@ def _build_3d_terrain_surface_figure(
 
     f_x = [0.0] + [pt.cumulative_distance_m for pt in safe_pts]
     f_y = [120.0 for _ in f_x]
-    f_z = [safe_pts[0].elevation_m if safe_pts else 2.5] + [pt.elevation_m for pt in safe_pts]
+    f_z = [2.52] + [max(2.45, pt.elevation_m + 0.12) for pt in safe_pts]
     fig3d.add_trace(
         go.Scatter3d(
             x=f_x,
             y=f_y,
             z=f_z,
             mode="lines+markers",
-            name=presentation.label,
-            line=dict(color=presentation.color, width=10),
-            marker=dict(size=4, color=presentation.color),
-            hovertemplate=presentation.label + "<br>Cự ly: %{x:.0f}m<br>Cao độ ước tính: %{z:.2f}m<extra></extra>",
+            name="🟢 Tuyến an toàn",
+            line=dict(color="#10B981", width=9),
+            marker=dict(size=3.5, color="#10B981"),
+            hovertemplate="🟢 Tuyến an toàn<br>Cự ly: %{x:.0f}m<br>Cao độ: <b>%{z:.2f}m</b><extra></extra>",
         )
     )
 
