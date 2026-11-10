@@ -1,0 +1,1897 @@
+/* ============================================================================
+   assets/theme.css
+   FloodAware Design System — Modern GIS SaaS / Smart City Platform
+   Giai đoạn 1: Hệ thống Biến CSS (:root), Dark Mode Override, Typography (≥12px)
+   và các Class tái sử dụng (.card, .chip, .btn-primary, .btn-ghost, .stat-card,
+   .badge-risk-{safe|low|mid|high}).
+   ============================================================================ */
+
+@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap');
+
+:root {
+    /* 1. Màu chủ đạo (Brand Teal & Accent) */
+    --primary: #0F766E;
+    --primary-hover: #115E59;
+    --primary-soft: #CCFBF1;
+    --primary-light: #F0FDFA;
+    --accent: #0EA5E9;
+
+    /* 2. Màu trạng thái rủi ro thống nhất toàn ứng dụng (Bản đồ, Biểu đồ, Thẻ) */
+    --risk-safe: #2563EB;
+    --risk-safe-bg: #EFF6FF;
+    --risk-safe-border: #BFDBFE;
+
+    --risk-low: #EAB308;
+    --risk-low-bg: #FEFCE8;
+    --risk-low-border: #FEF08A;
+
+    --risk-mid: #F97316;
+    --risk-mid-bg: #FFF7ED;
+    --risk-mid-border: #FED7AA;
+
+    --risk-high: #DC2626;
+    --risk-high-bg: #FEF2F2;
+    --risk-high-border: #FECACA;
+
+    /* Tương thích ngược với các biến ngữ nghĩa hiện hữu */
+    --safe: #10B981;
+    --safe-bg: #ECFDF5;
+    --safe-border: #A7F3D0;
+    --warning: #F97316;
+    --danger: #DC2626;
+    --danger-bg: #FEF2F2;
+    --danger-border: #FECACA;
+    --info: #2563EB;
+
+    /* 3. Màu nền, Bề mặt, Chữ & Viền */
+    --bg-main: #F4F7FA;
+    --surface: #FFFFFF;
+    --surface-subtle: #F8FAFC;
+    --heading: #0F172A;
+    --body-text: #334155;
+    --muted-text: #64748B;
+    --border-color: #E2E8F0;
+
+    /* 4. Bo góc chuẩn (Border Radius) */
+    --radius-card: 12px;
+    --radius-input: 10px;
+    --radius-chip: 999px;
+
+    /* 5. Bóng đổ 2 lớp siêu nhẹ (Two-layer Subtle Elevation) */
+    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 16px rgba(15, 23, 42, 0.06);
+    --shadow-card-hover: 0 4px 8px rgba(15, 23, 42, 0.08), 0 10px 24px rgba(15, 23, 42, 0.09);
+
+    /* 6. Thang khoảng cách chuẩn (Spacing Scale: 4/8/12/16/24/32px) */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 24px;
+    --space-6: 32px;
+
+    /* 7. Typography (Be Vietnam Pro + Inter, tối thiểu 13px nội dung, 12px ghi chú) */
+    --font-sans: 'Be Vietnam Pro', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --fs-note: 12px;
+    --fs-body: 13.5px;
+    --fs-subtitle: 15px;
+    --fs-title: 17px;
+    --fs-kpi: 22px;
+
+    /* 8. Animation Tokens (Giai đoạn 2: 60fps transform & opacity only) */
+    --ease-smooth: cubic-bezier(.22, .61, .36, 1);
+    --dur-hover: 150ms;
+    --dur-toggle: 250ms;
+    --dur-enter: 400ms;
+}
+
+/* Đảm bảo giao diện luôn giữ nhận diện Light SaaS chuẩn: Nền #F4F7FA, Thẻ #FFFFFF, Chữ #0F172A */
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg-main: #F4F7FA;
+        --surface: #FFFFFF;
+        --surface-subtle: #F8FAFC;
+        --heading: #0F172A;
+        --body-text: #334155;
+        --muted-text: #64748B;
+        --border-color: #E2E8F0;
+        --primary: #0F766E;
+        --primary-light: #F0FDFA;
+        --primary-soft: #CCFBF1;
+        --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+}
+
+/* ============================================================================
+   1. TỔNG THỂ KHUNG ỨNG DỤNG & TYPOGRAPHY (CỠ CHỮ ≥ 12PX TUYỆT ĐỐI)
+   ============================================================================ */
+.stApp,
+[data-testid="stAppViewContainer"],
+[data-testid="stMain"] {
+    background-color: var(--bg-main) !important;
+    color: var(--heading) !important;
+    font-family: var(--font-sans) !important;
+    font-size: var(--fs-body) !important;
+}
+
+.block-container {
+    padding-top: var(--space-3) !important;
+    padding-bottom: var(--space-5) !important;
+    padding-left: var(--space-4) !important;
+    padding-right: var(--space-4) !important;
+    max-width: 1600px !important;
+}
+
+header[data-testid="stHeader"] {
+    height: 0px !important;
+    min-height: 0px !important;
+    background: transparent !important;
+    visibility: hidden !important;
+}
+
+.stApp h1,
+.stApp h2,
+.stApp h3,
+.stApp h4,
+.stApp h5,
+.stApp h6 {
+    color: var(--heading) !important;
+    font-family: var(--font-sans) !important;
+    letter-spacing: -0.01em;
+}
+
+div[data-testid="stMarkdownContainer"] p,
+div[data-testid="stMarkdownContainer"] li,
+div[data-testid="stWidgetLabel"] p,
+div[data-testid="stWidgetLabel"] label,
+div[data-testid="stExpander"] summary p {
+    color: var(--heading) !important;
+    font-family: var(--font-sans) !important;
+    font-size: var(--fs-body) !important;
+}
+
+div[data-testid="stCaptionContainer"] p {
+    color: var(--muted-text) !important;
+    font-size: var(--fs-note) !important;
+    line-height: 1.45 !important;
+}
+
+/* Bảo vệ biểu tượng Material Icons của Streamlit */
+[data-testid="stIconMaterial"],
+.material-symbols-rounded,
+.material-symbols-outlined,
+.material-icons,
+[data-testid="stExpanderToggleIcon"],
+div[data-testid="stExpander"] summary [data-testid="stIconMaterial"],
+div[data-testid="stExpander"] summary>span:first-child {
+    font-family: 'Material Symbols Rounded', 'Material Symbols Outlined', 'Material Icons' !important;
+    font-weight: normal !important;
+    font-style: normal !important;
+    font-size: 1.25rem !important;
+    line-height: 1 !important;
+    letter-spacing: normal !important;
+    text-transform: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    white-space: nowrap !important;
+    direction: ltr !important;
+    font-feature-settings: 'liga' 1 !important;
+    -webkit-font-feature-settings: 'liga' 1 !important;
+    -webkit-font-smoothing: antialiased !important;
+    color: var(--heading) !important;
+}
+
+/* ============================================================================
+   2. CÁC CLASS TÁI SỬ DỤNG CHUẨN DESIGN SYSTEM
+   (.card, .chip, .btn-primary, .btn-ghost, .stat-card, .badge-risk-{safe|low|mid|high})
+   ============================================================================ */
+
+/* 2.1. .card & Streamlit Bordered Container (Hover nâng nhẹ -2px + tăng bóng đổ 150ms) */
+.card,
+div[data-testid="stVerticalBlockBorderWrapper"] {
+    background-color: var(--surface) !important;
+    border: 1px solid var(--border-color) !important;
+    border-radius: var(--radius-card) !important;
+    box-shadow: var(--shadow-card) !important;
+    padding: var(--space-4) !important;
+    margin-bottom: var(--space-3) !important;
+    transition: transform var(--dur-hover) var(--ease-smooth), opacity var(--dur-hover) var(--ease-smooth), box-shadow var(--dur-hover) var(--ease-smooth) !important;
+    will-change: transform;
+}
+
+.card:hover,
+div[data-testid="stVerticalBlockBorderWrapper"]:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-card-hover) !important;
+}
+
+/* 2.2. .chip (Pill Chip đa năng) */
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: var(--radius-chip);
+    font-size: var(--fs-note);
+    font-weight: 600;
+    color: var(--heading);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    white-space: nowrap;
+    line-height: 1.3;
+    transition: transform var(--dur-hover) var(--ease-smooth), opacity var(--dur-hover) var(--ease-smooth);
+}
+
+.chip.active,
+.chip-primary {
+    color: var(--primary);
+    background: var(--primary-light);
+    border-color: var(--primary-soft);
+}
+
+/* 2.3. .btn-primary & .btn-ghost (Hover sáng nhẹ 150ms, Active scale(.98)) */
+.btn-primary,
+.stButton>button[kind="primary"] {
+    background: var(--primary) !important;
+    border: 1px solid var(--primary) !important;
+    border-radius: var(--radius-input) !important;
+    color: #FFFFFF !important;
+    font-weight: 600 !important;
+    font-size: 14px !important;
+    min-height: 40px !important;
+    padding: var(--space-2) var(--space-4) !important;
+    box-shadow: 0 2px 6px rgba(15, 118, 110, 0.22) !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    cursor: pointer !important;
+    transition: transform var(--dur-hover) var(--ease-smooth), opacity var(--dur-hover) var(--ease-smooth) !important;
+}
+
+.btn-primary:hover,
+.stButton>button[kind="primary"]:hover {
+    background: var(--primary-hover) !important;
+    border-color: var(--primary-hover) !important;
+    color: #FFFFFF !important;
+    transform: translateY(-1px);
+}
+
+.btn-primary:active,
+.stButton>button[kind="primary"]:active {
+    transform: scale(0.98) !important;
+}
+
+.stButton>button[kind="primary"] p,
+.stButton>button[kind="primary"] span {
+    color: #FFFFFF !important;
+}
+
+.btn-ghost,
+.stButton>button:not([kind="primary"]) {
+    border-radius: var(--radius-input) !important;
+    border: 1px solid var(--border-color) !important;
+    background: var(--surface) !important;
+    color: var(--heading) !important;
+    font-weight: 600 !important;
+    font-size: 13px !important;
+    min-height: 40px !important;
+    padding: var(--space-2) var(--space-3) !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    line-height: 1.25 !important;
+    transition: transform var(--dur-hover) var(--ease-smooth), opacity var(--dur-hover) var(--ease-smooth) !important;
+}
+
+.btn-ghost:hover,
+.stButton>button:not([kind="primary"]):hover {
+    border-color: var(--primary) !important;
+    color: var(--primary) !important;
+    background: var(--primary-light) !important;
+    transform: translateY(-1px);
+}
+
+.btn-ghost:active,
+.stButton>button:not([kind="primary"]):active {
+    transform: scale(0.98) !important;
+}
+
+.stButton>button:not([kind="primary"]) p,
+.stButton>button:not([kind="primary"]) span {
+    color: var(--heading) !important;
+    margin: 0 !important;
+    line-height: 1.25 !important;
+}
+
+.stButton>button:not([kind="primary"]):hover p,
+.stButton>button:not([kind="primary"]):hover span {
+    color: var(--primary) !important;
+}
+
+/* 2.4. .stat-card (Thẻ chỉ số KPI chuẩn hóa) */
+.stat-card,
+.saas-kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-card);
+    padding: var(--space-4);
+    box-shadow: var(--shadow-card);
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.stat-card-label,
+.saas-kpi-label {
+    font-size: var(--fs-note);
+    font-weight: 600;
+    color: var(--muted-text);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    margin-bottom: var(--space-1);
+}
+
+.stat-card-value,
+.saas-kpi-value {
+    font-size: var(--fs-kpi);
+    font-weight: 700;
+    color: var(--heading);
+    line-height: 1.25;
+}
+
+.stat-card-sub,
+.saas-kpi-sub {
+    font-size: var(--fs-note);
+    color: var(--muted-text);
+    margin-top: var(--space-1);
+}
+
+/* 2.5. .badge-risk-{safe|low|mid|high} (4 mức rủi ro chuẩn toàn app) */
+.badge-risk-safe,
+.badge-risk-low,
+.badge-risk-mid,
+.badge-risk-high {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--radius-chip);
+    font-size: var(--fs-note);
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+}
+
+.badge-risk-safe {
+    color: #1D4ED8;
+    background: var(--risk-safe-bg);
+    border: 1px solid var(--risk-safe-border);
+}
+
+.badge-risk-low {
+    color: #A16207;
+    background: var(--risk-low-bg);
+    border: 1px solid var(--risk-low-border);
+}
+
+.badge-risk-mid {
+    color: #C2410C;
+    background: var(--risk-mid-bg);
+    border: 1px solid var(--risk-mid-border);
+}
+
+.badge-risk-high {
+    color: #B91C1C;
+    background: var(--risk-high-bg);
+    border: 1px solid var(--risk-high-border);
+}
+
+/* ============================================================================
+   3. STREAMLIT CONTROLS (RADIO PILLS, CHECKBOXES, INPUTS, EXPANDERS)
+   ============================================================================ */
+div[role="radiogroup"] {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: var(--space-2) !important;
+    background: #EEF2F6 !important;
+    padding: 4px !important;
+    border-radius: var(--radius-input) !important;
+    border: 1px solid var(--border-color) !important;
+}
+
+div[role="radiogroup"]>label {
+    background: var(--surface) !important;
+    border: 1px solid var(--border-color) !important;
+    border-radius: var(--radius-chip) !important;
+    padding: 8px 16px !important;
+    min-height: 40px !important;
+    margin: 0 !important;
+    cursor: pointer !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+}
+
+div[role="radiogroup"]>label:hover {
+    border-color: var(--primary) !important;
+    background: var(--primary-light) !important;
+}
+
+div[role="radiogroup"]>label p,
+div[role="radiogroup"]>label span,
+div[role="radiogroup"]>label div {
+    color: var(--heading) !important;
+    font-weight: 600 !important;
+    font-size: 13px !important;
+}
+
+div[role="radiogroup"]>label:has(input:checked) {
+    background: var(--primary) !important;
+    border-color: var(--primary) !important;
+    box-shadow: 0 1px 3px rgba(15, 118, 110, 0.25) !important;
+}
+
+div[role="radiogroup"]>label:has(input:checked) p,
+div[role="radiogroup"]>label:has(input:checked) span,
+div[role="radiogroup"]>label:has(input:checked) div {
+    color: #FFFFFF !important;
+    font-weight: 700 !important;
+}
+
+div[role="radiogroup"]>label>div:first-child {
+    display: none !important;
+}
+
+div[data-testid="stCheckbox"] {
+    background: var(--surface-subtle) !important;
+    border: 1px solid var(--border-color) !important;
+    border-radius: 8px !important;
+    padding: 6px 10px !important;
+}
+
+div[data-testid="stCheckbox"] label,
+div[data-testid="stCheckbox"] label p,
+div[data-testid="stCheckbox"] label span {
+    color: var(--heading) !important;
+    font-weight: 600 !important;
+    font-size: 13px !important;
+}
+
+div[data-testid="stCheckbox"]:has(input:checked) {
+    background: var(--primary-light) !important;
+    border-color: var(--primary-soft) !important;
+}
+
+div[data-testid="stCheckbox"]:has(input:checked) label p {
+    color: var(--primary) !important;
+    font-weight: 700 !important;
+}
+
+.stTextInput>label,
+.stSelectbox>label {
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    color: var(--heading) !important;
+    margin-bottom: var(--space-1) !important;
+}
+
+div[data-baseweb="input"]>div,
+div[data-baseweb="select"]>div {
+    background-color: var(--surface) !important;
+    border: 1px solid #CBD5E1 !important;
+    border-radius: var(--radius-input) !important;
+    color: var(--heading) !important;
+    font-size: 13.5px !important;
+    min-height: 40px !important;
+    box-shadow: none !important;
+}
+
+div[data-baseweb="select"] span,
+div[data-baseweb="select"] div {
+    color: var(--heading) !important;
+}
+
+div[data-baseweb="input"]>div:focus-within,
+div[data-baseweb="select"]>div:focus-within {
+    border-color: var(--primary) !important;
+    box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.16) !important;
+}
+
+input,
+textarea {
+    color: var(--heading) !important;
+    background-color: transparent !important;
+}
+
+input::placeholder,
+textarea::placeholder {
+    color: #94A3B8 !important;
+}
+
+div[data-testid="stExpander"] {
+    background: var(--surface) !important;
+    border: 1px solid var(--border-color) !important;
+    border-radius: var(--radius-card) !important;
+    margin-bottom: var(--space-2) !important;
+    overflow: hidden !important;
+}
+
+div[data-testid="stExpander"] summary {
+    padding: var(--space-2) var(--space-3) !important;
+    cursor: pointer !important;
+}
+
+div[data-testid="stExpander"] summary p {
+    color: var(--heading) !important;
+    font-weight: 600 !important;
+    font-size: 13px !important;
+    margin: 0 !important;
+}
+
+div[data-testid="stChatInput"],
+div[data-testid="stChatInput"]>div {
+    background: var(--surface-subtle) !important;
+    border: 1px solid #CBD5E1 !important;
+    border-radius: var(--radius-input) !important;
+    color: var(--heading) !important;
+}
+
+/* ============================================================================
+   4. HEADER, ROUTE CARDS, AI PANEL, LEGEND & PIPELINE STEPPER
+   ============================================================================ */
+div[data-testid="stElementContainer"]:has(.fa-header),
+div.element-container:has(.fa-header) {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+}
+
+.fa-header {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: #FFFFFF !important;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid #E2E8F0 !important;
+    border-radius: var(--radius-card);
+    padding: var(--space-2) var(--space-4);
+    margin-bottom: var(--space-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: nowrap;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 16px rgba(15, 23, 42, 0.04) !important;
+    min-height: 54px;
+}
+
+.fa-brand-group {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    flex-wrap: nowrap;
+    min-width: 0;
+}
+
+.fa-logo-box {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-input);
+    background: linear-gradient(135deg, #0F766E 0%, #14B8A6 100%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #FFFFFF;
+    font-size: 17px;
+    font-weight: 700;
+    flex-shrink: 0;
+    box-shadow: 0 2px 6px rgba(15, 118, 110, 0.25);
+}
+
+.fa-brand-name {
+    font-size: 20px !important;
+    font-weight: 800 !important;
+    color: #0F766E !important;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    white-space: nowrap;
+}
+
+.fa-brand-divider {
+    width: 1px;
+    height: 20px;
+    background: #CBD5E1 !important;
+    flex-shrink: 0;
+}
+
+.fa-brand-subtitle {
+    font-size: 13.5px !important;
+    font-weight: 600 !important;
+    color: #334155 !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.fa-location-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--heading);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    padding: 5px 12px;
+    border-radius: var(--radius-chip);
+}
+
+.fa-header-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+}
+
+.fa-header-chip {
+    white-space: nowrap;
+}
+
+.fa-nav-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: var(--radius-chip);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--body-text);
+    background: transparent;
+    border: 1px solid transparent;
+}
+
+.fa-nav-item.active {
+    color: var(--primary);
+    background: var(--primary-light);
+    border-color: var(--primary-soft);
+}
+
+.fa-weather-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: var(--radius-chip);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--heading);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+}
+
+.saas-section-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--heading);
+    margin: 0 0 4px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.saas-section-subtitle {
+    font-size: 12.5px;
+    color: var(--muted-text);
+    margin-bottom: var(--space-3);
+}
+
+/* Route Cards */
+.route-result-card {
+    border-radius: var(--radius-card);
+    padding: var(--space-3) var(--space-4);
+    margin-bottom: var(--space-3);
+    position: relative;
+}
+
+.route-result-card.shortest {
+    background: var(--surface);
+    border: 1px solid var(--risk-high-border);
+    border-left: 4px solid var(--risk-high);
+}
+
+.route-result-card.shortest.selected {
+    background: var(--risk-high-bg);
+    border: 1.5px solid var(--risk-high);
+    border-left: 5px solid var(--risk-high);
+}
+
+.route-result-card.safe {
+    background: #F0FDF4;
+    border: 1.5px solid var(--safe);
+    border-left: 5px solid var(--safe);
+}
+
+.route-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+}
+
+.route-card-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13.5px;
+    font-weight: 700;
+}
+
+.route-recommend-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--primary);
+    color: #FFFFFF;
+    font-size: var(--fs-note);
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: var(--radius-chip);
+    margin-left: 4px;
+}
+
+.route-time-meta {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--body-text);
+}
+
+.route-distance-big {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--heading);
+    line-height: 1.2;
+    margin-bottom: 6px;
+}
+
+.route-badge-danger {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--risk-high-bg);
+    color: var(--risk-high);
+    border: 1px solid var(--risk-high-border);
+    font-size: var(--fs-note);
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: var(--radius-chip);
+    margin-bottom: 6px;
+}
+
+.route-badge-safe {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--safe-bg);
+    color: #047857;
+    border: 1px solid var(--safe-border);
+    font-size: var(--fs-note);
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: var(--radius-chip);
+    margin-bottom: 6px;
+}
+
+.route-meta-detail {
+    font-size: 12.5px;
+    color: var(--body-text);
+    line-height: 1.45;
+}
+
+.route-detour-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--body-text);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: var(--space-2) var(--space-3);
+    margin-top: 4px;
+    margin-bottom: var(--space-2);
+}
+
+/* AI Chat Panel */
+.ai-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: var(--space-2);
+    margin-bottom: var(--space-2);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.ai-title-left {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--heading);
+}
+
+.ai-icon-badge {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: var(--primary);
+    color: #FFFFFF;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+}
+
+.ai-model-tag,
+.chat-badge-pill {
+    font-size: var(--fs-note);
+    font-weight: 600;
+    color: var(--primary);
+    background: var(--primary-light);
+    border: 1px solid var(--primary-soft);
+    padding: 2px 10px;
+    border-radius: var(--radius-chip);
+    display: inline-block;
+}
+
+.chat-viewport {
+    max-height: 240px;
+    overflow-y: auto;
+    padding: var(--space-3);
+    border-radius: var(--radius-input);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    margin-bottom: var(--space-3);
+}
+
+.chat-row {
+    display: flex;
+    margin-bottom: var(--space-2);
+}
+
+.chat-row.user {
+    justify-content: flex-end;
+}
+
+.chat-row.assistant {
+    justify-content: flex-start;
+}
+
+.chat-bubble {
+    max-width: 90%;
+    padding: 10px 14px;
+    border-radius: var(--radius-card);
+    font-size: 13.5px;
+    line-height: 1.5;
+}
+
+.chat-bubble.user {
+    background: var(--primary);
+    color: #FFFFFF;
+    border-bottom-right-radius: 4px;
+}
+
+.chat-bubble.assistant {
+    background: var(--surface);
+    color: var(--heading);
+    border: 1px solid var(--border-color);
+    border-bottom-left-radius: 4px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.chat-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-bottom: 4px;
+    font-size: var(--fs-note);
+    font-weight: 600;
+    color: var(--muted-text);
+}
+
+.chat-route-pill {
+    margin-top: 6px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: var(--safe-bg);
+    border: 1px solid var(--safe-border);
+    font-size: var(--fs-note);
+    font-weight: 600;
+    color: #065F46;
+}
+
+/* Depth Scale Bar & Flood Risk Legend Card (Thống nhất 4 màu rủi ro) */
+.depth-scale-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: var(--space-2) var(--space-3);
+    margin-top: var(--space-2);
+    font-size: 12.5px;
+    color: var(--heading);
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.depth-swatches {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+}
+
+.depth-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--fs-note);
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: var(--radius-chip);
+}
+
+.risk-tier-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+}
+
+.risk-tier-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-radius: 8px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+}
+
+.risk-tier-left {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+}
+
+.risk-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-top: 4px;
+    flex-shrink: 0;
+}
+
+.risk-tier-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--heading);
+    line-height: 1.25;
+}
+
+.risk-tier-desc {
+    font-size: var(--fs-note);
+    color: var(--body-text);
+    margin-top: 2px;
+}
+
+.risk-tier-threshold {
+    font-size: var(--fs-note);
+    font-weight: 600;
+    color: var(--heading);
+    white-space: nowrap;
+}
+
+/* Autocomplete Header */
+.ac-header-caption {
+    font-size: var(--fs-note);
+    font-weight: 600;
+    color: var(--primary);
+    margin: -2px 0 4px 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+/* Pipeline 7-Step Stepper */
+.stepper-container {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin: var(--space-2) 0 var(--space-3) 0;
+}
+
+.step-pill {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: var(--space-2);
+    text-align: center;
+}
+
+.step-pill.active-step {
+    background: var(--primary-light);
+    border-color: var(--primary-soft);
+}
+
+.step-num {
+    font-size: var(--fs-note);
+    font-weight: 700;
+    color: var(--primary);
+    text-transform: uppercase;
+}
+
+.step-name {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--heading);
+}
+
+.step-time {
+    font-size: var(--fs-note);
+    color: var(--body-text);
+}
+
+iframe {
+    border-radius: var(--radius-input) !important;
+    border: 1px solid var(--border-color) !important;
+}
+
+/* ============================================================================
+   5. GIAI ĐOẠN 2: ANIMATION & CHUYỂN ĐỘNG 60FPS (CHỈ DÙNG TRANSFORM & OPACITY)
+   ============================================================================ */
+
+/* 5.1. Keyframes chuẩn 60fps (chỉ biến thiên transform và opacity) */
+@keyframes faFadeSlideUp {
+    0% {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+
+    100% {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes faStepPulseIn {
+    0% {
+        opacity: 0;
+        transform: translateY(6px) scale(0.96);
+    }
+
+    100% {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes faSkeletonShimmer {
+    0% {
+        transform: translateX(-100%);
+    }
+
+    100% {
+        transform: translateX(100%);
+    }
+}
+
+@keyframes faSpinSmooth {
+    0% {
+        transform: rotate(0deg);
+    }
+
+    100% {
+        transform: rotate(360deg);
+    }
+}
+
+/* 5.2. Chuyển tab: nội dung fade + trượt lên 8px trong 250ms */
+.tab-view-enter {
+    animation: faFadeSlideUp var(--dur-toggle) var(--ease-smooth) both;
+    will-change: transform, opacity;
+}
+
+/* Thanh tab active có gạch chân trượt mượt (transform scaleX) */
+div[role="radiogroup"]>label {
+    position: relative !important;
+    overflow: hidden !important;
+    transition: transform var(--dur-hover) var(--ease-smooth), opacity var(--dur-hover) var(--ease-smooth) !important;
+}
+
+div[role="radiogroup"]>label::after {
+    content: "";
+    position: absolute;
+    left: 10%;
+    right: 10%;
+    bottom: 2px;
+    height: 2.5px;
+    border-radius: 999px;
+    background: #FFFFFF;
+    transform: scaleX(0);
+    transform-origin: center;
+    transition: transform var(--dur-toggle) var(--ease-smooth), opacity var(--dur-toggle) var(--ease-smooth);
+    opacity: 0;
+}
+
+div[role="radiogroup"]>label:has(input:checked)::after {
+    transform: scaleX(1);
+    opacity: 0.95;
+}
+
+/* 5.3. Thẻ kết quả tuyến đường & Stat-card: xuất hiện lần lượt (stagger 60ms mỗi thẻ) */
+.stat-card,
+.saas-kpi-card {
+    transition: transform var(--dur-hover) var(--ease-smooth), opacity var(--dur-hover) var(--ease-smooth), box-shadow var(--dur-hover) var(--ease-smooth);
+    animation: faFadeSlideUp var(--dur-enter) var(--ease-smooth) both;
+}
+
+.stat-card:hover,
+.saas-kpi-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-card-hover);
+}
+
+.route-result-card {
+    transition: transform var(--dur-hover) var(--ease-smooth), opacity var(--dur-hover) var(--ease-smooth), box-shadow var(--dur-hover) var(--ease-smooth);
+    animation: faFadeSlideUp var(--dur-toggle) var(--ease-smooth) both;
+}
+
+.route-result-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-card-hover);
+}
+
+.stagger-1 {
+    animation-delay: 0ms;
+}
+
+.stagger-2 {
+    animation-delay: 60ms;
+}
+
+.stagger-3 {
+    animation-delay: 120ms;
+}
+
+.stagger-4 {
+    animation-delay: 180ms;
+}
+
+/* 5.4. Thanh tiến độ 7 bước pipeline: mỗi bước sáng dần theo thứ tự */
+.step-pill {
+    animation: faStepPulseIn var(--dur-toggle) var(--ease-smooth) both;
+    animation-delay: calc(var(--step-idx, 0) * 60ms);
+    transition: transform var(--dur-hover) var(--ease-smooth), opacity var(--dur-hover) var(--ease-smooth);
+}
+
+.step-pill:hover {
+    transform: translateY(-2px);
+}
+
+/* 5.5. Skeleton Shimmer khi đang tải dữ liệu (chỉ dịch chuyển transform translateX) */
+.skeleton-shimmer {
+    position: relative;
+    overflow: hidden;
+    background: #E2E8F0;
+    border-radius: var(--radius-input);
+    min-height: 48px;
+}
+
+.skeleton-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg,
+            rgba(255, 255, 255, 0) 0%,
+            rgba(255, 255, 255, 0.65) 50%,
+            rgba(255, 255, 255, 0) 100%);
+    transform: translateX(-100%);
+    animation: faSkeletonShimmer 1.25s var(--ease-smooth) infinite;
+}
+
+/* Spinner nhỏ gọn trên nút CTA khi đang tính toán, không làm giật layout */
+.btn-inline-spinner {
+    width: 15px;
+    height: 15px;
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    border-top-color: #FFFFFF;
+    border-radius: 50%;
+    display: inline-block;
+    animation: faSpinSmooth 650ms linear infinite;
+    margin-right: 6px;
+}
+
+/* 5.6. Bắt buộc tắt toàn bộ animation khi người dùng bật prefers-reduced-motion: reduce */
+@media (prefers-reduced-motion: reduce) {
+
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+
+    .card:hover,
+    div[data-testid="stVerticalBlockBorderWrapper"]:hover,
+    .stat-card:hover,
+    .saas-kpi-card:hover,
+    .route-result-card:hover,
+    .step-pill:hover,
+    .btn-primary:hover,
+    .btn-ghost:hover,
+    .stButton>button:hover {
+        transform: none !important;
+    }
+}
+
+/* ============================================================================
+   6. GIAI ĐOẠN 3: CÁC THÀNH PHẦN CHUYÊN BIỆT CHO 4 TAB
+   ============================================================================ */
+
+/* 6.1. Tab 1: Khối nhập Điểm đi/đến có đường nối dọc, Bảng so sánh gọn, Timeline chặng & Chú giải góc bản đồ */
+.route-inputs-merged {
+    position: relative;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-card);
+    padding: var(--space-3) var(--space-3) var(--space-2) 28px;
+    margin-bottom: var(--space-3);
+}
+
+.route-connector-rail {
+    position: absolute;
+    left: 12px;
+    top: 26px;
+    bottom: 26px;
+    width: 2px;
+    background: linear-gradient(180deg, #10B981 0%, var(--primary) 50%, var(--risk-high) 100%);
+    border-radius: 2px;
+}
+
+.route-connector-dot-top {
+    position: absolute;
+    left: 8px;
+    top: 22px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #10B981;
+    border: 2px solid var(--surface);
+    box-shadow: 0 0 0 1px #10B981;
+}
+
+.route-connector-dot-bottom {
+    position: absolute;
+    left: 8px;
+    bottom: 22px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--risk-high);
+    border: 2px solid var(--surface);
+    box-shadow: 0 0 0 1px var(--risk-high);
+}
+
+.quick-chips-scroll {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+}
+
+.route-compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+    margin-bottom: var(--space-2);
+}
+
+.route-compact-box {
+    border-radius: var(--radius-input);
+    padding: 10px 12px;
+    background: var(--surface);
+    border: 1px solid var(--border-color);
+    transition: transform var(--dur-hover) var(--ease-smooth), opacity var(--dur-hover) var(--ease-smooth);
+}
+
+.route-compact-box.shortest {
+    border-top: 3px solid var(--risk-high);
+    background: #FFFBFB;
+}
+
+.route-compact-box.safe {
+    border: 1.5px solid #10B981;
+    border-top: 3px solid #10B981;
+    background: #F0FDF4;
+    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.10);
+}
+
+.turn-timeline {
+    position: relative;
+    padding-left: 22px;
+    margin-top: var(--space-2);
+}
+
+.turn-timeline::before {
+    content: "";
+    position: absolute;
+    left: 8px;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    background: var(--primary-soft);
+}
+
+.turn-step-item {
+    position: relative;
+    padding: 6px 10px;
+    margin-bottom: 6px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--heading);
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.turn-step-icon {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--primary-light);
+    color: var(--primary);
+    border: 1px solid var(--primary-soft);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+/* Chú giải độ sâu ngập gom gọn ở góc bản đồ */
+.map-floating-legend-wrap {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: -46px;
+    margin-right: 10px;
+    margin-bottom: 10px;
+    position: relative;
+    z-index: 25;
+    pointer-events: none;
+}
+
+.map-floating-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-chip);
+    padding: 4px 12px;
+    box-shadow: var(--shadow-card);
+    flex-wrap: wrap;
+    pointer-events: auto;
+}
+
+.map-legend-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--heading);
+    margin-right: 2px;
+}
+
+/* 6.2. Tab 2: Khung chat 70vh, Chỉ báo đang gõ 3 chấm, Thẻ chọn mức ngập & Timeline cộng đồng */
+.chat-viewport-tall {
+    min-height: 68vh !important;
+    max-height: 70vh !important;
+    overflow-y: auto;
+    padding: var(--space-3);
+    border-radius: var(--radius-card);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    margin-bottom: var(--space-3);
+}
+
+.chat-row {
+    animation: faFadeSlideUp var(--dur-toggle) var(--ease-smooth) both;
+}
+
+@keyframes faTypingDot {
+
+    0%,
+    80%,
+    100% {
+        opacity: 0.25;
+        transform: translateY(0);
+    }
+
+    40% {
+        opacity: 1;
+        transform: translateY(-3px);
+    }
+}
+
+.typing-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 12px;
+    border-radius: var(--radius-chip);
+    background: var(--surface);
+    border: 1px solid var(--border-color);
+    font-size: 12px;
+    color: var(--muted-text);
+}
+
+.typing-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--primary);
+    display: inline-block;
+    animation: faTypingDot 1.2s infinite ease-in-out;
+}
+
+.typing-dot:nth-child(2) {
+    animation-delay: 0.2s;
+}
+
+.typing-dot:nth-child(3) {
+    animation-delay: 0.4s;
+}
+
+.report-level-card {
+    border-radius: var(--radius-input);
+    padding: 10px 12px;
+    border: 1.5px solid var(--border-color);
+    background: var(--surface);
+    text-align: center;
+    transition: transform var(--dur-hover) var(--ease-smooth), opacity var(--dur-hover) var(--ease-smooth), box-shadow var(--dur-hover) var(--ease-smooth);
+    margin-bottom: 6px;
+}
+
+.report-level-card.selected-safe {
+    border-color: var(--risk-safe);
+    background: var(--risk-safe-bg);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+
+.report-level-card.selected-low {
+    border-color: var(--risk-low);
+    background: var(--risk-low-bg);
+    box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.22);
+}
+
+.report-level-card.selected-high {
+    border-color: var(--risk-high);
+    background: var(--risk-high-bg);
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.20);
+}
+
+.feedback-timeline {
+    position: relative;
+    padding-left: 20px;
+    margin-top: var(--space-2);
+}
+
+.feedback-timeline::before {
+    content: "";
+    position: absolute;
+    left: 6px;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    background: var(--border-color);
+}
+
+.feedback-timeline-item {
+    position: relative;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    animation: faFadeSlideUp var(--dur-toggle) var(--ease-smooth) both;
+}
+
+.feedback-timeline-dot {
+    position: absolute;
+    left: -18px;
+    top: 16px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 2px solid var(--surface);
+}
+
+.empty-state-box {
+    background: var(--surface-subtle);
+    border: 1px dashed #CBD5E1;
+    border-radius: var(--radius-card);
+    padding: var(--space-5) var(--space-4);
+    text-align: center;
+    color: var(--muted-text);
+    font-size: 13.5px;
+}
+
+/* 6.3. Tab 3 & Tab 4: Tiêu đề biểu đồ HTML 15px, Tooltip icon (i), Stepper ngang có đường nối */
+.chart-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
+}
+
+.chart-card-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--heading);
+    line-height: 1.35;
+    margin: 0;
+}
+
+.info-tooltip-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #E2E8F0;
+    color: var(--heading);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: help;
+    margin-left: 4px;
+}
+
+.stepper-connected-track {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin: var(--space-2) 0 var(--space-3) 0;
+}
+
+.stepper-connected-track::before {
+    content: "";
+    position: absolute;
+    left: 5%;
+    right: 5%;
+    top: 22px;
+    height: 2px;
+    background: var(--border-color);
+    z-index: 0;
+}
+
+.step-pill {
+    position: relative;
+    z-index: 1;
+}
+
+.step-circle-badge {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--primary);
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 4px;
+}
+
+@media (max-width: 768px) {
+
+    .stepper-connected-track,
+    .stepper-container {
+        grid-template-columns: 1fr !important;
+    }
+
+    .stepper-connected-track::before {
+        display: none;
+    }
+
+    .route-compare-grid {
+        grid-template-columns: 1fr !important;
+    }
+}
+
+/* ============================================================================
+   7. GIAI ĐOẠN 4: HEADER KÍNH MỜ STICKY & THANH TAB BAR PILL STYLE (>= 40px)
+   ============================================================================ */
+.st-key-ui_top_page_nav div[role="radiogroup"] {
+    background: var(--surface) !important;
+    border: 1px solid var(--border-color) !important;
+    border-radius: var(--radius-chip) !important;
+    padding: 4px !important;
+    gap: 6px !important;
+    box-shadow: var(--shadow-card) !important;
+    margin-bottom: var(--space-3) !important;
+    display: flex !important;
+    align-items: center !important;
+}
+
+.st-key-ui_top_page_nav div[role="radiogroup"]>label {
+    flex: 1 1 auto !important;
+    min-height: 40px !important;
+    padding: 8px 18px !important;
+    border-radius: var(--radius-chip) !important;
+    border: 1px solid transparent !important;
+    background: transparent !important;
+    justify-content: center !important;
+    transition: transform var(--dur-hover) var(--ease-smooth), opacity var(--dur-hover) var(--ease-smooth) !important;
+}
+
+.st-key-ui_top_page_nav div[role="radiogroup"]>label:hover {
+    background: var(--primary-light) !important;
+    border-color: var(--primary-soft) !important;
+}
+
+.st-key-ui_top_page_nav div[role="radiogroup"]>label:has(input:checked) {
+    background: var(--primary) !important;
+    border-color: var(--primary) !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 2px 6px rgba(15, 118, 110, 0.25) !important;
+}
+
+.st-key-ui_top_page_nav div[role="radiogroup"]>label:has(input:checked) p,
+.st-key-ui_top_page_nav div[role="radiogroup"]>label:has(input:checked) span,
+.st-key-ui_top_page_nav div[role="radiogroup"]>label:has(input:checked) div {
+    color: #FFFFFF !important;
+    font-weight: 700 !important;
+}
+
+/* Đảm bảo Header và Thẻ so sánh luôn nền trắng sáng, chữ đậm rõ chuẩn WCAG AAA */
+.fa-header,
+.fa-header * {
+    box-sizing: border-box;
+}
+
+.route-compact-box {
+    background: #FFFFFF !important;
+    border: 1px solid #CBD5E1 !important;
+    border-radius: var(--radius-input) !important;
+    padding: 10px 14px !important;
+    color: #0F172A !important;
+}
+
+.route-compact-box.shortest {
+    background: #FFFDFD !important;
+    border: 1.5px solid #FCA5A5 !important;
+    border-top: 4px solid #DC2626 !important;
+}
+
+.route-compact-box.safe {
+    background: #F0FDF4 !important;
+    border: 1.5px solid #86EFAC !important;
+    border-top: 4px solid #059669 !important;
+    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.12) !important;
+}
+
+.route-time-meta {
+    color: #64748B !important;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+}
+
+.route-distance-big,
+.route-distance-big span,
+.route-distance-big .count-up-num {
+    color: #0F172A !important;
+    font-size: 22px !important;
+    font-weight: 800 !important;
+    line-height: 1.25 !important;
+}
+
+.route-meta-detail {
+    color: #334155 !important;
+    font-size: 12.5px !important;
+    line-height: 1.55 !important;
+}
+
+.route-meta-detail b,
+.route-meta-detail span,
+.route-meta-detail .count-up-num {
+    color: #0F172A !important;
+    font-weight: 700 !important;
+}
+
+.route-detour-footer {
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    color: #0F172A !important;
+    padding: 8px 12px !important;
+    border-radius: var(--radius-input) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    font-size: 13px !important;
+}
+
+.route-detour-footer b {
+    color: #0F172A !important;
+    font-weight: 700 !important;
+}
+
+@media (prefers-color-scheme: dark) {
+    .fa-header {
+        background: #FFFFFF !important;
+        border-color: #E2E8F0 !important;
+    }
+    .fa-brand-name {
+        color: #0F766E !important;
+    }
+    .fa-brand-subtitle {
+        color: #334155 !important;
+    }
+}
+
+/* ============================================================================
+   8. GIAI ĐOẠN 5: RESPONSIVE BREAKPOINTS (≥1200, 768–1199, <768) & TRỢ NĂNG WCAG AA
+   ============================================================================ */
+
+/* 8.1. Focus Ring rõ ràng cho điều hướng bàn phím (Phím Tab - Chuẩn WCAG 2.1 AA) */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+.stButton > button:focus-visible,
+div[role="radiogroup"] > label:focus-within {
+    outline: 2.5px solid var(--primary) !important;
+    outline-offset: 2px !important;
+    box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.18) !important;
+}
+
+/* 8.2. Đảm bảo toàn bộ Nút và Ô nhập cao tối thiểu 40px (Touch Target >= 40px) */
+.stButton > button,
+.btn-primary,
+.btn-ghost,
+div[data-baseweb="input"] > div,
+div[data-baseweb="select"] > div,
+div[role="radiogroup"] > label,
+div[data-testid="stExpander"] summary {
+    min-height: 40px !important;
+}
+
+/* 8.3. Breakpoint Desktop lớn (≥ 1200px): Bố cục 2 cột rộng rãi, cột trái cố định ~380px */
+@media (min-width: 1200px) {
+    .block-container {
+        padding-left: var(--space-5) !important;
+        padding-right: var(--space-5) !important;
+    }
+}
+
+/* 8.4. Breakpoint Tablet / Laptop nhỏ (768px – 1199px): Cột trái thu hẹp, tối ưu khoảng cách */
+@media (min-width: 768px) and (max-width: 1199px) {
+    .block-container {
+        padding-left: var(--space-3) !important;
+        padding-right: var(--space-3) !important;
+    }
+
+    .fa-brand-subtitle {
+        max-width: 210px;
+    }
+
+    .route-distance-big,
+    .route-distance-big span {
+        font-size: 19px !important;
+    }
+
+    .stepper-connected-track {
+        grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    }
+
+    .stepper-connected-track::before {
+        display: none;
+    }
+}
+
+/* 8.5. Breakpoint Mobile (< 768px): 1 cột, Tab bar cuộn ngang mượt, Header gọn */
+@media (max-width: 767px) {
+    .block-container {
+        padding-left: var(--space-2) !important;
+        padding-right: var(--space-2) !important;
+        padding-top: var(--space-2) !important;
+    }
+
+    .fa-header {
+        flex-wrap: wrap !important;
+        gap: var(--space-2) !important;
+        padding: var(--space-2) var(--space-3) !important;
+    }
+
+    .fa-brand-divider,
+    .fa-brand-subtitle {
+        display: none !important;
+    }
+
+    .fa-header-right {
+        width: 100%;
+        justify-content: flex-start !important;
+        overflow-x: auto;
+    }
+
+    /* Thanh Tab Bar cuộn ngang trên điện thoại (< 768px) */
+    .st-key-ui_top_page_nav div[role="radiogroup"] {
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        justify-content: flex-start !important;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+    }
+
+    .st-key-ui_top_page_nav div[role="radiogroup"]::-webkit-scrollbar {
+        display: none;
+    }
+
+    .st-key-ui_top_page_nav div[role="radiogroup"] > label {
+        flex: 0 0 auto !important;
+        white-space: nowrap !important;
+    }
+
+    /* Chuyển lưới 2 cột thành 1 cột dọc trên điện thoại */
+    div[data-testid="stHorizontalBlock"] {
+        flex-direction: column !important;
+    }
+
+    div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
+        width: 100% !important;
+        flex: 1 1 100% !important;
+    }
+
+    .route-compare-grid,
+    .stepper-connected-track,
+    .stepper-container {
+        grid-template-columns: 1fr !important;
+    }
+
+    .stepper-connected-track::before {
+        display: none !important;
+    }
+}
+
+

@@ -1,0 +1,246 @@
+{
+  "note": "beta_sweep = đo thật trên mô hình hiện tại (rủi ro gán tay); alpha_sensitivity = tính toán toán học minh họa",
+  "beta_sweep": [
+    {
+      "beta": 0.0,
+      "queries_considered": 75,
+      "avg_detour_percent": 35.73,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 26.22,
+      "route_differs_from_shortest_percent": 32.0,
+      "within_50pct_detour_percent": 80.0
+    },
+    {
+      "beta": 0.5,
+      "queries_considered": 75,
+      "avg_detour_percent": 36.59,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 27.99,
+      "route_differs_from_shortest_percent": 34.7,
+      "within_50pct_detour_percent": 78.7
+    },
+    {
+      "beta": 1.0,
+      "queries_considered": 75,
+      "avg_detour_percent": 40.96,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 32.37,
+      "route_differs_from_shortest_percent": 41.3,
+      "within_50pct_detour_percent": 76.0
+    },
+    {
+      "beta": 1.5,
+      "queries_considered": 75,
+      "avg_detour_percent": 50.21,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 36.98,
+      "route_differs_from_shortest_percent": 45.3,
+      "within_50pct_detour_percent": 72.0
+    },
+    {
+      "beta": 2.0,
+      "queries_considered": 75,
+      "avg_detour_percent": 50.46,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 37.88,
+      "route_differs_from_shortest_percent": 46.7,
+      "within_50pct_detour_percent": 72.0
+    },
+    {
+      "beta": 2.5,
+      "queries_considered": 75,
+      "avg_detour_percent": 51.7,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 39.14,
+      "route_differs_from_shortest_percent": 48.0,
+      "within_50pct_detour_percent": 70.7
+    },
+    {
+      "beta": 3.0,
+      "queries_considered": 75,
+      "avg_detour_percent": 52.9,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.27,
+      "route_differs_from_shortest_percent": 49.3,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 3.5,
+      "queries_considered": 75,
+      "avg_detour_percent": 52.9,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.27,
+      "route_differs_from_shortest_percent": 49.3,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 4.0,
+      "queries_considered": 75,
+      "avg_detour_percent": 52.9,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.27,
+      "route_differs_from_shortest_percent": 49.3,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 4.5,
+      "queries_considered": 75,
+      "avg_detour_percent": 53.37,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.79,
+      "route_differs_from_shortest_percent": 50.7,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 5.0,
+      "queries_considered": 75,
+      "avg_detour_percent": 53.37,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.79,
+      "route_differs_from_shortest_percent": 50.7,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 5.5,
+      "queries_considered": 75,
+      "avg_detour_percent": 53.37,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.79,
+      "route_differs_from_shortest_percent": 50.7,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 6.0,
+      "queries_considered": 75,
+      "avg_detour_percent": 53.37,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.79,
+      "route_differs_from_shortest_percent": 50.7,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 6.5,
+      "queries_considered": 75,
+      "avg_detour_percent": 52.9,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.27,
+      "route_differs_from_shortest_percent": 49.3,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 7.0,
+      "queries_considered": 75,
+      "avg_detour_percent": 52.9,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.27,
+      "route_differs_from_shortest_percent": 49.3,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 7.5,
+      "queries_considered": 75,
+      "avg_detour_percent": 52.9,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.27,
+      "route_differs_from_shortest_percent": 49.3,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 8.0,
+      "queries_considered": 75,
+      "avg_detour_percent": 52.9,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.27,
+      "route_differs_from_shortest_percent": 49.3,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 8.5,
+      "queries_considered": 75,
+      "avg_detour_percent": 52.9,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.27,
+      "route_differs_from_shortest_percent": 49.3,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 9.0,
+      "queries_considered": 75,
+      "avg_detour_percent": 52.9,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 40.27,
+      "route_differs_from_shortest_percent": 49.3,
+      "within_50pct_detour_percent": 69.3
+    },
+    {
+      "beta": 9.5,
+      "queries_considered": 75,
+      "avg_detour_percent": 51.7,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 39.14,
+      "route_differs_from_shortest_percent": 48.0,
+      "within_50pct_detour_percent": 70.7
+    },
+    {
+      "beta": 10.0,
+      "queries_considered": 75,
+      "avg_detour_percent": 51.7,
+      "max_detour_percent": 357.1,
+      "avg_risk_reduction_percent": 39.14,
+      "route_differs_from_shortest_percent": 48.0,
+      "within_50pct_detour_percent": 70.7
+    }
+  ],
+  "alpha_sensitivity": [
+    {
+      "alpha": 0.125,
+      "after_1_report_cm": 9.38,
+      "after_2_reports_cm": 13.2,
+      "after_3_reports_cm": 16.55,
+      "reports_to_exceed_scooter_15cm": 3,
+      "reports_to_exceed_motorbike_25cm": 7,
+      "single_false_report_exceeds_scooter": false,
+      "single_false_report_exceeds_motorbike": false
+    },
+    {
+      "alpha": 0.25,
+      "after_1_report_cm": 13.75,
+      "after_2_reports_cm": 20.31,
+      "after_3_reports_cm": 25.23,
+      "reports_to_exceed_scooter_15cm": 2,
+      "reports_to_exceed_motorbike_25cm": 3,
+      "single_false_report_exceeds_scooter": false,
+      "single_false_report_exceeds_motorbike": false
+    },
+    {
+      "alpha": 0.35,
+      "after_1_report_cm": 17.25,
+      "after_2_reports_cm": 25.21,
+      "after_3_reports_cm": 30.39,
+      "reports_to_exceed_scooter_15cm": 1,
+      "reports_to_exceed_motorbike_25cm": 2,
+      "single_false_report_exceeds_scooter": true,
+      "single_false_report_exceeds_motorbike": false
+    },
+    {
+      "alpha": 0.5,
+      "after_1_report_cm": 22.5,
+      "after_2_reports_cm": 31.25,
+      "after_3_reports_cm": 35.62,
+      "reports_to_exceed_scooter_15cm": 1,
+      "reports_to_exceed_motorbike_25cm": 2,
+      "single_false_report_exceeds_scooter": true,
+      "single_false_report_exceeds_motorbike": false
+    },
+    {
+      "alpha": 1.0,
+      "after_1_report_cm": 40.0,
+      "after_2_reports_cm": 40.0,
+      "after_3_reports_cm": 40.0,
+      "reports_to_exceed_scooter_15cm": 1,
+      "reports_to_exceed_motorbike_25cm": 1,
+      "single_false_report_exceeds_scooter": true,
+      "single_false_report_exceeds_motorbike": true
+    }
+  ]
+}
