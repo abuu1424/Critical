@@ -1,0 +1,92 @@
+"""Conservative area-status intent and evidence-backed weather response."""
+
+import os
+import re
+from dataclasses import dataclass
+from enum import Enum
+from typing import Optional
+
+from src.ai.guardrails import normalize_for_security
+from src.database.open_meteo_rain import OpenMeteoRainService, RainSnapshot
+
+
+class ChatIntent(str, Enum):
+    """Chat-level intent, separate from the five deterministic route branches."""
+
+    AREA_STATUS = "AREA_STATUS"
+    SOCIAL = "CHAT"
+    PIPELINE = "PIPELINE"
+
+
+@dataclass(frozen=True)
+class AreaReference:
+    """Named sample point; it does not represent an entire district."""
+
+    area: str
+    point: str
+    latitude: float
+    longitude: float
+
+
+AREA_REFERENCES = {
+    "quan 7": AreaReference("Quận 7", "Lotte Mart Quận 7", 10.740447, 106.700887),
+    "quan 8": AreaReference("Quận 8", "đường Phạm Thế Hiển", 10.745658, 106.680369),
+    "nha be": AreaReference("Nhà Bè", "UBND huyện Nhà Bè", 10.695000, 106.738000),
+}
+_AREA_ALIASES = {
+    "quan 7": r"\b(?:quan\s*7|q\s*7)\b",
+    "quan 8": r"\b(?:quan\s*8|q\s*8)\b",
+    "nha be": r"\b(?:huyen\s+)?nha\s+be\b",
+}
+_STATUS_WORDS = re.compile(r"\b(?:thoi tiet|tinh hinh|hom nay|hien tai|bay gio|ngap|mua|trieu cuong)\b")
+_ROUTE_WORDS = re.compile(r"\b(?:tim duong|chi duong|di duong nao|di nga nao|lo trinh|duong di)\b")
+_ROUTE_PAIR = re.compile(r"\btu\b.+\b(?:den|ve|toi|sang)\b")
+_REPORT_PREFIX = re.compile(r"^(?:bao ngap|bao cao|canh bao ngap|cap nhat ngap)\b")
+_NO_VERIFIED_FLOOD = (
+    "Chưa có quan trắc ngập mặt đường đã xác minh cho toàn {area} vào thời điểm này. "
+    "Báo cáo cộng đồng nếu có là thông tin chưa xác minh; không thể suy ra ngập đường từ lượng mưa."
+)
+
+
+def area_status_reference(raw_query: str) -> Optional[AreaReference]:
+    """Recognize an area-status question without hiding a route or user report."""
+    query = normalize_for_security(raw_query)
+    if (_REPORT_PREFIX.search(query) or _ROUTE_PAIR.search(query)
+            or _ROUTE_WORDS.search(query) or not _STATUS_WORDS.search(query)):
+        return None
+    matches = [key for key, pattern in _AREA_ALIASES.items() if re.search(pattern, query)]
+    return AREA_REFERENCES[matches[0]] if len(matches) == 1 else None
+
+
+def render_area_status(
+    reference: AreaReference,
+    *,
+    offline: bool,
+    rain_service: Optional[OpenMeteoRainService] = None,
+) -> tuple[str, str]:
+    """Render only validated rainfall evidence; user reports are not district observations."""
+    flood_note = _NO_VERIFIED_FLOOD.format(area=reference.area)
+    if offline or os.getenv("RAIN_LIVE_ENABLED", "1") != "1":
+        return (
+            f"Chế độ offline: chưa có dữ liệu mưa hiện tại tại {reference.point} ({reference.area}). "
+            + flood_note,
+            "AREA_STATUS • Offline • Mẫu cố định",
+        )
+    try:
+        service = rain_service or OpenMeteoRainService()
+        snapshot: RainSnapshot = service.fetch(reference.latitude, reference.longitude)
+    except Exception:
+        return (
+            f"Không lấy được ước tính mưa hiện tại tại {reference.point} ({reference.area}). "
+            "Chưa có dữ liệu thời tiết hiện tại để trả lời câu hỏi này. " + flood_note,
+            "AREA_STATUS • Nguồn mưa lỗi • Mẫu cố định",
+        )
+    when = snapshot.valid_at.strftime("%d/%m/%Y %H:%M")
+    fetched = snapshot.fetched_at.strftime("%d/%m/%Y %H:%M")
+    return (
+        f"Open-Meteo ước tính mưa {snapshot.mm_per_hour:.1f} mm/giờ gần {reference.point} "
+        f"({reference.area}) lúc {when}; truy xuất {fetched} (giờ Việt Nam). "
+        f"Đây là ước tính tại một điểm, không đại diện toàn {reference.area}. "
+        f"Nguồn: {snapshot.source_url}. " + flood_note,
+        "AREA_STATUS • Open-Meteo • Mẫu cố định",
+    )

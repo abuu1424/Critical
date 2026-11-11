@@ -13,9 +13,11 @@ from typing import Any, Optional
 from dotenv import load_dotenv
 
 from src.ai.fallback_rules import StaticFallbackExtractor
+from src.ai.guardrails import detect_prompt_injection
 from src.ai.llm_provider import execute_llm_request
 from src.schemas.pipeline_schemas import (
     ExtractedIntent,
+    AI_EXTRACTABLE_FIELDS,
     RainLevel,
     VehicleType,
 )
@@ -114,11 +116,13 @@ Luu y:
         if not raw_query or not raw_query.strip():
             return StaticFallbackExtractor.extract(raw_query)
 
-        # Nếu không có self.api_key -> Fallback ngay lập tức (0ms)
-        if not self.api_key:
+        if detect_prompt_injection(raw_query):
             return StaticFallbackExtractor.extract(raw_query)
 
-        active_choice = model_choice or self.model_name or "auto"
+        if not (self.api_key or groq_api_key or os.getenv("GROQ_API_KEY")):
+            return StaticFallbackExtractor.extract(raw_query)
+
+        active_choice = model_choice or (self.model_name if self.api_key else "auto")
 
         try:
             res = execute_llm_request(
@@ -136,60 +140,40 @@ Luu y:
                 return StaticFallbackExtractor.extract(raw_query)
 
             data = res.json_data
-
-            # Ép kiểu RainLevel và VehicleType an toàn
-            rain_str = str(data.get("rain_level", "medium")).lower()
-            rain_val = RainLevel.MEDIUM
-            if rain_str in [r.value for r in RainLevel]:
-                rain_val = RainLevel(rain_str)
-
-            vehicle_str = str(data.get("vehicle_type", "scooter")).lower()
-            vehicle_val = VehicleType.SCOOTER
-            if vehicle_str in [v.value for v in VehicleType]:
-                vehicle_val = VehicleType(vehicle_str)
-
-            fallback_intent = StaticFallbackExtractor.extract(raw_query)
-            origin = data.get("origin") or fallback_intent.origin
-            destination = data.get("destination") or fallback_intent.destination
-            is_report = bool(data.get("is_community_report", False))
-
-            # Neu nguoi dung da cung cap ca Diem di va Diem den thi luon uu tien tim duong
-            if origin and destination:
-                is_report = False
-
-            # Nhanh REPORT: uu tien du lieu LLM, thieu thi lay tu Fallback Regex
-            report_location = data.get("report_location") or fallback_intent.report_location
-            report_status = data.get("report_flood_status") or fallback_intent.report_flood_status
-            report_depth_cm = data.get("report_depth_cm")
-            if report_depth_cm is None:
-                report_depth_cm = fallback_intent.report_depth_cm
-
-            # Cau hoi tim duong khong mang du lieu bao cao ngap
-            if not is_report:
-                report_location = None
-                report_status = None
-                report_depth_cm = None
-
-            return ExtractedIntent(
-                origin=origin,
-                destination=destination,
-                rain_level=rain_val,
-                vehicle_type=vehicle_val,
-                tide_level=data.get("tide_level"),
-                departure_time=data.get("departure_time"),
-                asks_absolute_guarantee=bool(data.get("asks_absolute_guarantee", False)),
-                is_valid_traffic_query=bool(data.get("is_valid_traffic_query", True)),
-                is_community_report=is_report,
-                report_location=report_location,
-                report_flood_status=report_status,
-                report_depth_cm=report_depth_cm,
-                confidence=0.95,
-                extraction_source="llm",
-            )
+            if not isinstance(data, dict):
+                raise ValueError("LLM payload must be an object")
+            # Validate before any merging/default coercion. Invalid supplied fields fail closed.
+            payload = {key: value for key, value in data.items() if key in AI_EXTRACTABLE_FIELDS}
+            validated = ExtractedIntent.model_validate(payload)
+            fallback = StaticFallbackExtractor.extract(raw_query)
+            merged = validated.model_dump()
+            for name in ("origin", "destination"):
+                merged[name] = merged[name] or getattr(fallback, name)
+            if merged["origin"] and merged["destination"]:
+                merged["is_community_report"] = False
+            if merged["is_community_report"]:
+                merged["report_location"] = merged["report_location"] or fallback.report_location
+                # Only raw numeric evidence gives user_numeric provenance.
+                numeric = StaticFallbackExtractor._extract_report_depth_cm(raw_query.lower())
+                if numeric is not None:
+                    merged["report_depth_cm"] = numeric
+                    merged["report_depth_source"] = "user_numeric"
+                elif fallback.is_community_report and fallback.report_depth_cm is not None:
+                    merged["report_depth_cm"] = fallback.report_depth_cm
+                    merged["report_flood_status"] = fallback.report_flood_status
+                    merged["report_depth_source"] = fallback.report_depth_source
+                elif merged["report_flood_status"] is not None:
+                    merged["report_depth_cm"] = merged["report_flood_status"].default_depth_cm
+                    merged["report_depth_source"] = "representative"
+                else:
+                    merged["report_depth_cm"] = None
+                    merged["report_depth_source"] = "unknown"
+            merged.update(confidence=None, extraction_source="llm")
+            return ExtractedIntent.model_validate(merged)
 
         except Exception as e:
             logger.warning(
-                f"[AI] Lỗi khi gọi AI ({type(e).__name__}: {e}). Đang tự động chuyển sang Fallback tĩnh..."
+                "[AI] Extraction failed (%s); using static fallback.", type(e).__name__
             )
             return StaticFallbackExtractor.extract(raw_query)
 

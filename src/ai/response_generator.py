@@ -1,37 +1,26 @@
-"""
-src/ai/response_generator.py
-Bước 7 (RESPOND): Diễn đạt kết quả tính toán đã kiểm chứng thành câu trả lời tiếng Việt tự nhiên.
-Tuyệt đối không tự bịa số liệu, và luôn kèm thông điệp ước lượng rủi ro (Agent.md).
-Hỗ trợ Multi-Model AI (Gemini Flash Lite, Groq Llama 3.3, Auto-Cascade).
-"""
+"""Render every routing branch through deterministic, shared response templates."""
 
-import logging
+import json
 import os
-from typing import Any, Optional
-from dotenv import load_dotenv
+import re
+from typing import Any, Dict, Optional
 
 from src.ai.fallback_rules import generate_response_fallback
-from src.ai.llm_provider import execute_llm_request
+from src.ai.llm_provider import call_gemini_rest
+from src.ai.guardrails import contains_secret_leak, safe_refusal_message
 from src.schemas.pipeline_schemas import (
     ComputationResult,
-    RouteBranch,
     RoutingDecision,
 )
 
-logger = logging.getLogger(__name__)
 
 _UNSET = object()
 
 
 class ResponseGenerator:
-    """
-    Module RESPOND trong Pipeline 7 bước.
-    Dùng Multi-Model AI (Gemini/Groq với Auto-Cascade) để diễn đạt mượt mà
-    hoặc dùng Fallback template tĩnh khi mất mạng/hết quota.
-    """
+    """Render verified facts and optionally add a tightly limited Gemini sentence."""
 
     def __init__(self, api_key: Any = _UNSET, model_name: Optional[str] = None):
-        load_dotenv(override=True)
         self.api_key = os.getenv("GEMINI_API_KEY") if api_key is _UNSET else api_key
         self.display_model_name = os.getenv("GEMINI_DISPLAY_MODEL", "Gemini 3.5 Flash Lite")
         self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
@@ -47,81 +36,65 @@ class ResponseGenerator:
         force_fallback: bool = False,
         model_choice: Optional[str] = None,
         groq_api_key: Optional[str] = None,
+        rain_context: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """
-        Sinh câu trả lời tiếng Việt cho người dùng dựa trên RoutingDecision và ComputationResult.
-        Nếu nhánh là REFUSE, REPORT, CLARIFY hoặc mất mạng -> dùng ngay phản hồi chuẩn.
-        """
-        # Các nhánh không cần tính toán Dijkstra hoặc chế độ offline -> trả về template tất định ngay
+        """Keep route facts in templates; reject unsupported generated claims."""
+        answer = generate_response_fallback(decision, computation, origin_name, dest_name)
+        if contains_secret_leak(answer, (self.api_key, groq_api_key)):
+            return safe_refusal_message()
+        if computation is None:
+            return answer
+        rain = rain_context or {}
+        if rain.get("source") == "Open-Meteo":
+            note = (
+                f"Mưa {rain['mm_per_hour']:.1f} mm/giờ ({rain['rain_level']}); "
+                f"{rain['label']}. Dữ liệu cho {rain['latitude']:.3f}, {rain['longitude']:.3f} "
+                f"lúc {rain['valid_at']}; truy xuất {rain['fetched_at']}. "
+                f"Nguồn: {rain['source_url']}"
+            )
+        else:
+            note = rain.get("label", "Mức mưa mặc định của mô hình; chưa có dữ liệu mưa hiện tại")
+        answer += f"\n\n🌧️ {note}"
         if (
-            force_fallback
-            or decision.branch in (RouteBranch.REFUSE, RouteBranch.REPORT, RouteBranch.CLARIFY)
-            or computation is None
+            force_fallback or not self.api_key or os.getenv("AI_NARRATION_ENABLED", "1") != "1"
+            or model_choice == "offline"
         ):
-            return generate_response_fallback(decision, computation, origin_name, dest_name)
-
-        # Hỗ trợ MockGenAI cho backward compatibility trong automated unit tests
-        if self._genai is not None and self.api_key:
-            warn_text = " ".join(decision.warning_messages) if decision.warning_messages else "Không có"
-            prompt = self._build_prompt(decision, computation, origin_name, dest_name, warn_text)
-            try:
-                model = self._genai.GenerativeModel(self.api_endpoint)
-                res = model.generate_content(prompt, request_options={"timeout": 15.0})
-                text = res.text.strip() if res and hasattr(res, "text") and res.text else ""
-                if text:
-                    return text
-                logger.warning("[AI] Gemini returned an empty response; using static fallback.")
-            except Exception as exc:
-                logger.warning(
-                    "[AI] Gemini response generation failed (%s); using static fallback.",
-                    type(exc).__name__,
-                )
-            return generate_response_fallback(decision, computation, origin_name, dest_name)
-
-        # Kiểm tra nếu không có bất kỳ API key nào
-        has_any_key = bool(self.api_key or groq_api_key or os.getenv("GROQ_API_KEY"))
-        if not has_any_key:
-            return generate_response_fallback(decision, computation, origin_name, dest_name)
-
-        warn_text = " ".join(decision.warning_messages) if decision.warning_messages else "Không có"
-        prompt = self._build_prompt(decision, computation, origin_name, dest_name, warn_text)
-        system_instruction = (
-            "Bạn là Trợ lý Giao thông Tránh ngập (Flood-Aware Route Assistant) tại TP.HCM. "
-            "Hãy diễn đạt kết quả tìm đường thành 3-4 câu tiếng Việt thân thiện, rõ ràng, "
-            "giữ nguyên 100% các con số khoảng cách và rủi ro. Nhắc người dùng đây là ước lượng rủi ro tương đối."
-        )
-
-        active_choice = model_choice or self.model_name or "auto"
-        res = execute_llm_request(
-            prompt=prompt,
-            system_prompt=system_instruction,
-            json_mode=False,
-            model_choice=active_choice,
-            gemini_api_key=self.api_key,
-            groq_api_key=groq_api_key,
-            timeout=12.0,
-        )
-
-        if not res.is_fallback and res.text:
-            return res.text
-
-        logger.warning("[AI] AI response generation failed; using static fallback.")
-        return generate_response_fallback(decision, computation, origin_name, dest_name)
-
-    @staticmethod
-    def _build_prompt(
-        decision: RoutingDecision,
-        computation: ComputationResult,
-        origin_name: Optional[str],
-        dest_name: Optional[str],
-        warn_text: str,
-    ) -> str:
-        return f"""
-Bạn là Trợ lý Giao thông Tránh ngập (Flood-Aware Route Assistant) tại Quận 7, TP.HCM.
-Hãy diễn đạt kết quả tìm đường dưới đây thành 3-4 câu tiếng Việt thân thiện, rõ ràng, giữ nguyên 100% các con số:
-- Điểm đi: {origin_name} -> Điểm đến: {dest_name}
-- Cảnh báo thời tiết/hệ thống: {warn_text}
-- Tuyến ngắn nhất (P_short): dài {computation.shortest_path.total_length_m}m, rủi ro ngập trung bình {computation.shortest_path.average_risk_score * 100:.0f}%, độ trũng sâu nhất {computation.shortest_path.max_sink_depth_m}m.
-- Tuyến tránh ngập (P_safe): dài {computation.flood_aware_path.total_length_m}m (đi xa hơn +{computation.distance_overhead_m}m, tương đương +{computation.distance_overhead_percent}%), rủi ro ngập chỉ còn {computation.flood_aware_path.average_risk_score * 100:.0f}% (giảm {computation.risk_reduction_percent}% rủi ro).
-Lưu ý bắt buộc: Nhắc người dùng đây là ước lượng rủi ro tương đối, không cam kết 100% không ngập.
-"""
+            return answer
+        try:
+            facts = {
+                "route_status": computation.route_status.value,
+                "risk_reduction_percent": computation.risk_reduction_percent,
+                "rain_level": rain.get("rain_level"),
+            }
+            prompt = (
+                "Viết đúng một câu tiếng Việt dưới 180 ký tự diễn giải thận trọng về rủi ro "
+                "từ JSON sau. Chỉ trả JSON {\"sentence\": string}. Không viết số, tên địa danh, "
+                "chỉ dẫn rẽ, mưa/triều cụ thể, hoặc cam kết an toàn. Dùng từ 'ước lượng' "
+                "và 'rủi ro'. Nếu route_status không là meets_threshold, nêu rõ chỉ để tham khảo. "
+                + json.dumps(facts, ensure_ascii=False)
+            )
+            text, _ = call_gemini_rest(
+                prompt=prompt, system_prompt="Chỉ diễn đạt dữ kiện đã tính; không tạo dữ kiện mới.",
+                model=self.model_name, api_key=self.api_key, json_mode=True, timeout=5.0,
+            )
+            data = json.loads(text)
+            sentence = data.get("sentence") if isinstance(data, dict) and set(data) == {"sentence"} else None
+            if not isinstance(sentence, str) or len(sentence) > 180 or not sentence.strip():
+                return answer
+            lowered = sentence.casefold()
+            forbidden = ("cam kết", "chắc chắn", "100%", "không ngập", "an toàn", "xác nhận",
+                         "kiểm chứng", "mưa", "triều", "đường", "rẽ", "quận", "phường",
+                         "khuyến nghị", "nên đi", "đảm bảo", "tốt nhất")
+            if (re.search(r"\d", sentence) or any(word in lowered for word in forbidden)
+                    or len(re.findall(r"\b[A-ZĐ][^\W\d_]+", sentence)) > 1
+                    or "rủi ro" not in lowered or "ước lượng" not in lowered
+                    or (computation.route_status != "meets_threshold" and "tham khảo" not in lowered)
+                    or (computation.route_status != "meets_threshold" and "đạt ngưỡng" in lowered)
+                    or (computation.risk_reduction_percent <= 0 and any(
+                        term in lowered for term in ("thấp hơn", "giảm", "ít hơn", "cải thiện")
+                    ))
+                    or contains_secret_leak(sentence, (self.api_key, groq_api_key))):
+                return answer
+            return answer + "\n\n💬 Gemini: " + sentence.strip()
+        except Exception:
+            return answer

@@ -113,72 +113,19 @@ def test_response_generator_without_api_key_uses_static_fallback():
 
 
 @pytest.mark.parametrize("branch", [RouteBranch.COMPUTE, RouteBranch.WARN])
-@pytest.mark.parametrize(
-    ("response_text", "should_fail", "expected_log"),
-    [
-        ("", False, "Gemini returned an empty response"),
-        (None, True, "Gemini response generation failed (RuntimeError)"),
-    ],
-)
-def test_response_generator_logs_gemini_failure_and_uses_fallback(
-    caplog: pytest.LogCaptureFixture,
-    branch: RouteBranch,
-    response_text: str | None,
-    should_fail: bool,
-    expected_log: str,
-) -> None:
-    class MockModel:
-        def generate_content(
-            self,
-            prompt: str,
-            request_options: dict[str, float],
-            fail: bool = should_fail,
-            text: str | None = response_text,
-        ) -> SimpleNamespace:
-            assert request_options == {"timeout": 15.0}
-            if fail:
-                raise RuntimeError("simulated API failure")
-            return SimpleNamespace(text=text)
-
-    class MockGenAI:
-        @staticmethod
-        def GenerativeModel(model_name: str) -> MockModel:
-            return MockModel()
-
-    path_short = PathSegmentProfile(
-        path_type="shortest",
-        node_ids=[1],
-        total_length_m=100.0,
-        average_risk_score=0.2,
-        max_sink_depth_m=0.0,
-    )
-    path_safe = PathSegmentProfile(
-        path_type="flood_aware",
-        node_ids=[1],
-        total_length_m=150.0,
-        average_risk_score=0.1,
-        max_sink_depth_m=0.0,
-    )
-    computation = ComputationResult(
-        shortest_path=path_short,
-        flood_aware_path=path_safe,
-        distance_overhead_m=50.0,
-        distance_overhead_percent=50.0,
-        risk_reduction_percent=50.0,
-    )
-    decision = RoutingDecision(
-        branch=branch,
-        reason_code="READY_FOR_COMPUTATION",
-        warning_messages=["Mưa lớn"] if branch == RouteBranch.WARN else [],
-    )
-    generator = ResponseGenerator(api_key=None)
-    generator.api_key = "test-key"
-    generator._genai = MockGenAI
-
-    answer = generator.generate(decision, computation)
-
-    assert "tuyến ngắn nhất" in answer.lower()
+def test_route_response_offline_never_calls_llm(branch, monkeypatch):
+    def forbidden_ai(**kwargs):
+        raise AssertionError("Offline response must not call AI")
+    monkeypatch.setenv("AI_NARRATION_ENABLED", "1")
+    monkeypatch.setattr("src.ai.response_generator.call_gemini_rest", forbidden_ai)
+    profile = PathSegmentProfile(path_type="shortest", node_ids=[1], total_length_m=100,
+                                average_risk_score=0.2, max_sink_depth_m=0)
+    result = ComputationResult(shortest_path=profile, flood_aware_path=profile,
+                               distance_overhead_m=0, distance_overhead_percent=0,
+                               risk_reduction_percent=0)
+    generator = ResponseGenerator(api_key="mock-key")
+    answer = generator.generate(RoutingDecision(branch=branch, reason_code="TEST"), result,
+                                force_fallback=True)
     assert "100m" in answer
-    if branch == RouteBranch.WARN:
-        assert "[CẢNH BÁO RỦI RO CAO]" in answer
-    assert expected_log in caplog.text
+    assert "Chỉ để tham khảo" in answer
+    assert "khuyến nghị" not in answer.lower()

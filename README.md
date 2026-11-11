@@ -282,6 +282,16 @@ GEMINI_API_KEY="dien_api_key_cua_ban_vao_day"
 GROQ_API_KEY="dien_groq_api_key_tuy_chon"
 ```
 
+Mặc định, ô mưa chọn **Tự động**: ứng dụng lấy mưa mô hình tại trung điểm tuyến từ
+[Open-Meteo](https://open-meteo.com/en/docs), theo thời điểm hiện tại hoặc giờ khởi hành.
+Đây là ước tính/dự báo, không phải số đo ngập trên đường. Khi người dùng chọn mức
+mưa hoặc viết "mưa lớn/nhỏ/không mưa", lựa chọn đó được ưu tiên; không có ô nhập
+mm/giờ. Nếu API lỗi hoặc dữ liệu cũ, kết quả ghi rõ mức mưa mặc định của mô hình.
+`RAIN_LIVE_ENABLED=0` tắt nguồn mạng và `AI_NARRATION_ENABLED=0` tắt câu diễn đạt
+Gemini; các ngưỡng quy ước cấu hình bằng `RAIN_LIGHT_MAX_MM_H` và
+`RAIN_HEAVY_MIN_MM_H`. API miễn phí của Open-Meteo chỉ dành cho mục đích phi thương
+mại và cần ghi nguồn theo [điều khoản](https://open-meteo.com/en/terms).
+
 ### 3. Khởi chạy Giao diện Web Streamlit (4 Tab SaaS)
 
 ```bash

@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 import requests
 
+from src.ai.guardrails import contains_secret_leak, detect_prompt_injection
+
 logger = logging.getLogger(__name__)
 
 # Session connection pool tái sử dụng kết nối HTTP/TLS
@@ -60,6 +62,40 @@ GROQ_MODEL_CANDIDATES = [
 ]
 
 
+class SecretLeakError(ValueError):
+    """Provider output contained a credential; never include the output in errors."""
+
+
+def _validate_output(text: str, secrets: Tuple[Optional[str], ...]) -> None:
+    """Reject empty or credential-bearing output before returning it to callers."""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("empty_provider_output")
+    if contains_secret_leak(text, secrets):
+        raise SecretLeakError("provider_output_blocked")
+
+
+def _read_provider_json(response: requests.Response, key: Optional[str]) -> Dict[str, Any]:
+    """Inspect the complete decoded payload, including ignored metadata fields."""
+    try:
+        data = response.json()
+        encoded = json.dumps(data, ensure_ascii=False)
+    except Exception:
+        raise ValueError("invalid_provider_json") from None
+    if contains_secret_leak(encoded, (key,)):
+        raise SecretLeakError("provider_output_blocked")
+    if not isinstance(data, dict):
+        raise ValueError("invalid_provider_json")
+    return data
+
+
+def _fallback_result(error: Optional[str] = None) -> LLMResult:
+    """Return a fixed offline envelope with no untrusted provider content."""
+    return LLMResult(
+        text="", model_name="offline", provider="Offline", latency_ms=0.0,
+        badge_text=format_badge("offline", 0.0), is_fallback=True, error=error,
+    )
+
+
 def call_gemini_rest(
     prompt: str,
     system_prompt: Optional[str] = None,
@@ -75,7 +111,11 @@ def call_gemini_rest(
     if not api_key:
         raise ValueError("GEMINI_API_KEY không được cung cấp.")
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    if detect_prompt_injection(prompt) or contains_secret_leak(prompt, (api_key,)):
+        raise ValueError("request_blocked")
+    if model not in SUPPORTED_MODELS:
+        raise ValueError("unsupported_model")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload: Dict[str, Any] = {
         "contents": [{"parts": [{"text": prompt}]}],
     }
@@ -85,18 +125,18 @@ def call_gemini_rest(
     if json_mode:
         payload["generationConfig"] = {"responseMimeType": "application/json"}
 
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "x-goog-api-key": api_key.strip()}
 
     t0 = time.perf_counter()
-    resp = _SESSION.post(url, json=payload, headers=headers, timeout=timeout)
+    try:
+        resp = _SESSION.post(url, json=payload, headers=headers, timeout=timeout)
+    except Exception:
+        raise RuntimeError("provider_transport_failed") from None
     latency_ms = (time.perf_counter() - t0) * 1000
 
-    if resp.status_code == 429:
-        raise RuntimeError(f"Gemini 429 Quota Exceeded (Too Many Requests): {resp.text[:120]}")
-    elif resp.status_code != 200:
-        raise RuntimeError(f"Gemini API error {resp.status_code}: {resp.text[:150]}")
-
-    data = resp.json()
+    if resp.status_code != 200:
+        raise RuntimeError("provider_http_failed")
+    data = _read_provider_json(resp, api_key)
     candidates = data.get("candidates", [])
     if not candidates:
         raise RuntimeError("Gemini returned empty candidates.")
@@ -105,6 +145,7 @@ def call_gemini_rest(
         raise RuntimeError("Gemini returned no content parts.")
 
     text = content_parts[0].get("text", "").strip()
+    _validate_output(text, (api_key,))
     return text, latency_ms
 
 
@@ -123,6 +164,10 @@ def call_groq_rest(
     if not api_key:
         raise ValueError("GROQ_API_KEY không được cung cấp.")
 
+    if detect_prompt_injection(prompt) or contains_secret_leak(prompt, (api_key,)):
+        raise ValueError("request_blocked")
+    if model not in GROQ_MODEL_CANDIDATES:
+        raise ValueError("unsupported_model")
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {api_key.strip()}",
@@ -142,22 +187,21 @@ def call_groq_rest(
         payload["response_format"] = {"type": "json_object"}
 
     t0 = time.perf_counter()
-    resp = _SESSION.post(url, json=payload, headers=headers, timeout=timeout)
+    try:
+        resp = _SESSION.post(url, json=payload, headers=headers, timeout=timeout)
+    except Exception:
+        raise RuntimeError("provider_transport_failed") from None
     latency_ms = (time.perf_counter() - t0) * 1000
 
-    if resp.status_code == 404:
-        raise RuntimeError(f"Groq 404 Model Not Found ({model}): {resp.text[:120]}")
-    elif resp.status_code == 429:
-        raise RuntimeError(f"Groq 429 Rate Limit: {resp.text[:120]}")
-    elif resp.status_code != 200:
-        raise RuntimeError(f"Groq API error {resp.status_code}: {resp.text[:150]}")
-
-    data = resp.json()
+    if resp.status_code != 200:
+        raise RuntimeError("provider_http_failed")
+    data = _read_provider_json(resp, api_key)
     choices = data.get("choices", [])
     if not choices:
         raise RuntimeError("Groq returned empty choices.")
 
     text = choices[0].get("message", {}).get("content", "").strip()
+    _validate_output(text, (api_key,))
     return text, latency_ms
 
 
@@ -211,17 +255,17 @@ def execute_llm_request(
     g_key = gemini_api_key or os.getenv("GEMINI_API_KEY")
     q_key = groq_api_key or os.getenv("GROQ_API_KEY")
 
+    # This public boundary is mandatory even when callers bypass their own guard.
+    # system_prompt is application-owned; scan user-bearing prompt, not policy text.
+    if detect_prompt_injection(prompt) or contains_secret_leak(prompt, (g_key, q_key)):
+        return _fallback_result("request_blocked")
+
     choice = (model_choice or "auto").lower().strip()
 
     if choice in ("offline", "static", "fallback"):
-        return LLMResult(
-            text="",
-            model_name="offline",
-            provider="Offline",
-            latency_ms=0.0,
-            badge_text=format_badge("offline", 0.0),
-            is_fallback=True,
-        )
+        return _fallback_result()
+    if choice not in SUPPORTED_MODELS and choice not in GROQ_MODEL_CANDIDATES:
+        return _fallback_result("unsupported_model")
 
     # Xây dựng danh sách cascade theo thứ tự ưu tiên
     cascade_chain: List[Tuple[str, str, Optional[str]]] = []
@@ -279,75 +323,40 @@ def execute_llm_request(
         if q_key:
             cascade_chain.append(("groq", "qwen/qwen3.8-27b", q_key))
 
-    # Thực hiện duyệt chuỗi cascade
     last_error: Optional[str] = None
     for provider, model_id, key in cascade_chain:
         try:
-            if provider == "groq":
-                text, latency_ms = call_groq_rest(
-                    prompt=prompt,
-                    system_prompt=system_prompt,
-                    model=model_id,
-                    api_key=key,
-                    json_mode=json_mode,
-                    timeout=min(timeout, 7.0),
-                )
-                json_data = None
-                if json_mode and text:
-                    # Parse JSON an toàn
-                    cleaned_text = text.strip()
-                    if cleaned_text.startswith("```json"):
-                        cleaned_text = cleaned_text[7:]
-                    if cleaned_text.endswith("```"):
-                        cleaned_text = cleaned_text[:-3]
-                    json_data = json.loads(cleaned_text.strip())
-                return LLMResult(
-                    text=text,
-                    model_name=model_id,
-                    provider="Groq",
-                    latency_ms=latency_ms,
-                    badge_text=format_badge(model_id, latency_ms),
-                    is_fallback=False,
-                    json_data=json_data,
-                )
-            elif provider == "gemini":
-                text, latency_ms = call_gemini_rest(
-                    prompt=prompt,
-                    system_prompt=system_prompt,
-                    model=model_id,
-                    api_key=key,
-                    json_mode=json_mode,
-                    timeout=timeout,
-                )
-                json_data = None
-                if json_mode and text:
-                    cleaned_text = text.strip()
-                    if cleaned_text.startswith("```json"):
-                        cleaned_text = cleaned_text[7:]
-                    if cleaned_text.endswith("```"):
-                        cleaned_text = cleaned_text[:-3]
-                    json_data = json.loads(cleaned_text.strip())
-                return LLMResult(
-                    text=text,
-                    model_name=model_id,
-                    provider="Gemini",
-                    latency_ms=latency_ms,
-                    badge_text=format_badge(model_id, latency_ms),
-                    is_fallback=False,
-                    json_data=json_data,
-                )
-        except Exception as exc:
-            last_error = f"{provider}:{model_id} failed with {type(exc).__name__}: {exc}"
-            logger.warning(f"[AI Provider Cascade] {last_error}. Thử cấp độ tiếp theo...")
+            call = call_groq_rest if provider == "groq" else call_gemini_rest
+            text, latency_ms = call(
+                prompt=prompt, system_prompt=system_prompt, model=model_id,
+                api_key=key, json_mode=json_mode,
+                timeout=min(timeout, 7.0) if provider == "groq" else timeout,
+            )
+            _validate_output(text, (g_key, q_key))
+            json_data = None
+            if json_mode:
+                cleaned_text = text.strip()
+                if cleaned_text.startswith("```json"):
+                    cleaned_text = cleaned_text[7:]
+                if cleaned_text.endswith("```"):
+                    cleaned_text = cleaned_text[:-3]
+                json_data = json.loads(cleaned_text.strip())
+                if not isinstance(json_data, dict):
+                    raise ValueError("expected_json_object")
+                # JSON escapes can conceal a key from raw-text checks.
+                _validate_output(json.dumps(json_data, ensure_ascii=False), (g_key, q_key))
+            return LLMResult(
+                text=text, model_name=model_id, provider=provider.title(),
+                latency_ms=latency_ms, badge_text=format_badge(model_id, latency_ms),
+                is_fallback=False, json_data=json_data,
+            )
+        except SecretLeakError:
+            logger.warning("[AI Provider] Output blocked by credential guard.")
+            return _fallback_result("provider_output_blocked")
+        except Exception:
+            # Never log exception text, request URLs, bodies or provider metadata.
+            last_error = "provider_request_failed"
+            logger.warning("[AI Provider] Request failed; trying fallback provider.")
 
-    # Tất cả các tầng LLM đều thất bại hoặc không có API key
-    logger.warning(f"[AI Provider] Toàn bộ LLM cascade thất bại ({last_error}). Kích hoạt Offline Fallback.")
-    return LLMResult(
-        text="",
-        model_name="offline",
-        provider="Offline",
-        latency_ms=0.0,
-        badge_text=format_badge("offline", 0.0),
-        is_fallback=True,
-        error=last_error,
-    )
+    logger.warning("[AI Provider] Using offline fallback.")
+    return _fallback_result(last_error)

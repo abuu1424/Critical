@@ -6,10 +6,13 @@ Tích hợp trực tiếp vòng lặp phản hồi cộng đồng vào bảng `u
 Phụ trách bởi: Phan Gia Huy (Team Leader & Backend/Pipeline).
 """
 
+import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, Optional
 import folium
+import networkx as nx
 
 from src.schemas.pipeline_schemas import (
     ComputationResult,
@@ -24,7 +27,9 @@ from src.schemas.pipeline_schemas import (
 )
 from src.ai.intent_extractor import IntentExtractor
 from src.ai.response_generator import ResponseGenerator
+from src.database.open_meteo_rain import OpenMeteoRainService
 from src.database.db_manager import DatabaseManager, DEFAULT_DB_PATH
+from src.deterministic.rain_mapping import explicit_rain_level
 from src.deterministic.router import DeterministicRouter
 from src.deterministic.spatial_utils import SpatialService
 from src.deterministic.pathfinder import FloodAwarePathfinder
@@ -41,6 +46,7 @@ class PipelineExecutionTrace:
     verification: Optional[VerificationResult]
     final_response: FinalSystemResponse
     map_html_path: Optional[str] = None
+    rain_context: Dict[str, Any] = field(default_factory=dict)
 
 
 class FloodPipelineOrchestrator:
@@ -62,6 +68,7 @@ class FloodPipelineOrchestrator:
             enable_edge_splitting=enable_edge_splitting,
         )
         self.response_generator = ResponseGenerator()
+        self.rain_service = OpenMeteoRainService()
 
     def record_community_feedback(
         self,
@@ -107,6 +114,8 @@ class FloodPipelineOrchestrator:
         Khi known_intent được cung cấp (từ Form Sidebar), Bước 2 bỏ qua gọi LLM để tối ưu quota và tốc độ.
         """
         timings = {}
+        offline_mode = force_fallback or (model_choice or "").lower() in ("offline", "static", "fallback")
+        rain_context: Dict[str, Any] = {"source": "default", "label": "Mức mưa mặc định của mô hình; chưa có dữ liệu mưa hiện tại"}
 
         # [BƯỚC 1: REQUEST]
         t0 = time.perf_counter()
@@ -127,7 +136,7 @@ class FloodPipelineOrchestrator:
             t1 = time.perf_counter()
             intent = self.intent_extractor.extract(
                 user_req.raw_query,
-                force_fallback=force_fallback,
+                force_fallback=offline_mode,
                 model_choice=model_choice,
                 groq_api_key=groq_api_key,
             )
@@ -152,6 +161,39 @@ class FloodPipelineOrchestrator:
         t2 = time.perf_counter()
         origin_coords = SpatialService.geocode(intent.origin)
         dest_coords = SpatialService.geocode(intent.destination)
+        # Weather is an external input to the deterministic router, never a route decision by the LLM.
+        spoken_rain = explicit_rain_level(user_req.raw_query) if known_intent is None else None
+        if spoken_rain is not None:
+            intent.rain_level = spoken_rain
+            rain_context = {"source": "user", "label": "Mức mưa do người dùng mô tả"}
+        elif override_rain_level is not None:
+            intent.rain_level = override_rain_level
+            rain_context = {"source": "user", "label": "Mức mưa do người dùng chọn"}
+        elif (
+            not offline_mode and os.getenv("RAIN_LIVE_ENABLED", "1") == "1"
+            and origin_coords is not None and dest_coords is not None
+            and intent.is_valid_traffic_query and not intent.is_community_report
+            and not intent.asks_absolute_guarantee
+        ):
+            try:
+                midpoint = ((origin_coords[0] + dest_coords[0]) / 2,
+                            (origin_coords[1] + dest_coords[1]) / 2)
+                service = getattr(self, "rain_service", None)
+                if service is None:
+                    service = OpenMeteoRainService()
+                    self.rain_service = service
+                snapshot = service.fetch(*midpoint, departure_time=intent.departure_time)
+                intent.rain_level = snapshot.rain_level
+                rain_context = snapshot.model_dump(mode="json")
+                rain_context["label"] = "Ước tính/dự báo mưa Open-Meteo, không phải đo tại mặt đường"
+            except Exception:
+                # Never present a failed feed as live data or let it stop routing.
+                rain_context = {"source": "default", "label": "Không lấy được mưa Open-Meteo; dùng mức mưa mặc định của mô hình"}
+                intent.rain_level = RainLevel.MEDIUM
+        elif offline_mode:
+            rain_context = {"source": "default", "label": "Chế độ offline: mức mưa mặc định của mô hình"}
+            if override_rain_level is None and spoken_rain is None:
+                intent.rain_level = RainLevel.MEDIUM
         decision = self.router.route(
             intent=intent,
             geocoded_origin=origin_coords,
@@ -164,6 +206,8 @@ class FloodPipelineOrchestrator:
             default_status = intent.report_flood_status.value if intent.report_flood_status else "shallow"
             rep_status = str(decision.report_data.get("flood_status", default_status))
             rep_depth = decision.report_data.get("water_depth_cm", intent.report_depth_cm)
+            decision.report_data["depth_source"] = intent.report_depth_source
+            decision.report_data["save_status"] = "failed"
             try:
                 fb_info = self.record_community_feedback(
                     edge_or_road_name=loc_name,
@@ -172,6 +216,8 @@ class FloodPipelineOrchestrator:
                 )
                 decision.report_data["feedback_id"] = fb_info.get("feedback_id")
                 decision.report_data["consensus_reached"] = fb_info.get("consensus_reached", False)
+                if fb_info.get("feedback_id") is not None:
+                    decision.report_data["save_status"] = "saved"
             except Exception:
                 pass
 
@@ -188,39 +234,62 @@ class FloodPipelineOrchestrator:
             and decision.resolved_dest_coords is not None
         ):
             t3 = time.perf_counter()
-            computation = self.pathfinder.compute_routes(
-                origin_coords=decision.resolved_origin_coords,  
-                dest_coords=decision.resolved_dest_coords,
-                rain_level=intent.rain_level,
-                vehicle_type=intent.vehicle_type,
-                tide_level=intent.tide_level,
-            )
+            try:
+                computation = self.pathfinder.compute_routes(
+                    origin_coords=decision.resolved_origin_coords,
+                    dest_coords=decision.resolved_dest_coords,
+                    rain_level=intent.rain_level,
+                    vehicle_type=intent.vehicle_type,
+                    tide_level=intent.tide_level,
+                )
+            except (nx.NetworkXNoPath, nx.NodeNotFound):
+                decision.branch = RouteBranch.WARN
+                decision.reason_code = "NO_ROUTE_FOUND"
+                decision.warning_messages.append("Không tìm được tuyến nối hai địa điểm trên dữ liệu đường hiện có.")
+                verification = VerificationResult(
+                    is_valid=False, passed_checks=[], failed_checks=["NO_ROUTE_FOUND"],
+                )
+            if computation is not None:
+                computation.data_provenance_summary["rain"] = rain_context
             timings["4_5_compute_reason_ms"] = round((time.perf_counter() - t3) * 1000, 2)
 
             # [BƯỚC 6: VERIFY] Kiểm chứng an toàn lộ trình (Deontic Reasoning)
             t4 = time.perf_counter()
-            passed = ["CONNECTIVITY_OK", "DETERMINISTIC_WEIGHTS_OK", "VEHICLE_CLEARANCE_CHECKED"]
-            failed = []
+            if computation is not None:
+                edge_report = computation.data_provenance_summary.get("route_verification", {})
+                passed = list(edge_report.get("passed_checks", []))
+                failed = list(edge_report.get("failed_checks", []))
+                if computation.route_status != "meets_threshold":
+                    failed.append("ROUTE_NOT_VERIFIED")
+                    if decision.branch == RouteBranch.COMPUTE:
+                        decision.branch = RouteBranch.WARN
+                        decision.reason_code = "ROUTE_NOT_VERIFIED"
+                        decision.warning_messages.append(
+                            "Tuyến hiện chỉ để tham khảo vì chưa đạt ngưỡng kiểm chứng của mô hình."
+                        )
+                else:
+                    passed.append("VEHICLE_CLEARANCE_CHECKED")
+                passed.append("DETERMINISTIC_WEIGHTS_OK")
 
-            if computation.distance_overhead_percent > 50.0:
-                failed.append("DETOUR_EXCEEDS_50_PERCENT")
-                detour_msg = (
-                    f"Tuyến tránh ngập phải đi vòng xa hơn +{computation.distance_overhead_percent:.1f}% "
-                    f"(vượt ngưỡng 50%). Bạn cân nhắc giữa thời gian di chuyển và mức độ an toàn."
+                if computation.distance_overhead_percent > 50.0:
+                    failed.append("DETOUR_EXCEEDS_50_PERCENT")
+                    detour_msg = (
+                        f"Tuyến tránh ngập phải đi vòng xa hơn +{computation.distance_overhead_percent:.1f}% "
+                        f"(vượt ngưỡng 50%). Bạn cân nhắc giữa thời gian di chuyển và mức độ an toàn."
+                    )
+                    if detour_msg not in decision.warning_messages:
+                        decision.warning_messages.append(detour_msg)
+                else:
+                    passed.append("DETOUR_WITHIN_50_PERCENT_BOUND")
+
+                verification = VerificationResult(
+                    is_valid=(len(failed) == 0),
+                    passed_checks=passed,
+                    failed_checks=failed,
                 )
-                if detour_msg not in decision.warning_messages:
-                    decision.warning_messages.append(detour_msg)
-            else:
-                passed.append("DETOUR_WITHIN_50_PERCENT_BOUND")
-
-            verification = VerificationResult(
-                is_valid=(len(failed) == 0),
-                passed_checks=passed,
-                failed_checks=failed,
-            )
             timings["6_verify_ms"] = round((time.perf_counter() - t4) * 1000, 2)
 
-            if out_map_path:
+            if out_map_path and computation is not None:
                 saved_map = self.save_folium_map(
                     computation=computation,
                     origin_name=intent.origin or "Điểm xuất phát",
@@ -237,9 +306,10 @@ class FloodPipelineOrchestrator:
             computation=computation,
             origin_name=intent.origin,
             dest_name=intent.destination,
-            force_fallback=force_fallback,
+            force_fallback=offline_mode,
             model_choice=model_choice,
             groq_api_key=groq_api_key,
+            rain_context=rain_context,
         )
         timings["7_respond_ms"] = round((time.perf_counter() - t5) * 1000, 2)
 
@@ -258,6 +328,7 @@ class FloodPipelineOrchestrator:
             verification=verification,
             final_response=final_resp,
             map_html_path=saved_map,
+            rain_context=rain_context,
         )
 
     @staticmethod
@@ -313,5 +384,6 @@ class FloodPipelineOrchestrator:
             popup=f"<b>Đích đến: {dest_name}</b>",
             icon=folium.Icon(color="green", icon="flag"),
         ).add_to(m)
+        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
         m.save(out_path)
         return out_path
