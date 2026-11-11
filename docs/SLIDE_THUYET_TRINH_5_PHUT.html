@@ -1,0 +1,1227 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slide Thuyết Trình 5 Phút — FloodAware (CSC10014)</title>
+  <style>
+    :root {
+      --bg-page: #F1F5F9;
+      --bg-slide: #FFFFFF;
+      --text-main: #0F172A;
+      --text-sub: #334155;
+      --text-muted: #64748B;
+      --border: #CBD5E1;
+      --border-light: #E2E8F0;
+      --accent: #0F766E;       /* Xanh đậm học thuật (Teal đậm) */
+      --accent-soft: #F0FDFA;
+      --accent-border: #99F6E4;
+      --navy: #1E293B;
+      --danger: #B91C1C;       /* Đỏ trầm cho cảnh báo ngập */
+      --danger-soft: #FEF2F2;
+      --safe: #15803D;         /* Xanh lá trầm cho an toàn */
+      --safe-soft: #F0FDF4;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: var(--bg-page);
+      color: var(--text-main);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      user-select: none;
+    }
+
+    /* Thanh điều hướng trên cùng */
+    .top-bar {
+      height: 46px;
+      background: var(--navy);
+      color: #F8FAFC;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+
+    .top-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .top-badge {
+      background: #334155;
+      color: #E2E8F0;
+      padding: 3px 10px;
+      border-radius: 4px;
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .top-bar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .nav-btn {
+      background: #334155;
+      color: #FFFFFF;
+      border: 1px solid #475569;
+      padding: 5px 12px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      transition: background 0.15s;
+    }
+
+    .nav-btn:hover {
+      background: #475569;
+    }
+
+    .timer-box {
+      background: #0F172A;
+      border: 1px solid #475569;
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-family: monospace;
+      font-size: 13px;
+      font-weight: 700;
+      color: #38BDF8;
+      cursor: pointer;
+    }
+
+    /* Khung chứa Slide 16:9 */
+    .viewport {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px 28px;
+      overflow: hidden;
+    }
+
+    .slide {
+      display: none;
+      width: 100%;
+      max-width: 1280px;
+      height: 100%;
+      max-height: 720px;
+      background: var(--bg-slide);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+      padding: 32px 44px 26px 44px;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+    }
+
+    .slide.active {
+      display: flex;
+    }
+
+    /* Header của từng Slide */
+    .slide-header {
+      border-bottom: 2px solid var(--navy);
+      padding-bottom: 12px;
+      margin-bottom: 18px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .slide-kicker {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      margin-bottom: 4px;
+    }
+
+    .slide-title {
+      font-size: 26px;
+      font-weight: 800;
+      color: var(--text-main);
+      letter-spacing: -0.02em;
+    }
+
+    .slide-time-pill {
+      background: #F1F5F9;
+      border: 1px solid var(--border);
+      color: var(--text-sub);
+      padding: 5px 12px;
+      border-radius: 4px;
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    /* Thân Slide */
+    .slide-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 0;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 22px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .grid-2-asym {
+      display: grid;
+      grid-template-columns: 1.05fr 1.25fr;
+      gap: 22px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+
+    /* Thẻ nội dung đơn giản, sạch sẽ */
+    .box {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 16px 18px;
+      background: #FFFFFF;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 10px;
+    }
+
+    .box-subtle {
+      background: #F8FAFC;
+    }
+
+    .box-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-main);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border-light);
+      padding-bottom: 6px;
+    }
+
+    /* Bảng dữ liệu tối giản */
+    table.clean-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+
+    table.clean-table th {
+      background: #F1F5F9;
+      color: var(--text-main);
+      text-align: left;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      font-weight: 700;
+    }
+
+    table.clean-table td {
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      color: var(--text-sub);
+      vertical-align: middle;
+    }
+
+    table.clean-table tr.highlight-row td {
+      background: var(--accent-soft);
+      color: var(--text-main);
+      font-weight: 700;
+      border-color: var(--accent);
+    }
+
+    /* Danh sách ngắn gọn */
+    ul.compact-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 14px;
+      color: var(--text-sub);
+      line-height: 1.45;
+    }
+
+    ul.compact-list li {
+      padding-left: 14px;
+      position: relative;
+    }
+
+    ul.compact-list li::before {
+      content: "•";
+      position: absolute;
+      left: 0;
+      color: var(--accent);
+      font-weight: 900;
+    }
+
+    /* Thẻ số liệu lớn */
+    .kpi-card {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px 16px;
+      background: #F8FAFC;
+    }
+
+    .kpi-num {
+      font-size: 28px;
+      font-weight: 800;
+      color: var(--text-main);
+      line-height: 1.1;
+      margin-bottom: 4px;
+    }
+
+    .kpi-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    /* Nhãn trạng thái */
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .tag-danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border: 1px solid #FECACA;
+    }
+
+    .tag-safe {
+      background: var(--safe-soft);
+      color: var(--safe);
+      border: 1px solid #BBF7D0;
+    }
+
+    .tag-neutral {
+      background: #F1F5F9;
+      color: var(--text-sub);
+      border: 1px solid var(--border);
+    }
+
+    /* Công thức toán học */
+    .formula-bar {
+      background: #F8FAFC;
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--navy);
+      padding: 10px 16px;
+      border-radius: 4px;
+      font-family: "Cambria Math", "Times New Roman", serif;
+      font-size: 17px;
+      color: var(--text-main);
+      text-align: center;
+    }
+
+    /* Footer của Slide */
+    .slide-footer {
+      border-top: 1px solid var(--border-light);
+      padding-top: 8px;
+      margin-top: 10px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    /* Thanh nhắc lời nói (Speaker Notes) ẩn/hiện bằng phím N */
+    .notes-drawer {
+      background: #1E293B;
+      color: #F1F5F9;
+      padding: 12px 28px;
+      font-size: 14px;
+      line-height: 1.5;
+      border-top: 2px solid #0F766E;
+      display: none;
+      flex-shrink: 0;
+    }
+
+    .notes-drawer.show {
+      display: block;
+    }
+
+    .notes-label {
+      color: #5EEAD4;
+      font-weight: 700;
+      font-size: 12px;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+
+    /* Chế độ In ra PDF (Cmd + P) chuẩn 16:9 Landscape */
+    @page {
+      size: 338.67mm 190.5mm;
+      margin: 0;
+    }
+    @media print {
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      body {
+        height: auto;
+        overflow: visible;
+        background: #FFFFFF;
+      }
+      .top-bar, .notes-drawer {
+        display: none !important;
+      }
+      .viewport {
+        padding: 0;
+        display: block;
+      }
+      .slide {
+        display: flex !important;
+        width: 338.67mm;
+        height: 190.5mm;
+        max-width: none;
+        max-height: none;
+        page-break-after: always;
+        break-after: page;
+        box-shadow: none;
+        border: none;
+        border-radius: 0;
+        margin: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- THANH ĐIỀU KHIỂN TRÊN CÙNG -->
+  <div class="top-bar">
+    <div class="top-bar-left">
+      <strong>FLOODAWARE — SLIDE THUYẾT TRÌNH 5 PHÚT (+1.0 BONUS POINT)</strong>
+      <span class="top-badge" id="slide-counter">Slide 1 / 6</span>
+    </div>
+    <div class="top-bar-right">
+      <div class="timer-box" id="timer-display" onclick="toggleTimer()" title="Bấm để Chạy/Dừng đồng hồ đếm ngược 5 phút">⏱️ 05:00 (Bấm để chạy)</div>
+      <button class="nav-btn" onclick="toggleNotes()">📝 Lời nhắc nói (Phím N)</button>
+      <button class="nav-btn" onclick="window.print()">🖨️ Xuất PDF (Cmd+P)</button>
+      <button class="nav-btn" onclick="prevSlide()">◀ Trước</button>
+      <button class="nav-btn" onclick="nextSlide()">Tiếp ▶</button>
+    </div>
+  </div>
+
+  <!-- KHUNG CHỨA 6 SLIDE -->
+  <div class="viewport">
+
+    <!-- ==================================================================
+         SLIDE 1: BÀI TOÁN, INPUT / OUTPUT & NGUỒN DỮ LIỆU (0:00 - 0:50)
+         ================================================================== -->
+    <section class="slide active" data-notes="Chào Thầy và các bạn. Nhóm trình bày đồ án FloodAware tại Quận 7, Quận 8, Nhà Bè. Vào ngày mưa lớn + triều cường, đường ngắn nhất trên Google Maps thường là đường trũng nhất và ngập sâu nhất (850m nhưng ngập 120cm gây chết máy). Hệ thống nhận Input gồm Điểm đi/đến, Loại xe (tay ga 15cm), Mưa; kết hợp 3 nguồn dữ liệu OSM, DEM và trạm Phú An; xuất Output gồm 2 tuyến song song và chỉ số đánh đổi Pareto.">
+      <div class="slide-header">
+        <div>
+          <div class="slide-kicker">CSC10014 — Tư Duy Tính Toán | Đồ Án FloodAware (Quận 7, Quận 8 &amp; Nhà Bè)</div>
+          <h1 class="slide-title">1. Bài Toán "Bẫy Đường Ngắn Nhất" — Input, Dữ Liệu &amp; Output</h1>
+        </div>
+        <span class="slide-time-pill">⏱️ 0:00 – 0:50 (50 giây)</span>
+      </div>
+
+      <div class="slide-body">
+        <!-- Hàng trên: Đối조 trực quan + Hình ảnh thực tế -->
+        <div class="grid-2">
+          <!-- Cột trái: So sánh trực quan Tuyến ngắn nhất vs Tuyến an toàn -->
+          <div class="box">
+            <div class="box-title">
+              <span>Thực tế từ Lotte Mart Q7 ➔ ĐH Tôn Đức Thắng</span>
+              <span class="tag tag-neutral">Mưa lớn + Triều 1,48m</span>
+            </div>
+
+            <!-- Sơ đồ SVG đối chiếu 2 lộ trình -->
+            <svg viewBox="0 0 540 165" style="width:100%; height:auto; margin: 4px 0;">
+              <!-- Nút xuất phát & đích -->
+              <circle cx="55" cy="82" r="22" fill="#1E293B"/>
+              <text x="55" y="80" text-anchor="middle" fill="#FFF" font-size="10" font-weight="bold">LOTTE</text>
+              <text x="55" y="92" text-anchor="middle" fill="#CBD5E1" font-size="9">Quận 7</text>
+
+              <circle cx="485" cy="82" r="22" fill="#0F766E"/>
+              <text x="485" y="80" text-anchor="middle" fill="#FFF" font-size="10" font-weight="bold">ĐH TĐT</text>
+              <text x="485" y="92" text-anchor="middle" fill="#CCFBF1" font-size="9">Đích đến</text>
+
+              <!-- Đường ngắn nhất (Đỏ nét đứt) -->
+              <path d="M 77 74 Q 270 25 463 74" fill="none" stroke="#B91C1C" stroke-width="3.5" stroke-dasharray="7,5"/>
+              <rect x="170" y="14" width="200" height="40" rx="5" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1.2"/>
+              <text x="270" y="31" text-anchor="middle" fill="#B91C1C" font-size="12" font-weight="bold">Tuyến ngắn nhất: 850m (3 phút)</text>
+              <text x="270" y="46" text-anchor="middle" fill="#7F1D1D" font-size="11">Ngập sâu 120cm ➔ Chết máy 100%</text>
+
+              <!-- Đường an toàn (Xanh nét liền) -->
+              <path d="M 77 92 Q 270 148 463 92" fill="none" stroke="#15803D" stroke-width="4"/>
+              <rect x="155" y="108" width="230" height="44" rx="5" fill="#F0FDF4" stroke="#15803D" stroke-width="1.2"/>
+              <text x="270" y="126" text-anchor="middle" fill="#15803D" font-size="12" font-weight="bold">Tuyến tránh ngập: 3,63km (+7 phút)</text>
+              <text x="270" y="143" text-anchor="middle" fill="#14532D" font-size="11">Nước &lt; 10cm ➔ Giảm 85,9% rủi ro</text>
+            </svg>
+
+            <div style="font-size:13px; color:var(--text-sub); background:#F8FAFC; padding:8px 12px; border-radius:4px; border:1px solid var(--border-light);">
+              <strong>Vấn đề cốt lõi:</strong> Đường ngắn nhất thường chạy dọc kênh rạch trũng thấp. Cần tìm đường <strong>phù hợp chiều cao cổ pô xe</strong> thay vì chỉ ngắn nhất.
+            </div>
+          </div>
+
+          <!-- Cột phải: Minh họa trực quan mặt cắt mực nước ngập so với cổ pô xe -->
+          <div class="box" style="padding:14px 18px;">
+            <div class="box-title">
+              <span>Mặt cắt trực quan: Ngưỡng cổ pô / gầm xe <i>C<sub>v</sub></i> so với mực nước</span>
+              <span class="tag tag-danger">Cổ pô xe ga = 15cm</span>
+            </div>
+            <div style="display:grid; grid-template-columns: 1.2fr 1fr; gap:14px; align-items:center; flex:1;">
+              <!-- Sơ đồ trực quan 3 nấc chiều cao gầm xe -->
+              <svg viewBox="0 0 300 175" style="width:100%; height:auto; border:1px solid var(--border-light); border-radius:6px; background:#F8FAFC;">
+                <!-- Vùng nước ngập nguy hiểm -->
+                <rect x="0" y="30" width="300" height="145" fill="#E0F2FE" opacity="0.55"/>
+                <line x1="0" y1="30" x2="300" y2="30" stroke="#B91C1C" stroke-width="2" stroke-dasharray="5,3"/>
+                <text x="10" y="22" font-size="10.5" font-weight="bold" fill="#B91C1C">Rốn ngập thực tế: 40cm – 120cm (Ngập lút xe)</text>
+
+                <!-- Mặt đường -->
+                <rect x="0" y="155" width="300" height="20" fill="#334155"/>
+                <text x="150" y="169" text-anchor="middle" font-size="10" fill="#F8FAFC" font-weight="bold">MẶT ĐƯỜNG NHỰA (0 cm)</text>
+
+                <!-- Cột 1: Xe tay ga 15cm -->
+                <rect x="28" y="118" width="60" height="37" rx="4" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1.8"/>
+                <text x="58" y="134" text-anchor="middle" font-size="11" font-weight="bold" fill="#B91C1C">15 cm</text>
+                <text x="58" y="148" text-anchor="middle" font-size="9.5" fill="#7F1D1D">Xe tay ga</text>
+
+                <!-- Cột 2: Xe số 25cm -->
+                <rect x="120" y="92" width="60" height="63" rx="4" fill="#FFFBEB" stroke="#B45309" stroke-width="1.8"/>
+                <text x="150" y="120" text-anchor="middle" font-size="11" font-weight="bold" fill="#B45309">25 cm</text>
+                <text x="150" y="136" text-anchor="middle" font-size="9.5" fill="#78350F">Xe số</text>
+
+                <!-- Cột 3: Ô tô 45cm -->
+                <rect x="212" y="45" width="60" height="110" rx="4" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.8"/>
+                <text x="242" y="95" text-anchor="middle" font-size="11" font-weight="bold" fill="#0F766E">45 cm</text>
+                <text x="242" y="111" text-anchor="middle" font-size="9.5" fill="#115E59">Ô tô con</text>
+              </svg>
+
+              <table class="clean-table" style="font-size:12.5px;">
+                <thead>
+                  <tr>
+                    <th>Phương tiện</th>
+                    <th>Ngưỡng <i>C<sub>v</sub></i></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="highlight-row">
+                    <td>🛵 Xe tay ga (Vision)</td>
+                    <td><strong>15 cm</strong></td>
+                  </tr>
+                  <tr>
+                    <td>🏍️ Xe số (Wave)</td>
+                    <td><strong>25 cm</strong></td>
+                  </tr>
+                  <tr>
+                    <td>🚗 Ô tô con</td>
+                    <td><strong>45 cm</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hàng dưới: Bảng Input - Nguồn dữ liệu - Output -->
+        <table class="clean-table">
+          <thead>
+            <tr>
+              <th style="width:28%;">📥 INPUT (Đầu vào người dùng)</th>
+              <th style="width:38%;">🗄️ NGUỒN DỮ LIỆU THỰC TẾ (Data Provenance)</th>
+              <th style="width:34%;">📤 OUTPUT (Đầu ra hệ thống)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                • <strong>Điểm đi &amp; Điểm đến</strong> (Tên đường / GPS)<br/>
+                • <strong>Loại xe:</strong> Tay ga (15cm), Xe số (25cm), Ô tô (45cm)<br/>
+                • <strong>Mức mưa &amp; Báo ngập cộng đồng</strong>
+              </td>
+              <td>
+                1. <strong>Đồ thị OpenStreetMap (OSM):</strong> 8.620 tuyến đường<br/>
+                2. <strong>Cao độ địa hình DEM:</strong> Độ sâu trũng 0,0 &rarr; 1,5m<br/>
+                3. <strong>Thủy triều Trạm Phú An:</strong> Tra cứu <i>O</i>(log <i>N</i>) theo giờ
+              </td>
+              <td>
+                1. <strong>2 Tuyến song song:</strong> <i>P<sub>short</sub></i> vs <i>P<sub>safe</sub></i><br/>
+                2. <strong>Chỉ số đánh đổi Pareto:</strong> &Delta;<i>L</i> (km) &amp; &Delta;<i>R</i> (%)<br/>
+                3. <strong>Chỉ dẫn từng chặng (Turn-by-Turn GPS)</strong>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="slide-footer">
+        <span>Đồ án Tư Duy Tính Toán (CSC10014) — Nhóm FloodAware</span>
+        <span>Slide 1 / 6</span>
+      </div>
+    </section>
+
+    <!-- ==================================================================
+         SLIDE 2: TRỤ CỘT 1 & 2 — DECOMPOSITION & ABSTRACTION (0:50 - 1:45)
+         ================================================================== -->
+    <section class="slide" data-notes="Trụ cột 1 (Decomposition): Nhóm chia thành 7 bước độc lập. AI chỉ được làm Bước 2 (đọc câu hỏi) và Bước 7 (diễn đạt câu trả lời). Toàn bộ phần tính đường ở giữa (Bước 3 đến Bước 6) là thuật toán toán học chính xác 100%, chống ảo giác AI. Trụ cột 2 (Abstraction): Giống bài toán mạng Internet của Thầy, nhóm lược bỏ vỉa hè, cây xanh, biến ngã tư thành Đỉnh V, đường thành Cạnh E, và gom hàng chục loại xe về đúng chiều cao cổ pô Cv (15-25-45cm).">
+      <div class="slide-header">
+        <div>
+          <div class="slide-kicker">Áp Dụng 4 Trụ Cột Tư Duy Tính Toán (Computational Thinking)</div>
+          <h1 class="slide-title">2. Phân Rã (Decomposition) &amp; Trừu Tượng Hóa (Abstraction)</h1>
+        </div>
+        <span class="slide-time-pill">⏱️ 0:50 – 1:45 (55 giây)</span>
+      </div>
+
+      <div class="slide-body">
+        <!-- Khối 1: Decomposition 7 bước -->
+        <div class="box box-subtle">
+          <div class="box-title">
+            <span>Trụ cột 1: Phân Rã (Decomposition) — Tách bạch AI và Thuật toán Tất định 7 Bước</span>
+            <span class="tag tag-safe">Chống AI bịa đường 100%</span>
+          </div>
+
+          <svg viewBox="0 0 1100 105" style="width:100%; height:auto;">
+            <!-- Bước 1 -->
+            <rect x="5" y="15" width="130" height="68" rx="6" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
+            <text x="70" y="38" text-anchor="middle" font-size="11" font-weight="bold" fill="#64748B">BƯỚC 1</text>
+            <text x="70" y="56" text-anchor="middle" font-size="13" font-weight="bold" fill="#0F172A">REQUEST</text>
+            <text x="70" y="73" text-anchor="middle" font-size="10" fill="#475569">Chuẩn hóa câu hỏi</text>
+
+            <!-- Bước 2 (AI) -->
+            <rect x="160" y="15" width="140" height="68" rx="6" fill="#F8FAFC" stroke="#64748B" stroke-width="1.8" stroke-dasharray="4,3"/>
+            <text x="230" y="38" text-anchor="middle" font-size="11" font-weight="bold" fill="#475569">BƯỚC 2 (AI)</text>
+            <text x="230" y="56" text-anchor="middle" font-size="13" font-weight="bold" fill="#0F172A">UNDERSTAND</text>
+            <text x="230" y="73" text-anchor="middle" font-size="10" fill="#475569">Bóc tách thực thể</text>
+
+            <!-- Khung bao Bước 3-6 (100% Toán học tất định) -->
+            <rect x="320" y="4" width="610" height="92" rx="8" fill="#F0FDFA" stroke="#0F766E" stroke-width="2"/>
+            <text x="625" y="18" text-anchor="middle" font-size="11" font-weight="bold" fill="#0F766E">LÕI TOÁN HỌC TẤT ĐỊNH 100% (AI KHÔNG ĐƯỢC CAN THIỆP)</text>
+
+            <rect x="335" y="25" width="135" height="62" rx="5" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5"/>
+            <text x="402" y="46" text-anchor="middle" font-size="12" font-weight="bold" fill="#0F766E">3. ROUTE</text>
+            <text x="402" y="64" text-anchor="middle" font-size="10" fill="#334155">Rẽ 5 nhánh xử lý</text>
+
+            <rect x="485" y="25" width="140" height="62" rx="5" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5"/>
+            <text x="555" y="46" text-anchor="middle" font-size="12" font-weight="bold" fill="#0F766E">4. COMPUTE</text>
+            <text x="555" y="64" text-anchor="middle" font-size="10" fill="#334155">Dual-Dijkstra (6.8ms)</text>
+
+            <rect x="640" y="25" width="135" height="62" rx="5" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5"/>
+            <text x="707" y="46" text-anchor="middle" font-size="12" font-weight="bold" fill="#0F766E">5. REASON</text>
+            <text x="707" y="64" text-anchor="middle" font-size="10" fill="#334155">Đánh đổi Pareto</text>
+
+            <rect x="790" y="25" width="125" height="62" rx="5" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5"/>
+            <text x="852" y="46" text-anchor="middle" font-size="12" font-weight="bold" fill="#0F766E">6. VERIFY</text>
+            <text x="852" y="64" text-anchor="middle" font-size="10" fill="#334155">Kiểm chứng ≤ 50%</text>
+
+            <!-- Bước 7 (AI) -->
+            <rect x="950" y="15" width="140" height="68" rx="6" fill="#F8FAFC" stroke="#64748B" stroke-width="1.8" stroke-dasharray="4,3"/>
+            <text x="1020" y="38" text-anchor="middle" font-size="11" font-weight="bold" fill="#475569">BƯỚC 7 (AI)</text>
+            <text x="1020" y="56" text-anchor="middle" font-size="13" font-weight="bold" fill="#0F172A">RESPOND</text>
+            <text x="1020" y="73" text-anchor="middle" font-size="10" fill="#475569">Diễn đạt lời khuyên</text>
+          </svg>
+        </div>
+
+        <!-- Khối 2: Abstraction -->
+        <div class="box" style="flex:1;">
+          <div class="box-title">
+            <span>Trụ cột 2: Trừu Tượng Hóa (Abstraction) — Chuyển Đô Thị Thực Thành Đồ Thị <i>G = (V, E, W)</i></span>
+            <span class="tag tag-neutral">Tương tự bài toán định tuyến Router Internet</span>
+          </div>
+
+          <table class="clean-table">
+            <thead>
+              <tr>
+                <th style="width:26%;">Thực thể ngoài đời thực</th>
+                <th style="width:32%;">Chi tiết thừa bị lược bỏ (Strip Out)</th>
+                <th style="width:42%;">Biểu diễn Toán học cốt lõi giữ lại</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Ngã ba, ngã tư, vòng xoay</strong></td>
+                <td>Đèn tín hiệu, vạch kẻ đường, biển quảng cáo</td>
+                <td><strong>Tập đỉnh <i>V</i></strong>: Tọa độ (<i>lat, lon</i>) — <strong>662 nút</strong> hành lang ngập</td>
+              </tr>
+              <tr>
+                <td><strong>Con đường phố Quận 7, Nhà Bè</strong></td>
+                <td>Cây xanh, mặt nhựa, nhà dân, hàng quán</td>
+                <td><strong>Tập cạnh có hướng <i>E</i></strong>: (<i>u, v, L<sub>e</sub></i>, oneway) — <strong>45.761 đoạn cắt</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Mưa lớn + Triều cường + Hố trũng</strong></td>
+                <td>Sóng nước, gió, nhiệt độ không khí</td>
+                <td><strong>Độ sâu ngập <i>h<sub>e</sub></i> (m)</strong> &amp; <strong>Điểm rủi ro chuẩn hóa <i>R<sub>e</sub></i> &isin; [0, 1]</strong></td>
+              </tr>
+              <tr class="highlight-row">
+                <td><strong>Hàng chục dòng xe (Vision, Wave...)</strong></td>
+                <td>Màu sơn, hãng xe, biển số, dung tích xi-lanh</td>
+                <td><strong>Ngưỡng gầm/cổ pô an toàn <i>C<sub>v</sub></i></strong>: <strong>15cm</strong> (Ga) | <strong>25cm</strong> (Số) | <strong>45cm</strong> (Ô tô)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Đồ án Tư Duy Tính Toán (CSC10014) — Nhóm FloodAware</span>
+        <span>Slide 2 / 6</span>
+      </div>
+    </section>
+
+    <!-- ==================================================================
+         SLIDE 3: TRỤ CỘT 3 & 4 — PATTERN RECOGNITION -> ALGORITHM (1:45 - 2:50)
+         ================================================================== -->
+    <section class="slide" data-notes="Từ mô hình đồ thị, nhóm phát hiện 3 quy luật thực tế (Pattern Recognition) dẫn thẳng tới Thiết kế thuật toán (Algorithm Design): (1) Đường dài 1,5km chỉ ngập 80m ở giữa -> Thiết kế thuật toán Edge Splitting cắt nhỏ mọi con đường thành từng đoạn 50-100m (bằng khoảng cách 2 cột điện). (2) Đường ngắn nhất luôn chạy ven kênh ngập sâu -> Chạy Dual-Dijkstra 2 lộ trình song song. (3) Người dân chỉ chịu đi vòng tối đa 50% -> Kiểm chứng Deontic ở Bước 6.">
+      <div class="slide-header">
+        <div>
+          <div class="slide-kicker">Chuỗi Liên Kết Nhân Quả: Abstraction ➔ Pattern Recognition ➔ Algorithm Design</div>
+          <h1 class="slide-title">3. Nhận Diện Quy Luật &amp; Thiết Kế Thuật Toán Cắt Cạnh 50m</h1>
+        </div>
+        <span class="slide-time-pill">⏱️ 1:45 – 2:50 (65 giây)</span>
+      </div>
+
+      <div class="slide-body">
+        <!-- Hình vẽ minh họa kỹ thuật Edge Splitting 50m -->
+        <div class="box box-subtle">
+          <div class="box-title">
+            <span>Minh họa Kỹ thuật Cắt nhỏ cạnh (Edge Splitting 50m – 100m = Khoảng cách 2 cây cột điện)</span>
+            <span class="tag tag-safe">8.620 đường ➔ 45.761 đoạn con</span>
+          </div>
+
+          <svg viewBox="0 0 1080 115" style="width:100%; height:auto;">
+            <!-- Trước khi cắt -->
+            <text x="15" y="32" font-size="13" font-weight="bold" fill="#B91C1C">❌ Trước khi cắt (1 cạnh dài 1.500m):</text>
+            <line x1="270" y1="28" x2="680" y2="28" stroke="#B91C1C" stroke-width="6"/>
+            <circle cx="270" cy="28" r="7" fill="#0F172A"/>
+            <circle cx="680" cy="28" r="7" fill="#0F172A"/>
+            <rect x="430" y="14" width="90" height="28" rx="4" fill="#FEF2F2" stroke="#B91C1C"/>
+            <text x="475" y="32" text-anchor="middle" font-size="11" font-weight="bold" fill="#B91C1C">Hố ngập 80m</text>
+            <text x="700" y="32" font-size="12" fill="#475569">➔ Phạt oan cả 1,5km hoặc làm xe chết máy</text>
+
+            <!-- Sau khi cắt -->
+            <text x="15" y="88" font-size="13" font-weight="bold" fill="#0F766E">✅ Sau khi cắt nhỏ mỗi 50m – 100m:</text>
+            <line x1="270" y1="84" x2="430" y2="84" stroke="#15803D" stroke-width="6"/>
+            <line x1="430" y1="84" x2="520" y2="84" stroke="#B91C1C" stroke-width="6"/>
+            <line x1="520" y1="84" x2="680" y2="84" stroke="#15803D" stroke-width="6"/>
+            <!-- Các nút phụ 50m -->
+            <circle cx="270" cy="84" r="6" fill="#0F172A"/>
+            <circle cx="323" cy="84" r="5" fill="#15803D"/>
+            <circle cx="376" cy="84" r="5" fill="#15803D"/>
+            <circle cx="430" cy="84" r="6" fill="#B91C1C"/>
+            <circle cx="475" cy="84" r="6" fill="#B91C1C"/>
+            <circle cx="520" cy="84" r="6" fill="#B91C1C"/>
+            <circle cx="573" cy="84" r="5" fill="#15803D"/>
+            <circle cx="626" cy="84" r="5" fill="#15803D"/>
+            <circle cx="680" cy="84" r="6" fill="#0F172A"/>
+            <text x="475" y="108" text-anchor="middle" font-size="11" font-weight="bold" fill="#B91C1C">Chỉ cắt/phạt đúng đoạn ngập 80m</text>
+            <text x="700" y="88" font-size="12" fill="#0F766E" font-weight="bold">➔ Giữ nguyên 1.420m đường khô ráo</text>
+          </svg>
+        </div>
+
+        <!-- Bảng 3 chuỗi liên kết Pattern -> Algorithm -->
+        <div class="box" style="flex:1;">
+          <div class="box-title">
+            <span>3 Chuỗi Liên Kết Trực Tiếp: Từ Quy Luật Thực Tế (Pattern) ➔ Giải Thuật (Algorithm)</span>
+            <span class="tag tag-neutral">Độ phức tạp <i>O</i>((<i>V + E</i>) log <i>V</i>)</span>
+          </div>
+
+          <table class="clean-table">
+            <thead>
+              <tr>
+                <th style="width:28%;">Quy luật phát hiện (Pattern Recognition)</th>
+                <th style="width:34%;">Hệ quả nếu dùng thuật toán thường</th>
+                <th style="width:38%;">Thiết kế Thuật toán của nhóm (Algorithm Design)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>1. Bẫy đường ngắn nhất</strong><br/>Đường ngắn nhất luôn chạy ven kênh rạch (Trần Xuân Soạn, Huỳnh Tấn Phát).</td>
+                <td>Dijkstra chuẩn (<i>W = L<sub>e</sub></i>) luôn dẫn xe lao thẳng vào rốn ngập 120cm.</td>
+                <td><strong>Dual-Dijkstra Trọng số Phạt Phi Tuyến:</strong><br/><i>W<sub>safe</sub>(e) = L<sub>e</sub> &middot; [1 + &gamma;<sub>rain</sub> &middot; min(4, &beta;R<sub>e</sub>) &middot; VehicleFactor]</i></td>
+              </tr>
+              <tr class="highlight-row">
+                <td><strong>2. Hố ngập cục bộ trong cạnh dài</strong><br/>Đường dài 1,5km chỉ trũng ngập ở 1 đoạn ngắn 80m.</td>
+                <td>Hoặc phạt oan cả con đường dài, hoặc làm loãng rủi ro trung bình.</td>
+                <td><strong>Edge Splitting (50m – 100m) &amp; Edge Pruning:</strong><br/>Chèn nút phụ mỗi 50m; cắt bỏ đúng đoạn ngập vượt cổ pô <i>h<sub>e</sub> &ge; C<sub>v</sub></i>.</td>
+              </tr>
+              <tr>
+                <td><strong>3. Ngưỡng chịu đựng đi vòng</strong><br/>Người dân chỉ chấp nhận đi vòng thêm tối đa <strong>+50%</strong> quãng đường.</td>
+                <td>Nếu bắt đi vòng gấp đôi, gấp ba thì người dùng bỏ app và liều lội nước.</td>
+                <td><strong>Deontic Verification (Bước 6):</strong><br/>Kiểm tra ràng buộc Detour &le; 50%; phát cảnh báo minh bạch khi vượt ngưỡng.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Đồ án Tư Duy Tính Toán (CSC10014) — Nhóm FloodAware</span>
+        <span>Slide 3 / 6</span>
+      </div>
+    </section>
+
+    <!-- ==================================================================
+         SLIDE 4: THAM SỐ TỐI ƯU 1 — HỆ SỐ PHẠT NGẬP PARETO BETA = 4.5 (2:50 - 3:45)
+         ================================================================== -->
+    <section class="slide" data-notes="Tham số thứ nhất là Beta — mức độ phạt rủi ro ngập. Khi Beta = 0, thuật toán chọn đường 850m ngập 120cm chết máy. Khi Beta >= 10, quá sợ nước nên đi vòng quá xa. Để tìm Beta tối ưu, nhóm viết code chạy tự động trên 100 kịch bản thực tế, quét Beta từ 0 đến 10. Đồ thị thực nghiệm chỉ ra điểm hội tụ vàng tại Beta = 4.5: giảm rủi ro đạt đỉnh 40,8% toàn mạng (85,9% trên tuyến Lotte -> TĐT) và độ đi vòng trung bình dưới trần 50%.">
+      <div class="slide-header">
+        <div>
+          <div class="slide-kicker">Thiết Kế Tham Số Tối Ưu Hóa #1 (Optimization Parameter &amp; Pareto Trade-off)</div>
+          <h1 class="slide-title">4. Tham Số Phạt Ngập &beta; = 4.5 — Thực Nghiệm Trên 100 Kịch Bản</h1>
+        </div>
+        <span class="slide-time-pill">⏱️ 2:50 – 3:45 (55 giây)</span>
+      </div>
+
+      <div class="slide-body">
+        <div class="grid-2-asym">
+          <!-- Cột trái: Bảng so sánh 3 vùng giá trị Beta + Công thức -->
+          <div class="box">
+            <div class="box-title">
+              <span>Ảnh hưởng của &beta; đến nghiệm lộ trình tối ưu</span>
+              <span class="tag tag-safe">Sweet Spot: &beta;* = 4.5</span>
+            </div>
+
+            <div class="formula-bar" style="margin-bottom:10px; font-size:15.5px;">
+              <i>W<sub>safe</sub>(e) = L<sub>e</sub> &middot; [ 1 + &gamma;<sub>rain</sub> &middot; min(4.0, <strong>&beta;</strong> &middot; R<sub>e</sub>) &middot; VehicleFactor ]</i>
+            </div>
+
+            <table class="clean-table" style="font-size:13px;">
+              <thead>
+                <tr>
+                  <th>Giá trị &beta;</th>
+                  <th>Giảm rủi ro TB</th>
+                  <th>Hệ quả thực tế (Lotte Q7 ➔ ĐH TĐT)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>&beta; = 0.0</strong><br/><span style="font-size:11px; color:#64748B;">(Không phạt)</span></td>
+                  <td>26,2%</td>
+                  <td>Đi đường ngắn <strong>850m</strong> xuyên rốn ngập <strong>120cm</strong> ➔ <span style="color:var(--danger); font-weight:700;">Chết máy</span></td>
+                </tr>
+                <tr>
+                  <td><strong>&beta; = 1.0 – 2.0</strong><br/><span style="font-size:11px; color:#64748B;">(Phạt nhẹ)</span></td>
+                  <td>32,4% – 37,9%</td>
+                  <td>Vẫn đi sát mép các đoạn đường trũng mấp mé cổ pô 15cm.</td>
+                </tr>
+                <tr class="highlight-row">
+                  <td><strong>&beta;* = 4.5</strong><br/><span style="font-size:11px; color:#0F766E;">(Điểm tối ưu)</span></td>
+                  <td><strong>40,8% (Đỉnh)</strong><br/><span style="font-size:11px;">(Tuyến mẫu: 85,9%)</span></td>
+                  <td>Rẽ qua Nguyễn Thị Thập (<strong>3,63km</strong>), nước &lt; 10cm, đi vòng TB <strong>48,5% &le; 50%</strong>.</td>
+                </tr>
+                <tr>
+                  <td><strong>&beta; &ge; 10.0</strong><br/><span style="font-size:11px; color:#64748B;">(Quá sợ nước)</span></td>
+                  <td>39,1% – 40,8%<br/><span style="font-size:11px;">(Bão hòa)</span></td>
+                  <td>Né cả vũng nước 2cm, bắt đi vòng xa lãng phí mà không an toàn hơn.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Cột phải: Đồ thị kết quả thực nghiệm quét Beta từ 0.0 -> 10.0 -->
+          <div class="box">
+            <div class="box-title">
+              <span>Đồ thị thực nghiệm quét &beta; &isin; [0.0, 10.0] (evaluation/results/beta_sweep.csv)</span>
+              <span class="tag tag-neutral">100 kịch bản tự động</span>
+            </div>
+
+            <svg viewBox="0 0 580 280" style="width:100%; height:auto;">
+              <!-- Lưới ngang -->
+              <line x1="55" y1="35" x2="545" y2="35" stroke="#E2E8F0" stroke-width="1"/>
+              <line x1="55" y1="85" x2="545" y2="85" stroke="#E2E8F0" stroke-width="1"/>
+              <line x1="55" y1="135" x2="545" y2="135" stroke="#E2E8F0" stroke-width="1"/>
+              <line x1="55" y1="185" x2="545" y2="185" stroke="#E2E8F0" stroke-width="1"/>
+              <line x1="55" y1="225" x2="545" y2="225" stroke="#334155" stroke-width="1.5"/>
+              <line x1="55" y1="25" x2="55" y2="225" stroke="#334155" stroke-width="1.5"/>
+
+              <!-- Nhãn trục Y (% Giảm rủi ro) -->
+              <text x="48" y="40" text-anchor="end" font-size="11" fill="#475569">42%</text>
+              <text x="48" y="90" text-anchor="end" font-size="11" fill="#475569">38%</text>
+              <text x="48" y="140" text-anchor="end" font-size="11" fill="#475569">34%</text>
+              <text x="48" y="190" text-anchor="end" font-size="11" fill="#475569">30%</text>
+              <text x="48" y="225" text-anchor="end" font-size="11" fill="#475569">25%</text>
+
+              <!-- Nhãn trục X (Giá trị Beta từ 0 đến 10) -->
+              <text x="65" y="245" text-anchor="middle" font-size="11" font-weight="bold" fill="#334155">0.0</text>
+              <text x="159" y="245" text-anchor="middle" font-size="11" fill="#334155">2.0</text>
+              <text x="276" y="245" text-anchor="middle" font-size="12" font-weight="bold" fill="#0F766E">4.5 (Tối ưu)</text>
+              <text x="347" y="245" text-anchor="middle" font-size="11" fill="#334155">6.0</text>
+              <text x="441" y="245" text-anchor="middle" font-size="11" fill="#334155">8.0</text>
+              <text x="535" y="245" text-anchor="middle" font-size="11" fill="#334155">10.0</text>
+              <text x="300" y="268" text-anchor="middle" font-size="12" font-weight="bold" fill="#0F172A">Tham số phạt rủi ro ngập (Beta)</text>
+
+              <!-- Vùng đánh dấu Sweet Spot Beta = 4.5 -->
+              <rect x="256" y="25" width="42" height="200" fill="#CCFBF1" opacity="0.55"/>
+              <line x1="276" y1="25" x2="276" y2="225" stroke="#0F766E" stroke-width="2" stroke-dasharray="5,4"/>
+
+              <!-- Đường biểu diễn % Giảm rủi ro trung bình (Dữ liệu thật từ beta_sweep.csv) -->
+              <!-- Điểm: (0, 26.22%)->y=211, (1, 32.37%)->y=152, (1.5, 36.98%)->y=98, (2.0, 37.88%)->y=87, (3.0, 40.27%)->y=58, (4.5, 40.79%)->y=50, (6.0, 40.79%)->y=50, (8.0, 40.27%)->y=58, (10.0, 39.14%)->y=72 -->
+              <polyline
+                fill="none"
+                stroke="#0F766E"
+                stroke-width="3.5"
+                points="65,211 112,152 135,98 159,87 206,58 253,58 276,50 347,50 441,58 535,72"
+              />
+
+              <!-- Các điểm nút -->
+              <circle cx="65" cy="211" r="5" fill="#B91C1C"/>
+              <circle cx="159" cy="87" r="4.5" fill="#0F766E"/>
+              <circle cx="206" cy="58" r="4.5" fill="#0F766E"/>
+              <circle cx="276" cy="50" r="7" fill="#0F766E" stroke="#FFFFFF" stroke-width="2"/>
+              <circle cx="347" cy="50" r="4.5" fill="#0F766E"/>
+              <circle cx="535" cy="72" r="4.5" fill="#64748B"/>
+
+              <!-- Chú thích điểm tối ưu -->
+              <rect x="290" y="30" width="235" height="44" rx="5" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5"/>
+              <text x="407" y="48" text-anchor="middle" font-size="12" font-weight="bold" fill="#0F766E">Đỉnh hội tụ: Beta = 4.5 (Giảm 40,8%)</text>
+              <text x="407" y="65" text-anchor="middle" font-size="11" fill="#334155">Đi vòng TB toàn mạng: 48,5% (≤ 50%)</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Đồ án Tư Duy Tính Toán (CSC10014) — Nhóm FloodAware</span>
+        <span>Slide 4 / 6</span>
+      </div>
+    </section>
+
+    <!-- ==================================================================
+         SLIDE 5: THAM SỐ TỐI ƯU 2 — ALPHA = 0.35 EWMA TỪ TCP/IP (3:45 - 4:30)
+         ================================================================== -->
+    <section class="slide" data-notes="Tham số thứ hai là Alpha — làm mượt tin báo ngập từ người dân, kế thừa trực tiếp từ công thức tính Estimated RTT trong giao thức TCP/IP mà Thầy đã gợi ý. Trong mạng Internet có hàng nghìn gói tin/giây nên dùng Alpha = 0.125; nhưng ngoài đường phố chỉ có vài người nhắn tin, nếu giữ 0.125 thì phải đợi 4-7 người báo mới đổi đường (quá trễ). Còn nếu Alpha >= 0.5 thì 1 người báo giả cũng làm khóa đường. Nhóm tìm ra Alpha = 0.35 kết hợp chốt chặn đồng thuận 3 người: chống nhiễu hoàn toàn mà phản ứng ngay sau 2-3 tin báo thật.">
+      <div class="slide-header">
+        <div>
+          <div class="slide-kicker">Thiết Kế Tham Số Tối Ưu Hóa #2 (Liên Hệ Trực Tiếp Gợi Ý TCP/IP RFC 6298 Của Thầy)</div>
+          <h1 class="slide-title">5. Tham Số Lọc Nhiễu Cộng Đồng &alpha; = 0.35 (EWMA từ TCP/IP)</h1>
+        </div>
+        <span class="slide-time-pill">⏱️ 3:45 – 4:30 (45 giây)</span>
+      </div>
+
+      <div class="slide-body">
+        <!-- Hộp đối chiếu công thức TCP/IP vs FloodAware -->
+        <div class="grid-2" style="flex:0 0 auto;">
+          <div class="formula-bar">
+            <div style="font-family:var(--font-sans); font-size:12px; font-weight:700; color:var(--text-muted); margin-bottom:2px;">GIAO THỨC MẠNG TCP/IP (RFC 6298 — GỢI Ý CỦA THẦY)</div>
+            <i>EstimatedRTT<sub>t</sub> = (1 &minus; &alpha;) &middot; EstimatedRTT<sub>t&minus;1</sub> + &alpha; &middot; SampleRTT<sub>t</sub></i>
+          </div>
+          <div class="formula-bar" style="border-left-color:var(--accent); background:var(--accent-soft);">
+            <div style="font-family:var(--font-sans); font-size:12px; font-weight:700; color:var(--accent); margin-bottom:2px;">FLOODAWARE EWMA (CẬP NHẬT ĐỘ SÂU NGẬP THỜI GIAN THỰC)</div>
+            <i>h<sub>mới</sub>(e) = (1 &minus; <strong>0.35</strong>) &middot; h<sub>nền</sub>(e) + <strong>0.35</strong> &middot; h<sub>báo cáo</sub>(e)</i>
+          </div>
+        </div>
+
+        <div class="grid-2" style="flex:1;">
+          <!-- Cột trái: Bảng độ nhạy Alpha từ alpha_sensitivity.csv -->
+          <div class="box">
+            <div class="box-title">
+              <span>Kịch bản: Đường nền 5cm, có người dân báo ngập sâu 40cm</span>
+              <span class="tag tag-safe">Chốt chặn &ge; 3 người/60p</span>
+            </div>
+
+            <table class="clean-table" style="font-size:12.8px;">
+              <thead>
+                <tr>
+                  <th>Hệ số &alpha;</th>
+                  <th>Sau 1 người báo</th>
+                  <th>Sau 2 người báo</th>
+                  <th>Sau 3 người báo</th>
+                  <th>Đánh giá thực tế</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>&alpha; = 0.125</strong><br/><span style="font-size:11px; color:#64748B;">(Chuẩn TCP/IP)</span></td>
+                  <td>9,4 cm</td>
+                  <td>13,2 cm<br/><span style="font-size:11px; color:var(--danger);">(&lt; 15cm xe ga)</span></td>
+                  <td>16,6 cm</td>
+                  <td><span class="tag tag-danger">Quá trễ</span> Cần 3–7 người báo mới đổi đường.</td>
+                </tr>
+                <tr class="highlight-row">
+                  <td><strong>&alpha;* = 0.35</strong><br/><span style="font-size:11px; color:#0F766E;">(Tối ưu)</span></td>
+                  <td><strong>17,3 cm</strong><br/><span style="font-size:11px;">(Cảnh báo sớm)</span></td>
+                  <td><strong>25,2 cm</strong><br/><span style="font-size:11px;">(Vượt xe số 25cm)</span></td>
+                  <td><strong>30,4 cm</strong><br/><span style="font-size:11px;">(Lưu CSDL)</span></td>
+                  <td><span class="tag tag-safe">Tối ưu</span> Chống 1 tin giả, bẻ lái ngay ở tin thứ 2–3.</td>
+                </tr>
+                <tr>
+                  <td><strong>&alpha; &ge; 0.50</strong><br/><span style="font-size:11px; color:#64748B;">(Quá nhạy)</span></td>
+                  <td>22,5 cm – 40 cm</td>
+                  <td>31,3 cm – 40 cm</td>
+                  <td>35,6 cm – 40 cm</td>
+                  <td><span class="tag tag-danger">Nhiễu</span> Chỉ 1 người bấm nhầm cũng khóa oan đường.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Cột phải: Biểu đồ hội tụ mức nước sau 1, 2, 3 người báo -->
+          <div class="box">
+            <div class="box-title">
+              <span>Đồ thị phản ứng mực nước theo số lượng tin báo cộng đồng</span>
+              <span class="tag tag-neutral">Tốc độ cập nhật: 6,85 ms</span>
+            </div>
+
+            <svg viewBox="0 0 540 220" style="width:100%; height:auto;">
+              <!-- Trục tọa độ -->
+              <line x1="55" y1="190" x2="510" y2="190" stroke="#334155" stroke-width="1.5"/>
+              <line x1="55" y1="20" x2="55" y2="190" stroke="#334155" stroke-width="1.5"/>
+
+              <!-- Đường ngưỡng gầm xe 15cm và 25cm -->
+              <!-- y = 190 - cm * 4 -->
+              <line x1="55" y1="130" x2="510" y2="130" stroke="#D97706" stroke-width="1.5" stroke-dasharray="4,4"/>
+              <text x="64" y="123" text-anchor="start" font-size="10" font-weight="bold" fill="#B45309">Cổ pô Xe ga (15cm)</text>
+
+              <line x1="55" y1="90" x2="510" y2="90" stroke="#B91C1C" stroke-width="1.5" stroke-dasharray="4,4"/>
+              <text x="64" y="83" text-anchor="start" font-size="10" font-weight="bold" fill="#B91C1C">Gầm Xe số (25cm)</text>
+
+              <!-- Nhãn trục Y -->
+              <text x="48" y="174" text-anchor="end" font-size="11" fill="#475569">5cm</text>
+              <text x="48" y="134" text-anchor="end" font-size="11" fill="#475569">15cm</text>
+              <text x="48" y="94" text-anchor="end" font-size="11" fill="#475569">25cm</text>
+              <text x="48" y="34" text-anchor="end" font-size="11" fill="#475569">40cm</text>
+
+              <!-- Nhãn trục X -->
+              <text x="80" y="208" text-anchor="middle" font-size="11" font-weight="bold" fill="#334155">Nền (0)</text>
+              <text x="210" y="208" text-anchor="middle" font-size="11" font-weight="bold" fill="#334155">1 người báo</text>
+              <text x="340" y="208" text-anchor="middle" font-size="11" font-weight="bold" fill="#334155">2 người báo</text>
+              <text x="470" y="208" text-anchor="middle" font-size="11" font-weight="bold" fill="#334155">3 người báo</text>
+
+              <!-- Đường Alpha = 0.125 (Xám: 5 -> 9.4 -> 13.2 -> 16.6) -->
+              <polyline fill="none" stroke="#94A3B8" stroke-width="2.5" points="80,170 210,152 340,137 470,124"/>
+              <text x="455" y="148" text-anchor="middle" font-size="10.5" fill="#64748B" font-weight="bold">&alpha; = 0.125 (Chậm)</text>
+
+              <!-- Đường Alpha = 0.50 (Đỏ đứt: 5 -> 22.5 -> 31.3 -> 35.6) -->
+              <polyline fill="none" stroke="#B91C1C" stroke-width="2" stroke-dasharray="5,4" points="80,170 210,100 340,65 470,48"/>
+              <text x="330" y="46" text-anchor="middle" font-size="10.5" fill="#B91C1C" font-weight="bold">&alpha; = 0.50 (Bị nhiễu)</text>
+
+              <!-- Đường Alpha = 0.35 (Xanh đậm: 5 -> 17.25 -> 25.21 -> 30.39) -->
+              <polyline fill="none" stroke="#0F766E" stroke-width="3.5" points="80,170 210,121 340,89 470,68"/>
+              <circle cx="80" cy="170" r="4.5" fill="#0F766E"/>
+              <circle cx="210" cy="121" r="5.5" fill="#0F766E"/>
+              <circle cx="340" cy="89" r="5.5" fill="#0F766E"/>
+              <circle cx="470" cy="68" r="6" fill="#0F766E"/>
+              <text x="445" y="106" text-anchor="middle" font-size="11" fill="#0F766E" font-weight="bold">&alpha;* = 0.35 (Tối ưu: 30,4cm)</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Đồ án Tư Duy Tính Toán (CSC10014) — Nhóm FloodAware</span>
+        <span>Slide 5 / 6</span>
+      </div>
+    </section>
+
+    <!-- ==================================================================
+         SLIDE 6: TỔNG KẾT & PHẢN BIỆN Q&A (4:30 - 5:00)
+         ================================================================== -->
+    <section class="slide" data-notes="Tóm lại, nhờ kết hợp 4 trụ cột Tư duy tính toán (cắt nhỏ đường thành từng đoạn 50m bằng khoảng cách 2 cột điện, tách bạch AI với thuật toán Dijkstra) và tìm ra bộ tham số tối ưu Beta = 4.5, Alpha = 0.35 trên 100 lộ trình thực tế, hệ thống FloodAware đã giải quyết trọn vẹn bài toán đánh đổi giữa quãng đường đi vòng và sự an toàn của chiếc xe. Cảm ơn Thầy và các bạn đã lắng nghe!">
+      <div class="slide-header">
+        <div>
+          <div class="slide-kicker">Kết Luận Đồ Án &amp; Sẵn Sàng Phản Biện (Defense Q&amp;A)</div>
+          <h1 class="slide-title">6. Tổng Kết Mạch Tư Duy Tính Toán &amp; Kết Quả Thực Nghiệm</h1>
+        </div>
+        <span class="slide-time-pill">⏱️ 4:30 – 5:00 (30 giây)</span>
+      </div>
+
+      <div class="slide-body">
+        <!-- 4 Thẻ KPI lớn -->
+        <div class="grid-4">
+          <div class="kpi-card">
+            <div class="kpi-num" style="color:var(--accent);">45.761</div>
+            <div class="kpi-label">Đoạn đường cắt nhỏ 50m – 100m (từ 8.620 tuyến OSM)</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-num" style="color:var(--safe);">-85,9%</div>
+            <div class="kpi-label">Giảm rủi ro ngập tuyến Lotte Q7 ➔ ĐH TĐT (TB toàn mạng: -40,8%)</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-num" style="color:var(--navy);">6,85 ms</div>
+            <div class="kpi-label">Thời gian chạy Dual-Dijkstra trung bình (99/100 truy vấn &lt; 50ms)</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-num" style="color:var(--accent);">288 / 288</div>
+            <div class="kpi-label">Kiểm thử tự động Pytest đạt 100% (Toán học tất định)</div>
+          </div>
+        </div>
+
+        <!-- Bảng tổng kết chuỗi tư duy 1 phút -->
+        <div class="box" style="flex:1;">
+          <div class="box-title">
+            <span>Tóm tắt toàn bộ Chuỗi Tư Duy Tính Toán của Đồ án FloodAware</span>
+            <span class="tag tag-safe">Sẵn sàng nhận câu hỏi phản biện từ Thầy</span>
+          </div>
+
+          <table class="clean-table">
+            <thead>
+              <tr>
+                <th style="width:20%;">Trụ cột / Thành phần</th>
+                <th style="width:42%;">Giải pháp kỹ thuật cốt lõi</th>
+                <th style="width:38%;">Giá trị mang lại cho người đi đường</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>1. Decomposition</strong></td>
+                <td>Pipeline 7 bước độc lập; cô lập AI ở Bước 2 &amp; Bước 7.</td>
+                <td>Loại bỏ 100% nguy cơ AI bịa tên đường hoặc chỉ đi ngược chiều.</td>
+              </tr>
+              <tr>
+                <td><strong>2. Abstraction</strong></td>
+                <td>Đồ thị có hướng <i>G(V, E, W)</i>; gom loại xe về chiều cao cổ pô <i>C<sub>v</sub></i> &isin; {15, 25, 45}cm.</td>
+                <td>Biến bài toán ngập đô thị phức tạp thành bài toán so sánh <i>h<sub>e</sub></i> và <i>C<sub>v</sub></i>.</td>
+              </tr>
+              <tr>
+                <td><strong>3. Pattern &amp; Algorithm</strong></td>
+                <td><strong>Edge Splitting 50m</strong> (2 cột điện) + <strong>Dual-Dijkstra</strong> + <strong>Deontic (&le; 50%)</strong>.</td>
+                <td>Định vị chính xác hố ngập cục bộ; không phạt oan cả con đường dài.</td>
+              </tr>
+              <tr class="highlight-row">
+                <td><strong>4. Tham số &beta;* = 4.5 &amp; &alpha;* = 0.35</strong></td>
+                <td>Quét thực nghiệm 100 lộ trình tìm &beta; = 4.5; lọc nhiễu báo ngập EWMA từ TCP/IP (&alpha; = 0.35).</td>
+                <td>Cân bằng Pareto hoàn hảo: xe không chết máy, đi vòng hợp lý, không bị tin giả đánh lừa.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Cảm ơn Thầy và các bạn đã lắng nghe! — Nhóm đồ án FloodAware</span>
+        <span>Slide 6 / 6</span>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- THANH GỢI Ý LỜI NÓI CHO NGƯỜI THUYẾT TRÌNH (BẬT/TẮT BẰNG PHÍM N) -->
+  <div class="notes-drawer" id="notes-drawer">
+    <div class="notes-label">🎙️ Lời nói gợi ý cho Slide này (Bấm phím N để ẩn/hiện):</div>
+    <div id="notes-content"></div>
+  </div>
+
+  <script>
+    let currentSlide = 0;
+    const slides = document.querySelectorAll('.slide');
+    const counterEl = document.getElementById('slide-counter');
+    const notesDrawer = document.getElementById('notes-drawer');
+    const notesContent = document.getElementById('notes-content');
+
+    function updateSlideView() {
+      slides.forEach((s, i) => {
+        s.classList.toggle('active', i === currentSlide);
+      });
+      counterEl.textContent = `Slide ${currentSlide + 1} / ${slides.length}`;
+      notesContent.textContent = slides[currentSlide].getAttribute('data-notes') || '';
+    }
+
+    function nextSlide() {
+      if (currentSlide < slides.length - 1) {
+        currentSlide++;
+        updateSlideView();
+      }
+    }
+
+    function prevSlide() {
+      if (currentSlide > 0) {
+        currentSlide--;
+        updateSlideView();
+      }
+    }
+
+    function toggleNotes() {
+      notesDrawer.classList.toggle('show');
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+        e.preventDefault();
+        nextSlide();
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        prevSlide();
+      } else if (e.key === 'n' || e.key === 'N') {
+        toggleNotes();
+      } else if (e.key === 'f' || e.key === 'F') {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        } else {
+          document.exitFullscreen();
+        }
+      }
+    });
+
+    // Đồng hồ đếm ngược 5 phút (300 giây)
+    let remainingSec = 300;
+    let timerInterval = null;
+    const timerDisplay = document.getElementById('timer-display');
+
+    function formatTime(sec) {
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    function toggleTimer() {
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+        timerDisplay.textContent = `⏸️ ${formatTime(remainingSec)} (Tạm dừng)`;
+      } else {
+        timerInterval = setInterval(() => {
+          if (remainingSec > 0) {
+            remainingSec--;
+            timerDisplay.textContent = `⏱️ ${formatTime(remainingSec)}`;
+            if (remainingSec <= 30) {
+              timerDisplay.style.color = '#F87171';
+            }
+          } else {
+            clearInterval(timerInterval);
+            timerInterval = null;
+            timerDisplay.textContent = `⌛ 00:00 (Hết 5 phút)`;
+          }
+        }, 1000);
+        timerDisplay.textContent = `⏱️ ${formatTime(remainingSec)}`;
+      }
+    }
+
+    updateSlideView();
+  </script>
+</body>
+</html>
