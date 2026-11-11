@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
 
-from src.ai.guardrails import normalize_for_security
+from src.ai.guardrails import contains_secret_leak, normalize_for_security
+from src.ai.llm_provider import execute_llm_request
 from src.database.open_meteo_rain import OpenMeteoRainService, RainSnapshot
 
 
@@ -46,13 +47,27 @@ _NO_VERIFIED_FLOOD = (
     "Chưa có quan trắc ngập mặt đường đã xác minh cho toàn {area} vào thời điểm này. "
     "Báo cáo cộng đồng nếu có là thông tin chưa xác minh; không thể suy ra ngập đường từ lượng mưa."
 )
+_WEATHER_WORDS = re.compile(r"\b(?:thoi tiet|tinh hinh|mua|ngap|trieu cuong)\b")
+_AI_FOCUS = {
+    "rain": "Mình đã kiểm tra ước tính mưa tại điểm tham chiếu bạn hỏi. ",
+    "flood": "Về tình trạng ngập, hiện cần phân biệt mưa ước tính với quan trắc mặt đường. ",
+    "both": "Mình đã kiểm tra ước tính mưa và thông tin xác minh tình trạng ngập. ",
+}
+
+
+def is_area_status_question(raw_query: str) -> bool:
+    """Identify weather or flooding questions without taking route/report requests."""
+    query = normalize_for_security(raw_query)
+    return bool(
+        _WEATHER_WORDS.search(query)
+        and not (_REPORT_PREFIX.search(query) or _ROUTE_PAIR.search(query) or _ROUTE_WORDS.search(query))
+    )
 
 
 def area_status_reference(raw_query: str) -> Optional[AreaReference]:
     """Recognize an area-status question without hiding a route or user report."""
     query = normalize_for_security(raw_query)
-    if (_REPORT_PREFIX.search(query) or _ROUTE_PAIR.search(query)
-            or _ROUTE_WORDS.search(query) or not _STATUS_WORDS.search(query)):
+    if not is_area_status_question(raw_query) or not _STATUS_WORDS.search(query):
         return None
     matches = [key for key, pattern in _AREA_ALIASES.items() if re.search(pattern, query)]
     return AREA_REFERENCES[matches[0]] if len(matches) == 1 else None
@@ -63,8 +78,11 @@ def render_area_status(
     *,
     offline: bool,
     rain_service: Optional[OpenMeteoRainService] = None,
+    user_query: Optional[str] = None,
+    model_choice: str = "auto",
+    groq_api_key: Optional[str] = None,
 ) -> tuple[str, str]:
-    """Render only validated rainfall evidence; user reports are not district observations."""
+    """Fetch weather first, then let AI choose wording; facts always come from evidence."""
     flood_note = _NO_VERIFIED_FLOOD.format(area=reference.area)
     if offline or os.getenv("RAIN_LIVE_ENABLED", "1") != "1":
         return (
@@ -83,10 +101,39 @@ def render_area_status(
         )
     when = snapshot.valid_at.strftime("%d/%m/%Y %H:%M")
     fetched = snapshot.fetched_at.strftime("%d/%m/%Y %H:%M")
+    intro = ""
+    badge = "AREA_STATUS • Open-Meteo • Mẫu cố định"
+    if (user_query and model_choice != "offline"
+            and (groq_api_key or os.getenv("GROQ_API_KEY") or os.getenv("GEMINI_API_KEY"))):
+        try:
+            result = execute_llm_request(
+                prompt=user_query,
+                system_prompt=(
+                    'Classify the user weather question. Return only JSON with exactly one field '
+                    '"focus": "rain", "flood", or "both". Do not generate facts, figures, '
+                    'directions or prose. Weather facts are supplied separately by the application.'
+                ),
+                json_mode=True,
+                model_choice=model_choice,
+                groq_api_key=groq_api_key,
+                timeout=8.0,
+            )
+            data = result.json_data
+            if (
+                not result.is_fallback and not contains_secret_leak(result.text, (groq_api_key,))
+                and isinstance(data, dict) and set(data) == {"focus"}
+                and data["focus"] in _AI_FOCUS
+            ):
+                intro = _AI_FOCUS[data["focus"]]
+                provider = result.provider if result.provider in ("Groq", "Gemini") else "AI"
+                badge = f"AREA_STATUS • Open-Meteo + {provider} • AI chọn cách trả lời"
+        except Exception:
+            # Provider errors can contain credentials; never expose or log them.
+            pass
     return (
-        f"Open-Meteo ước tính mưa {snapshot.mm_per_hour:.1f} mm/giờ gần {reference.point} "
+        intro + f"Open-Meteo ước tính mưa {snapshot.mm_per_hour:.1f} mm/giờ gần {reference.point} "
         f"({reference.area}) lúc {when}; truy xuất {fetched} (giờ Việt Nam). "
         f"Đây là ước tính tại một điểm, không đại diện toàn {reference.area}. "
         f"Nguồn: {snapshot.source_url}. " + flood_note,
-        "AREA_STATUS • Open-Meteo • Mẫu cố định",
+        badge,
     )

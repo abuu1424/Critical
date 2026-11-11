@@ -75,7 +75,7 @@ Hệ thống đã triển khai đồng thời **Phương án A (Tối ưu hóa t
    - Độ trễ xử lý cực thấp: **~250ms – 350ms**.
    - Hạn ngạch miễn phí vượt trội: **30 RPM và 14.400 Requests/ngày**.
 2. **Tùy chọn API Key linh hoạt:**
-   - Người dùng có thể cấu hình `GROQ_API_KEY` trong file `.env` hoặc nhập trực tiếp trên giao diện Web (`expander "⚙️ Chọn mô hình AI & Cấu hình API"`).
+   - Người vận hành cấu hình `GROQ_API_KEY` hoặc `GEMINI_API_KEY` trong môi trường máy chủ; người dùng Web không nhập API key.
    - Nếu chưa có key, hệ thống tự động nhận diện và cascade sang Gemini 3.5 Flash Lite mượt mà mà không báo lỗi.
 3. **Bộ chuyển đổi Mô hình (Model Switcher) trực quan trên UI:**
    - Cung cấp danh mục mô hình đầy đủ:

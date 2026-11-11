@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, Optional, Tuple
 
-from src.ai.area_status import ChatIntent, area_status_reference, render_area_status
+from src.ai.area_status import ChatIntent, area_status_reference, is_area_status_question, render_area_status
 from src.ai.guardrails import (
     contains_secret_leak,
     detect_prompt_injection,
@@ -195,10 +195,23 @@ def process_user_chat_turn(
             area_reference,
             offline=force_fallback,
             rain_service=getattr(orchestrator, "rain_service", None),
+            user_query=raw_query,
+            model_choice=model_choice,
+            groq_api_key=groq_api_key,
         )
         return ChatMessage(
             role="assistant", content=reply, timestamp=now_str,
             badge=badge, branch_code="AREA_STATUS",
+        ), None
+
+    if known_intent is None and is_area_status_question(raw_query):
+        return ChatMessage(
+            role="assistant",
+            content="Bạn muốn xem ước tính mưa tại Quận 7, Quận 8 hay Nhà Bè? "
+                    "Hãy chọn một khu vực để mình lấy ước tính mưa gần hiện tại tại điểm tham chiếu.",
+            timestamp=now_str,
+            badge="AREA_STATUS • Cần chọn khu vực",
+            branch_code="AREA_STATUS",
         ), None
 
     if chat_intent == ChatIntent.SOCIAL:
