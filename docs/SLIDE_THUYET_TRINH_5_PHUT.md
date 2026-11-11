@@ -93,11 +93,11 @@ style: |
 > • **Trước khi cắt (1 cạnh dài 1.500m):** Chỉ ngập 1 hố trũng **80m** ở giữa $\rightarrow$ Phạt oan cả 1,5km hoặc tính trung bình làm xe chết máy.
 > • **Sau khi cắt nhỏ 50m – 100m (8.620 đường $\rightarrow$ 45.761 đoạn):** Định vị và cắt/phạt đúng đoạn ngập **80m**, giữ nguyên **1.420m** đường ráo.
 
-| Quy luật phát hiện (Pattern Recognition) | Hệ quả nếu dùng thuật toán thường | Thiết kế Thuật toán của nhóm (Algorithm Design) |
+| Quy luật & 5 Kỹ thuật Nhận diện mẫu (Pattern Recognition) | Lý do tại sao áp dụng? (Why?) | Thiết kế Thuật toán của nhóm (Algorithm Design) |
 | :--- | :--- | :--- |
-| **1. Bẫy đường ngắn nhất**<br>Đường ngắn nhất luôn chạy ven kênh trũng. | Dijkstra chuẩn ($W = L_e$) luôn dẫn xe lao thẳng vào rốn ngập 120cm. | **Dual-Dijkstra Trọng số Phạt Phi Tuyến:**<br>$W_{\text{safe}}(e) = L_e \cdot [1 + \gamma_{\text{rain}} \cdot \min(4, \beta R_e) \cdot \text{VehicleFactor}]$ |
-| **2. Hố ngập cục bộ trong cạnh dài**<br>Đường dài 1,5km chỉ ngập ở 1 khúc 80m. | Phạt oan cả con đường dài hoặc làm loãng rủi ro trung bình. | **Edge Splitting (50m – 100m) & Edge Pruning:**<br>Chèn nút phụ mỗi 50m; cắt bỏ đoạn ngập vượt cổ pô $h_e \ge C_v$. |
-| **3. Ngưỡng chịu đựng đi vòng**<br>Người dân chỉ chịu đi vòng tối đa **+50%**. | Đi vòng gấp đôi, gấp ba thì người dùng bỏ app và liều lội nước. | **Deontic Verification (Bước 6):**<br>Kiểm tra ràng buộc $\text{Detour} \le 50\%$; phát cảnh báo khi vượt trần. |
+| **1. Feature Extraction & Bẫy đường ngắn nhất**<br>Cô lập 3 đặc trưng ngập (DEM, Triều, Mưa); đường ven kênh luôn trũng nhất. | Loại bỏ nhiễu đô thị; tránh để Dijkstra chuẩn ($W = L_e$) dẫn xe vào rốn ngập 120cm. | **Dual-Dijkstra Trọng số Phạt Phi Tuyến:**<br>$W_{\text{safe}}(e) = L_e \cdot [1 + \gamma_{\text{rain}} \cdot \min(4, \beta R_e) \cdot \text{VehicleFactor}]$ |
+| **2. Clustering & Hố ngập cục bộ trong cạnh dài**<br>Phân cụm xe theo $C_v \in \{15, 25, 45\}\text{cm}$; đường 1,5km chỉ ngập ở 1 khúc 80m. | Không cần code riêng cho từng mẫu xe; không phạt oan cả con đường dài 1,5km. | **Edge Splitting (50m – 100m) & Template Matching:**<br>Chèn nút phụ mỗi 50m; đối sánh $h_e \ge C_v$ để khóa đúng 80m ngập. |
+| **3. Sequence Analysis, Regex & Ngưỡng đi vòng**<br>Chuỗi thời gian triều/báo ngập; văn bản phi cấu trúc (*"30cm, 3 tấc, 1m2"*). | Phân biệt xu hướng nước dâng thật vs tin giả; dùng **1 dòng Regex** thay cho hàng trăm `if-else`. | **EWMA ($\alpha=0.35$) + Regex Parser + Deontic ($\le 50\%$):**<br>Lọc nhiễu chuỗi báo ngập, bóc tách Regex `<0.1ms` & kiểm chứng đi vòng. |
 
 ---
 
@@ -147,3 +147,4 @@ $$W_{\text{safe}}(e) = L_e \cdot \Big[ 1 + \gamma_{\text{rain}} \cdot \min(4.0,\
 | **2. Abstraction** | Đồ thị có hướng $G(V, E, W)$; gom loại xe về chiều cao cổ pô $C_v \in \{15, 25, 45\}\text{cm}$. | Biến bài toán ngập đô thị phức tạp thành phép so sánh $h_e$ và $C_v$. |
 | **3. Pattern & Algorithm** | **Edge Splitting 50m** (2 cột điện) + **Dual-Dijkstra** + **Deontic ($\le 50\%$)**. | Định vị chính xác hố ngập cục bộ; không phạt oan cả con đường dài. |
 | **4. Tham số $\beta^* = 4.5, \alpha^* = 0.35$** | Quét 100 lộ trình tìm $\beta=4.5$; lọc nhiễu báo ngập EWMA từ TCP/IP ($\alpha=0.35$). | Cân bằng Pareto hoàn hảo: xe không chết máy, không bị tin giả đánh lừa. |
+
