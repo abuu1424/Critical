@@ -27,7 +27,11 @@ from src.database.osm_downloader import (
     DEFAULT_RAW_OUTPUT_PATH
 )
 from src.database.osm_cleaner import OSMAttributeCleaner
-from src.database.db_manager import DatabaseManager, DEFAULT_DB_PATH
+from src.database.db_manager import (
+    DatabaseManager,
+    DEFAULT_DB_PATH,
+    DEFAULT_SUBDIVIDED_GRAPH_PATH,
+)
 from src.database.data_integrity_checker import DataIntegrityChecker
 from src.database.tide_lookup import TideScheduleManager, DEFAULT_TIDE_CSV_PATH
 
@@ -36,7 +40,9 @@ def run_pipeline(
     raw_graph_path: str = DEFAULT_RAW_OUTPUT_PATH,
     db_path: str = DEFAULT_DB_PATH,
     tide_csv_path: str = DEFAULT_TIDE_CSV_PATH,
-    use_synthetic_if_missing: bool = True
+    use_synthetic_if_missing: bool = True,
+    subdivided_graph_out_path: str = DEFAULT_SUBDIVIDED_GRAPH_PATH,
+    save_subdivided_graph: bool = False,
 ) -> DatabaseManager:
     """
     Chay pipeline tu du lieu OSM tho -> Lam sach -> CSDL SQLite 1-N -> Kiem tra <100ms & Data Integrity.
@@ -200,6 +206,17 @@ def run_pipeline(
     checker = DataIntegrityChecker(db_manager=db_mgr)
     report = checker.verify_all(sub_G)
     DataIntegrityChecker.print_report(report)
+
+    if save_subdivided_graph and subdivided_graph_out_path:
+        print("\n[BƯỚC 7 - THỨ SÁU TUẦN 2] Sao luu CSDL SQLite va file do thi da cat canh vao data/processed/...")
+        graph_info = db_mgr.export_subdivided_graph(
+            graph=sub_G,
+            output_graph_path=subdivided_graph_out_path,
+        )
+        print(
+            f" -> Da luu do thi da cat canh ({graph_info['num_nodes']:,} nut, "
+            f"{graph_info['num_edges']:,} canh): {graph_info['graph_path']}"
+        )
 
     return db_mgr
 

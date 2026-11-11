@@ -46,6 +46,8 @@ data/cache/
 data/raw/*.tif
 data/raw/*.zip
 data/processed/*.graphml
+!data/processed/road_graph_q7.graphml
+!data/processed/road_graph_q7_subdivided.graphml
 *.log
 
 # Mac OS metadata
