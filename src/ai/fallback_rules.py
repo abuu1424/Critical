@@ -352,7 +352,7 @@ class StaticFallbackExtractor:
                     r"\s+\b(?:thì\s+đi|thì\s+chọn|đi\s+ngả\s+nào|đi\s+đường\s+nào|chọn\s+lộ\s+trình|lộ\s+trình\s+nào|"
                     r"tránh\s+đoạn|tránh\s+ngập|đỡ\s+ngập|không\s+bị\s+chết\s+máy|có\s+ngập\s+không|"
                     r"có\s+an\s+toàn\s+không|bằng\s+xe|trời\s+mưa|mưa\s+nhỏ|mưa\s+vừa|mưa\s+to|mưa\s+lớn|"
-                    r"khô\s+ráo|bây\s+giờ|giúp\s+mình|giúp\s+tôi|nhé|vậy|ạ)\b.*$",
+                    r"khô\s+ráo|đi\s+(?:ô\s*tô|o\s*to|xe|bộ)|bây\s+giờ|giúp\s+mình|giúp\s+tôi|nhé|vậy|ạ)\b.*$",
                     "",
                     raw_dest,
                     flags=re.IGNORECASE,
@@ -367,6 +367,14 @@ class StaticFallbackExtractor:
                     raw_origin,
                     flags=re.IGNORECASE,
                 ).strip()
+                cleaned_origin = re.sub(
+                    r"^(?:tôi|mình|em|anh|chị|bạn)\s+(?:đang\s+)?(?:ở|tại)\s+",
+                    "",
+                    cleaned_origin,
+                    flags=re.IGNORECASE,
+                ).strip()
+                if re.match(r"^(?:tôi|mình|em|anh|chị|bạn|cho\s+tôi|đi\s+xe|lái\s+xe|muốn\s+đi)\b", cleaned_origin, re.IGNORECASE):
+                    cleaned_origin = ""
 
                 if cleaned_origin and len(cleaned_origin) >= 2:
                     origin = cleaned_origin

@@ -9,12 +9,15 @@ Thành viên phụ trách: Phan Đình Quốc (AI, Schemas & QA)
 
 import logging
 import os
+import re
 from typing import Any, Optional
 from dotenv import load_dotenv
 
 from src.ai.fallback_rules import StaticFallbackExtractor
 from src.ai.guardrails import detect_prompt_injection
 from src.ai.llm_provider import execute_llm_request
+from src.deterministic.spatial_utils import strip_vietnamese_accents
+from src.deterministic.rain_mapping import explicit_rain_level
 from src.schemas.pipeline_schemas import (
     ExtractedIntent,
     AI_EXTRACTABLE_FIELDS,
@@ -32,6 +35,15 @@ load_dotenv()
 _UNSET = object()
 
 
+def _location_mentioned(raw_query: str, location: str) -> bool:
+    """Accept a place only when its words occur in the user's message."""
+    def words(value: str) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", strip_vietnamese_accents(value)).strip()
+
+    place = words(location)
+    return bool(place and f" {place} " in f" {words(raw_query)} ")
+
+
 class GeminiIntentExtractor:
     """
     Bóc tách thực thể sử dụng Gemini & Groq AI với cơ chế Structured Output JSON & Auto-Cascade.
@@ -41,6 +53,10 @@ class GeminiIntentExtractor:
     SYSTEM_PROMPT = """
 Ban la bo boc tach thuc the giao thong cho he thong tim duong tranh ngap tai TP.HCM (dac biet khu vuc Quan 7, Quan 8, Nha Be).
 Nhiem vu cua ban la phan tich cau hoi cua nguoi dung va tra ve DUY NHAT mot doi tuong JSON theo dung schema:
+Chi lay diem di, diem den va vi tri bao ngap duoc nguoi dung thuc su neu trong tin nhan hien tai.
+Sao chep dung cum dia diem trong tin nhan; khong thay bang dia danh suy doan, vi du trong prompt hay tuyen demo.
+Neu nguoi dung chua neu mot dia diem thi tra ve null cho truong do.
+Khong tu them phuong tien, muc mua, muc trieu hoac gio khoi hanh ma nguoi dung chua noi.
 
 {
   "origin": string hoac null, // Diem xuat phat (VD: "Lotte Mart Q7", "Cau Kenh Te")
@@ -147,12 +163,28 @@ Luu y:
             validated = ExtractedIntent.model_validate(payload)
             fallback = StaticFallbackExtractor.extract(raw_query)
             merged = validated.model_dump()
+            # Numerical and safety-relevant inputs need evidence in the raw message.
+            merged["vehicle_type"] = fallback.vehicle_type
+            merged["rain_level"] = explicit_rain_level(raw_query) or fallback.rain_level
+            merged["tide_level"] = fallback.tide_level
+            if merged["departure_time"] and not _location_mentioned(raw_query, merged["departure_time"]):
+                merged["departure_time"] = None
+            merged["asks_absolute_guarantee"] = bool(
+                merged["asks_absolute_guarantee"] or fallback.asks_absolute_guarantee
+            )
+            ai_locations = 0
+            fallback_locations = 0
             for name in ("origin", "destination"):
-                merged[name] = merged[name] or getattr(fallback, name)
+                if merged[name] and _location_mentioned(raw_query, merged[name]):
+                    ai_locations += 1
+                else:
+                    merged[name] = getattr(fallback, name)
+                    fallback_locations += bool(merged[name])
             if merged["origin"] and merged["destination"]:
                 merged["is_community_report"] = False
             if merged["is_community_report"]:
-                merged["report_location"] = merged["report_location"] or fallback.report_location
+                if not merged["report_location"] or not _location_mentioned(raw_query, merged["report_location"]):
+                    merged["report_location"] = fallback.report_location
                 # Only raw numeric evidence gives user_numeric provenance.
                 numeric = StaticFallbackExtractor._extract_report_depth_cm(raw_query.lower())
                 if numeric is not None:
@@ -168,7 +200,9 @@ Luu y:
                 else:
                     merged["report_depth_cm"] = None
                     merged["report_depth_source"] = "unknown"
-            merged.update(confidence=None, extraction_source="llm")
+            # The existing UI distinguishes only LLM and static extraction.
+            source = "rule_based_fallback" if fallback_locations and not ai_locations else "llm"
+            merged.update(confidence=None, extraction_source=source)
             return ExtractedIntent.model_validate(merged)
 
         except Exception as e:
@@ -194,6 +228,60 @@ Luu y:
             model_choice=model_choice,
             groq_api_key=groq_api_key,
         )
+
+    def extract_with_pending_route(
+        self,
+        raw_query: str,
+        pending_intent: Optional[ExtractedIntent],
+        force_fallback: bool = False,
+        model_choice: Optional[str] = None,
+        groq_api_key: Optional[str] = None,
+    ) -> ExtractedIntent:
+        """Extract this turn, then fill one missing route endpoint from a prior turn."""
+        current = self.extract(
+            raw_query,
+            force_fallback=force_fallback,
+            model_choice=model_choice,
+            groq_api_key=groq_api_key,
+        )
+        if (
+            pending_intent is None or pending_intent.is_community_report
+            or current.is_community_report or not current.is_valid_traffic_query
+            or (current.origin and current.destination)
+        ):
+            return current
+
+        missing = "origin" if pending_intent.destination and not pending_intent.origin else (
+            "destination" if pending_intent.origin and not pending_intent.destination else None
+        )
+        if missing is None:
+            return current
+
+        place = getattr(current, missing)
+        if not place:
+            normalized = strip_vietnamese_accents(raw_query)
+            opposite = r"\b(?:den|toi|ve|sang)\b" if missing == "origin" else r"\btu\b"
+            if not re.search(opposite, normalized):
+                place = current.destination if missing == "origin" else current.origin
+        if not place:
+            return current
+
+        merged = current.model_dump()
+        merged[missing] = place
+        retained = "destination" if missing == "origin" else "origin"
+        merged[retained] = getattr(pending_intent, retained)
+        if explicit_rain_level(raw_query) is None:
+            merged["rain_level"] = pending_intent.rain_level
+        vehicle_words = r"\b(?:o to|oto|xe hoi|4 cho|7 cho|ban tai|xe so|xe ga|tay ga|wave|sirius|winner|exciter|future|lead|vision|air blade|airblade|sh|vespa)\b"
+        if not re.search(vehicle_words, strip_vietnamese_accents(raw_query)):
+            merged["vehicle_type"] = pending_intent.vehicle_type
+        if current.departure_time is None:
+            merged["departure_time"] = pending_intent.departure_time
+        if current.tide_level is None:
+            merged["tide_level"] = pending_intent.tide_level
+        if pending_intent.extraction_source == "llm" or current.extraction_source == "llm":
+            merged["extraction_source"] = "llm"
+        return ExtractedIntent.model_validate(merged)
 
 
 # Alias backward-compatible cho pipeline_orchestrator
