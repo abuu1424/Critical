@@ -57,9 +57,9 @@ _CHAT_REPLIES = {
     "thanks": "Rất vui được hỗ trợ bạn! Bạn có thể nhập điểm đi → điểm đến để kiểm tra lộ trình. " + _RISK_NOTE,
     "help": "Bạn hãy nhập điểm đi, điểm đến và phương tiện; hoặc gửi vị trí và tình trạng ngập quan sát được. " + _RISK_NOTE,
     "status": (
-        "Mình chưa có dữ liệu thời tiết, thủy triều hoặc tình trạng đường đã kiểm chứng "
-        "cho thời điểm bạn hỏi. Cấu hình mưa là đầu vào mô phỏng, không phải quan trắc hiện tại. "
-        "Bạn hãy nhập điểm đi → điểm đến để hệ thống tính toán. " + _RISK_NOTE
+        "Mình cần điểm đi → điểm đến để lấy ước tính mưa Open-Meteo gần tuyến và tính đường. "
+        "Nguồn này là dự báo mô hình, không phải số đo ngập mặt đường; triều và tình trạng "
+        "đường hiện chưa có dữ liệu quan trắc cho thời điểm bạn hỏi. " + _RISK_NOTE
     ),
 }
 

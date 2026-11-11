@@ -113,18 +113,19 @@ def test_response_generator_without_api_key_uses_static_fallback():
 
 
 @pytest.mark.parametrize("branch", [RouteBranch.COMPUTE, RouteBranch.WARN])
-def test_route_response_never_calls_llm(branch):
-    class ForbiddenAI:
-        def GenerativeModel(self, *args, **kwargs):
-            raise AssertionError("Route templates must not call AI")
+def test_route_response_offline_never_calls_llm(branch, monkeypatch):
+    def forbidden_ai(**kwargs):
+        raise AssertionError("Offline response must not call AI")
+    monkeypatch.setenv("AI_NARRATION_ENABLED", "1")
+    monkeypatch.setattr("src.ai.response_generator.call_gemini_rest", forbidden_ai)
     profile = PathSegmentProfile(path_type="shortest", node_ids=[1], total_length_m=100,
                                 average_risk_score=0.2, max_sink_depth_m=0)
     result = ComputationResult(shortest_path=profile, flood_aware_path=profile,
                                distance_overhead_m=0, distance_overhead_percent=0,
                                risk_reduction_percent=0)
     generator = ResponseGenerator(api_key="mock-key")
-    generator._genai = ForbiddenAI()
-    answer = generator.generate(RoutingDecision(branch=branch, reason_code="TEST"), result)
+    answer = generator.generate(RoutingDecision(branch=branch, reason_code="TEST"), result,
+                                force_fallback=True)
     assert "100m" in answer
     assert "Chỉ để tham khảo" in answer
     assert "khuyến nghị" not in answer.lower()

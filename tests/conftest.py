@@ -21,6 +21,8 @@ def pytest_configure(config: pytest.Config) -> None:
     guard.setattr(dotenv, "load_dotenv", lambda *args, **kwargs: False)
     for key in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "GOOGLE_MAPS_API_KEY"):
         guard.delenv(key, raising=False)
+    guard.setenv("RAIN_LIVE_ENABLED", "0")
+    guard.setenv("AI_NARRATION_ENABLED", "0")
 
     def deny_network(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("Network access is forbidden in the offline test suite", pytrace=False)

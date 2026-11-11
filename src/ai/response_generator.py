@@ -1,9 +1,12 @@
 """Render every routing branch through deterministic, shared response templates."""
 
+import json
 import os
-from typing import Any, Optional
+import re
+from typing import Any, Dict, Optional
 
 from src.ai.fallback_rules import generate_response_fallback
+from src.ai.llm_provider import call_gemini_rest
 from src.ai.guardrails import contains_secret_leak, safe_refusal_message
 from src.schemas.pipeline_schemas import (
     ComputationResult,
@@ -15,8 +18,7 @@ _UNSET = object()
 
 
 class ResponseGenerator:
-    """Compatibility facade for RESPOND; credentials never enable generation.
-    """
+    """Render verified facts and optionally add a tightly limited Gemini sentence."""
 
     def __init__(self, api_key: Any = _UNSET, model_name: Optional[str] = None):
         self.api_key = os.getenv("GEMINI_API_KEY") if api_key is _UNSET else api_key
@@ -34,9 +36,65 @@ class ResponseGenerator:
         force_fallback: bool = False,
         model_choice: Optional[str] = None,
         groq_api_key: Optional[str] = None,
+        rain_context: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """Render computed facts only; legacy model/fallback options are ignored."""
+        """Keep route facts in templates; reject unsupported generated claims."""
         answer = generate_response_fallback(decision, computation, origin_name, dest_name)
         if contains_secret_leak(answer, (self.api_key, groq_api_key)):
             return safe_refusal_message()
-        return answer
+        if computation is None:
+            return answer
+        rain = rain_context or {}
+        if rain.get("source") == "Open-Meteo":
+            note = (
+                f"Mưa {rain['mm_per_hour']:.1f} mm/giờ ({rain['rain_level']}); "
+                f"{rain['label']}. Dữ liệu cho {rain['latitude']:.3f}, {rain['longitude']:.3f} "
+                f"lúc {rain['valid_at']}; truy xuất {rain['fetched_at']}. "
+                f"Nguồn: {rain['source_url']}"
+            )
+        else:
+            note = rain.get("label", "Mức mưa mặc định của mô hình; chưa có dữ liệu mưa hiện tại")
+        answer += f"\n\n🌧️ {note}"
+        if (
+            force_fallback or not self.api_key or os.getenv("AI_NARRATION_ENABLED", "1") != "1"
+            or model_choice == "offline"
+        ):
+            return answer
+        try:
+            facts = {
+                "route_status": computation.route_status.value,
+                "risk_reduction_percent": computation.risk_reduction_percent,
+                "rain_level": rain.get("rain_level"),
+            }
+            prompt = (
+                "Viết đúng một câu tiếng Việt dưới 180 ký tự diễn giải thận trọng về rủi ro "
+                "từ JSON sau. Chỉ trả JSON {\"sentence\": string}. Không viết số, tên địa danh, "
+                "chỉ dẫn rẽ, mưa/triều cụ thể, hoặc cam kết an toàn. Dùng từ 'ước lượng' "
+                "và 'rủi ro'. Nếu route_status không là meets_threshold, nêu rõ chỉ để tham khảo. "
+                + json.dumps(facts, ensure_ascii=False)
+            )
+            text, _ = call_gemini_rest(
+                prompt=prompt, system_prompt="Chỉ diễn đạt dữ kiện đã tính; không tạo dữ kiện mới.",
+                model=self.model_name, api_key=self.api_key, json_mode=True, timeout=5.0,
+            )
+            data = json.loads(text)
+            sentence = data.get("sentence") if isinstance(data, dict) and set(data) == {"sentence"} else None
+            if not isinstance(sentence, str) or len(sentence) > 180 or not sentence.strip():
+                return answer
+            lowered = sentence.casefold()
+            forbidden = ("cam kết", "chắc chắn", "100%", "không ngập", "an toàn", "xác nhận",
+                         "kiểm chứng", "mưa", "triều", "đường", "rẽ", "quận", "phường",
+                         "khuyến nghị", "nên đi", "đảm bảo", "tốt nhất")
+            if (re.search(r"\d", sentence) or any(word in lowered for word in forbidden)
+                    or len(re.findall(r"\b[A-ZĐ][^\W\d_]+", sentence)) > 1
+                    or "rủi ro" not in lowered or "ước lượng" not in lowered
+                    or (computation.route_status != "meets_threshold" and "tham khảo" not in lowered)
+                    or (computation.route_status != "meets_threshold" and "đạt ngưỡng" in lowered)
+                    or (computation.risk_reduction_percent <= 0 and any(
+                        term in lowered for term in ("thấp hơn", "giảm", "ít hơn", "cải thiện")
+                    ))
+                    or contains_secret_leak(sentence, (self.api_key, groq_api_key))):
+                return answer
+            return answer + "\n\n💬 Gemini: " + sentence.strip()
+        except Exception:
+            return answer
