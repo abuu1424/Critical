@@ -656,3 +656,181 @@ def test_three_representative_demo_scenarios(tmp_path):
     fb_stats = mgr.db_manager.get_user_feedback_summary()
     assert fb_stats["total_feedback"] >= 7
 
+
+# =========================================================================
+# 9. KIỂM THỬ SAO LƯU CSDL SQLITE & ĐỒ THỊ CẮT CẠNH VÀO data/processed/
+# =========================================================================
+
+def test_backup_sqlite_and_subdivided_graph_to_processed_dir(tmp_path):
+    """
+    [Nhiệm vụ Thứ Sáu - Tuần 2 - Văn Hải]:
+    Kiểm thử sao lưu CSDL SQLite và file đồ thị đã cắt cạnh (50m - 100m) vào thư mục `data/processed/`.
+    """
+    raw_graph_file = str(tmp_path / "raw_q7.graphml")
+    src_db_file = str(tmp_path / "source_flood_route.db")
+    tide_csv_file = str(tmp_path / "tide_phu_an.csv")
+    processed_dir = str(tmp_path / "data" / "processed")
+
+    G_raw = OSMNetworkDownloader.create_synthetic_q7_graph()
+    nx.write_graphml(G_raw, raw_graph_file)
+
+    db_mgr = run_pipeline(
+        raw_graph_path=raw_graph_file,
+        db_path=src_db_file,
+        tide_csv_path=tide_csv_file,
+        use_synthetic_if_missing=True,
+    )
+
+    backup_result = db_mgr.backup_database_and_subdivided_graph(
+        output_dir=processed_dir,
+        db_filename="flood_route.db",
+        graph_filename="road_graph_q7_subdivided.graphml",
+        write_manifest=True,
+    )
+
+    db_info = backup_result["sqlite_backup"]
+    graph_info = backup_result["subdivided_graph_backup"]
+    manifest_path = backup_result["manifest_path"]
+
+    # 1. Xác nhận file SQLite sao lưu tồn tại, toàn vẹn (integrity_check == 'ok') và đầy đủ bản ghi
+    assert os.path.exists(db_info["db_path"])
+    assert db_info["size_bytes"] > 0
+    assert len(db_info["sha256"]) == 64
+    assert db_info["integrity_check"] == "ok"
+    assert db_info["stats"]["total_roads_in_master"] > 0
+    assert db_info["stats"]["total_routing_sub_edges"] > 0
+    assert db_info["stats"]["total_routing_nodes"] > 0
+
+    # 2. Xác nhận file đồ thị đã cắt cạnh tồn tại và đọc lại được bằng NetworkX
+    assert os.path.exists(graph_info["graph_path"])
+    assert graph_info["size_bytes"] > 0
+    assert len(graph_info["sha256"]) == 64
+    assert graph_info["num_nodes"] == db_info["stats"]["total_routing_nodes"]
+    assert graph_info["num_edges"] == db_info["stats"]["total_routing_sub_edges"]
+    assert graph_info["num_interpolated_nodes"] > 0
+
+    reloaded_G = nx.read_graphml(graph_info["graph_path"])
+    assert reloaded_G.number_of_nodes() == graph_info["num_nodes"]
+    assert reloaded_G.number_of_edges() == graph_info["num_edges"]
+
+    # 3. Xác nhận manifest JSON được lưu đầy đủ
+    assert manifest_path is not None and os.path.exists(manifest_path)
+
+
+# =========================================================================
+# 10. KIỂM THỬ LOGIC GỘP PHẢN HỒI CỘNG ĐỒNG CẬP NHẬT H_e (>= 3 TRONG CÙNG KHUNG GIỜ)
+# =========================================================================
+
+def test_community_feedback_consensus_updates_h_e_only_when_3_in_same_hour(tmp_path):
+    """
+    [Nhiệm vụ Tuần 3 - Văn Hải]:
+    Kiểm thử logic gộp phản hồi cộng đồng: chỉ cập nhật điểm ngập lịch sử H_e
+    khi có từ 3 phản hồi trở lên trong cùng khung giờ.
+    """
+    db_file = str(tmp_path / "test_consensus_h_e.db")
+    db = DatabaseManager(db_path=db_file)
+    db.init_db(drop_existing=True)
+
+    # Khởi tạo 2 tuyến đường với điểm ngập lịch sử H_e ban đầu:
+    # - Đường Huỳnh Tấn Phát: H_e = 0.15
+    # - Đường Lê Văn Lương:   H_e = 0.20
+    road_map = db.insert_road_master_batch(
+        [
+            {"osmid": "3001", "name": "Đường Huỳnh Tấn Phát", "type": "primary", "maxspeed": 50, "oneway": 0},
+            {"osmid": "3002", "name": "Đường Lê Văn Lương", "type": "secondary", "maxspeed": 40, "oneway": 0},
+        ]
+    )
+    htp_id = road_map[("3001", "Đường Huỳnh Tấn Phát", "primary")]
+    lvl_id = road_map[("3002", "Đường Lê Văn Lương", "secondary")]
+
+    db.insert_routing_edges_batch(
+        [
+            {
+                "sub_edge_id": "3001_0_0",
+                "parent_road_id": htp_id,
+                "u": "A1",
+                "v": "A2",
+                "key_id": "0",
+                "seg_idx": 0,
+                "length": 80.0,
+                "elevation": 1.15,
+                "z_min": 1.05,
+                "z_max": 1.25,
+                "sink_depth": 0.45,
+                "risk_score": 0.15,
+                "historical_flood_score": 0.15,
+                "geom": "LINESTRING (106.730 10.740, 106.731 10.741)",
+            },
+            {
+                "sub_edge_id": "3002_0_0",
+                "parent_road_id": lvl_id,
+                "u": "B1",
+                "v": "B2",
+                "key_id": "0",
+                "seg_idx": 0,
+                "length": 75.0,
+                "elevation": 1.35,
+                "z_min": 1.25,
+                "z_max": 1.45,
+                "sink_depth": 0.30,
+                "risk_score": 0.20,
+                "historical_flood_score": 0.20,
+                "geom": "LINESTRING (106.695 10.735, 106.696 10.736)",
+            },
+        ]
+    )
+
+    assert db.get_historical_flood_score("Đường Huỳnh Tấn Phát") == 0.15
+    assert db.get_historical_flood_score("Đường Lê Văn Lương") == 0.20
+
+    # 1. Trường hợp có 3 phản hồi trên Đường Lê Văn Lương nhưng RẢI RÁC ở 3 khung giờ khác nhau (08h, 12h, 16h)
+    # -> Không khung giờ nào đủ >= 3 phản hồi -> H_e tuyệt đối KHÔNG được cập nhật (giữ nguyên 0.20)
+    s1 = db.insert_user_feedback(
+        "Đường Lê Văn Lương", "ngập sâu", water_depth_cm=45.0, timestamp="2026-10-28 08:15:00"
+    )
+    s2 = db.insert_user_feedback(
+        "Đường Lê Văn Lương", "ngập sâu", water_depth_cm=50.0, timestamp="2026-10-28 12:30:00"
+    )
+    s3 = db.insert_user_feedback(
+        "Đường Lê Văn Lương", "ngập sâu", water_depth_cm=55.0, timestamp="2026-10-28 16:45:00"
+    )
+    assert s1["consensus_reached"] is False
+    assert s2["consensus_reached"] is False
+    assert s3["consensus_reached"] is False
+    assert s3["updated_routing_edges"] == 0
+    assert db.get_historical_flood_score("Đường Lê Văn Lương") == 0.20
+
+    # 2. Trường hợp trên Đường Huỳnh Tấn Phát có 2 phản hồi đầu tiên trong khung 17h -> chưa đủ 3 -> giữ nguyên H_e = 0.15
+    f1 = db.insert_user_feedback(
+        "Đường Huỳnh Tấn Phát", "ngập sâu", water_depth_cm=45.0, timestamp="2026-10-28 17:10:00"
+    )
+    f2 = db.insert_user_feedback(
+        "Đường Huỳnh Tấn Phát", "deep", water_depth_cm=50.0, timestamp="2026-10-28 17:25:00"
+    )
+    assert f1["consensus_reached"] is False
+    assert f2["consensus_reached"] is False
+    assert f2["recent_matching_reports"] == 2
+    assert db.get_historical_flood_score("Đường Huỳnh Tấn Phát") == 0.15
+
+    # 3. Phản hồi thứ 3 cùng khung giờ 17h trên Đường Huỳnh Tấn Phát -> đủ >= 3 phản hồi -> Cập nhật H_e từ 0.15 lên 0.88!
+    f3 = db.insert_user_feedback(
+        "Đường Huỳnh Tấn Phát", "chết máy", water_depth_cm=55.0, timestamp="2026-10-28 17:40:00"
+    )
+    assert f3["consensus_reached"] is True
+    assert f3["recent_matching_reports"] == 3
+    assert f3["hour_bucket"] == "2026-10-28 17:00:00"
+    assert f3["previous_h_e"] == 0.15
+    assert f3["updated_h_e"] == 0.88
+    assert f3["updated_routing_edges"] == 1
+    assert db.get_historical_flood_score("Đường Huỳnh Tấn Phát") == 0.88
+
+    # 4. Kiểm tra hàm tổng hợp theo lô aggregate_community_feedback_consensus()
+    agg_report = db.aggregate_community_feedback_consensus(consensus_threshold=3)
+    assert agg_report["total_groups_evaluated"] == 4
+    assert agg_report["qualified_consensus_groups"] == 1
+    assert agg_report["skipped_below_threshold_groups"] == 3
+    assert agg_report["updated_groups"][0]["edge_sub_id"] == "Đường Huỳnh Tấn Phát"
+    assert agg_report["updated_groups"][0]["report_count"] == 3
+    assert agg_report["updated_groups"][0]["updated_h_e"] == 0.88
+
+

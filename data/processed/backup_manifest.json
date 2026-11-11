@@ -1,0 +1,27 @@
+{
+  "backup_timestamp": "2026-11-11 07:40:24",
+  "output_directory": "data/processed",
+  "sqlite_backup": {
+    "db_path": "data/processed/flood_route.db",
+    "size_bytes": 27443200,
+    "size_mb": 26.172,
+    "sha256": "25e676af248ef42269eaace5a269f2db69d516818a705f8db6ebb87f53cc2f15",
+    "integrity_check": "ok",
+    "stats": {
+      "total_roads_in_master": 8620,
+      "total_routing_sub_edges": 45761,
+      "total_routing_nodes": 28455,
+      "total_tide_records": 768,
+      "total_user_feedback": 0
+    }
+  },
+  "subdivided_graph_backup": {
+    "graph_path": "data/processed/road_graph_q7_subdivided.graphml",
+    "num_nodes": 662,
+    "num_edges": 692,
+    "num_interpolated_nodes": 646,
+    "size_bytes": 652320,
+    "size_kb": 637.03,
+    "sha256": "61d9ec783920e0ef3dec4e696bca33ba28e24620de6a60c65496c2e86c3cb294"
+  }
+}
