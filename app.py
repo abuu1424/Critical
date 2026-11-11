@@ -119,8 +119,6 @@ def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
         st.session_state["max_detour_pct"] = 50
     if "ai_model_choice" not in st.session_state:
         st.session_state["ai_model_choice"] = "auto"
-    if "groq_api_key" not in st.session_state:
-        st.session_state["groq_api_key"] = os.getenv("GROQ_API_KEY", "")
     if "report_road_input" not in st.session_state:
         st.session_state["report_road_input"] = "Đường Huỳnh Tấn Phát, Quận 7"
     if "selected_report_status" not in st.session_state:
@@ -263,7 +261,7 @@ def _run_route_search_from_form(
     )
 
     active_model = st.session_state.get("ai_model_choice", "auto")
-    groq_k = st.session_state.get("groq_api_key", "").strip() or None
+    groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
     is_offline = force_offline or (active_model == "offline")
 
     assistant_msg, new_trace = process_user_chat_turn(
@@ -306,7 +304,7 @@ def _handle_user_chat_submit(
     )
 
     active_model = st.session_state.get("ai_model_choice", "auto")
-    groq_k = st.session_state.get("groq_api_key", "").strip() or None
+    groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
     is_offline = force_offline or (active_model == "offline")
 
     assistant_msg, new_trace = process_user_chat_turn(
@@ -833,7 +831,7 @@ def _render_page_ai_and_crowdsourcing(
                 unsafe_allow_html=True,
             )
 
-            with st.expander("⚙️ Chọn mô hình AI & Cấu hình API Key", expanded=False):
+            with st.expander("⚙️ Chế độ trợ lý", expanded=False):
                 model_keys = list(SUPPORTED_MODELS.keys())
                 c_idx = model_keys.index(active_m) if active_m in model_keys else 0
                 chosen_model = st.selectbox(
@@ -847,15 +845,10 @@ def _render_page_ai_and_crowdsourcing(
                     st.session_state["ai_model_choice"] = chosen_model
                     st.rerun()
 
-                groq_input = st.text_input(
-                    "⚡ Groq Cloud API Key (tùy chọn - siêu tốc ~0.3s):",
-                    value=st.session_state.get("groq_api_key", ""),
-                    type="password",
-                    key="ui_groq_api_key_field",
+                st.caption(
+                    "Người dùng không cần nhập API key. Nhóm cấu hình Groq/Gemini trên máy chủ; "
+                    "nếu chưa có, trợ lý dùng quy tắc và mẫu cố định."
                 )
-                if groq_input != st.session_state.get("groq_api_key", ""):
-                    st.session_state["groq_api_key"] = groq_input
-                    st.rerun()
 
                 force_offline_val = st.checkbox(
                     "Chế độ Offline Fallback (Sử dụng Regex + Template tốc độ 0ms)",
@@ -886,7 +879,7 @@ def _render_page_ai_and_crowdsourcing(
                 if st.button("⚠️ Báo ngập Huỳnh Tấn Phát", use_container_width=True):
                     quick_chat_prompt = "Báo ngập: đường Huỳnh Tấn Phát đang ngập sâu 45cm chết máy!"
 
-            chat_text = st.chat_input("Nhập câu hỏi tìm đường hoặc báo ngập của bạn...")
+            chat_text = st.chat_input("Hỏi thời tiết Quận 7/8/Nhà Bè, tìm đường hoặc báo ngập...")
 
         if quick_chat_prompt or chat_text:
             _handle_user_chat_submit(
