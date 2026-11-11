@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, Optional, Tuple
 
+from src.ai.area_status import ChatIntent, area_status_reference, render_area_status
 from src.ai.guardrails import (
     contains_secret_leak,
     detect_prompt_injection,
@@ -141,12 +142,14 @@ def generate_conversational_reply_with_badge(
                 and set(data) == {"reply_id"} and isinstance(data["reply_id"], str)
                 and data["reply_id"] in _CHAT_REPLIES
             ):
-                # Rebuild metadata locally; do not display arbitrary provider badges.
-                return _CHAT_REPLIES[data["reply_id"]], "💬 Hội thoại • Mẫu đã kiểm tra"
+                # Only display a provider identity from our fixed allowlist.
+                provider = getattr(res, "provider", "")
+                source = provider if provider in ("Gemini", "Groq") else "AI"
+                return _CHAT_REPLIES[data["reply_id"]], f"💬 {source} chọn mẫu • Mẫu cố định"
         except Exception:
             # Providers and alternate adapters may fail; never expose/log raw errors.
             pass
-    return static_text, "🛡️ Offline Fallback • 0ms"
+    return static_text, "🛡️ Quy tắc • Mẫu cố định"
 
 
 def process_user_chat_turn(
@@ -181,7 +184,24 @@ def process_user_chat_turn(
             None,
         )
 
-    if is_conversational_greeting_or_status(raw_query) and known_intent is None:
+    area_reference = area_status_reference(raw_query) if known_intent is None else None
+    chat_intent = (
+        ChatIntent.AREA_STATUS if area_reference is not None else
+        ChatIntent.SOCIAL if known_intent is None and is_conversational_greeting_or_status(raw_query)
+        else ChatIntent.PIPELINE
+    )
+    if chat_intent == ChatIntent.AREA_STATUS:
+        reply, badge = render_area_status(
+            area_reference,
+            offline=force_fallback,
+            rain_service=getattr(orchestrator, "rain_service", None),
+        )
+        return ChatMessage(
+            role="assistant", content=reply, timestamp=now_str,
+            badge=badge, branch_code="AREA_STATUS",
+        ), None
+
+    if chat_intent == ChatIntent.SOCIAL:
         reply_text, badge_text = generate_conversational_reply_with_badge(
             raw_query=raw_query,
             active_rain=eff_rain,
@@ -240,7 +260,10 @@ def process_user_chat_turn(
         role="assistant",
         content=trace.final_response.natural_language_answer,
         timestamp=now_str,
-        badge=branch_labels.get(trace.decision.branch, trace.decision.branch.value.upper()),
+        badge=(branch_labels.get(trace.decision.branch, trace.decision.branch.value.upper())
+               + (" • Ý định: AI" if trace.intent.extraction_source == "llm" else " • Ý định: quy tắc")
+               + (" • Diễn đạt: Gemini" if "💬 Gemini:" in trace.final_response.natural_language_answer
+                  else " • Trả lời: mẫu cố định")),
         branch_code=trace.decision.branch.value.upper(),
         route_summary=route_summary,
     )

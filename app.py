@@ -154,7 +154,7 @@ def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
                     "Bạn có thể hỏi về tình hình thời tiết, tìm lộ trình tránh ngập hoặc gửi báo cáo điểm ngập thực tế nhé!"
                 ),
                 timestamp=datetime.now().strftime("%H:%M"),
-                badge="✦ Gemini 3.5 Flash Lite",
+                badge="Lời chào • Mẫu cố định",
                 branch_code="WELCOME",
             )
         ]
@@ -810,7 +810,15 @@ def _render_page_ai_and_crowdsourcing(
                 "gemini-3.5-flash": "✦ Gemini 3.5 Flash",
                 "offline": "🛡️ Offline Fallback",
             }
-            active_tag_txt = tag_display_map.get(active_m, active_m)
+            selected_model_txt = tag_display_map.get(active_m, active_m)
+            latest_assistant = next(
+                (message for message in reversed(st.session_state["chat_messages"])
+                 if message.role == "assistant"), None,
+            )
+            active_tag_txt = (
+                latest_assistant.badge if latest_assistant and latest_assistant.badge
+                else "Chưa có phản hồi"
+            )
 
             st.markdown(
                 f"""
@@ -819,7 +827,7 @@ def _render_page_ai_and_crowdsourcing(
                         <span class="ai-icon-badge">💬</span>
                         <span>Trợ lý AI Hội thoại Đa Lượt</span>
                     </div>
-                    <span class="ai-model-tag">{html.escape(active_tag_txt)}</span>
+                    <span class="ai-model-tag" title="Đã chọn: {html.escape(selected_model_txt)}">{html.escape(active_tag_txt)}</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
