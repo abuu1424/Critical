@@ -51,6 +51,7 @@ def test_invalid_rain_rate(rate):
     ("Từ Lotte đến RMIT", None), ("Mưa lớn từ Lotte đến RMIT", RainLevel.HEAVY),
     ("Trời mưa nhỏ", RainLevel.LIGHT), ("Trời không mưa", RainLevel.NONE),
     ("Mưa vừa", RainLevel.MEDIUM), ("Đường ngập nặng", None),
+    ("Mưa bão lớn từ Nhà Bè đến Huỳnh Tấn Phát", RainLevel.HEAVY),
     ("Mưa 5mm từ Lotte đến RMIT", None),
 ])
 def test_explicit_weather_words(query, expected):

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Optional
 import folium
+import networkx as nx
 
 from src.schemas.pipeline_schemas import (
     ComputationResult,
@@ -205,6 +206,8 @@ class FloodPipelineOrchestrator:
             default_status = intent.report_flood_status.value if intent.report_flood_status else "shallow"
             rep_status = str(decision.report_data.get("flood_status", default_status))
             rep_depth = decision.report_data.get("water_depth_cm", intent.report_depth_cm)
+            decision.report_data["depth_source"] = intent.report_depth_source
+            decision.report_data["save_status"] = "failed"
             try:
                 fb_info = self.record_community_feedback(
                     edge_or_road_name=loc_name,
@@ -213,6 +216,8 @@ class FloodPipelineOrchestrator:
                 )
                 decision.report_data["feedback_id"] = fb_info.get("feedback_id")
                 decision.report_data["consensus_reached"] = fb_info.get("consensus_reached", False)
+                if fb_info.get("feedback_id") is not None:
+                    decision.report_data["save_status"] = "saved"
             except Exception:
                 pass
 
@@ -229,40 +234,62 @@ class FloodPipelineOrchestrator:
             and decision.resolved_dest_coords is not None
         ):
             t3 = time.perf_counter()
-            computation = self.pathfinder.compute_routes(
-                origin_coords=decision.resolved_origin_coords,
-                dest_coords=decision.resolved_dest_coords,
-                rain_level=intent.rain_level,
-                vehicle_type=intent.vehicle_type,
-                tide_level=intent.tide_level,
-            )
-            computation.data_provenance_summary["rain"] = rain_context
+            try:
+                computation = self.pathfinder.compute_routes(
+                    origin_coords=decision.resolved_origin_coords,
+                    dest_coords=decision.resolved_dest_coords,
+                    rain_level=intent.rain_level,
+                    vehicle_type=intent.vehicle_type,
+                    tide_level=intent.tide_level,
+                )
+            except (nx.NetworkXNoPath, nx.NodeNotFound):
+                decision.branch = RouteBranch.WARN
+                decision.reason_code = "NO_ROUTE_FOUND"
+                decision.warning_messages.append("Không tìm được tuyến nối hai địa điểm trên dữ liệu đường hiện có.")
+                verification = VerificationResult(
+                    is_valid=False, passed_checks=[], failed_checks=["NO_ROUTE_FOUND"],
+                )
+            if computation is not None:
+                computation.data_provenance_summary["rain"] = rain_context
             timings["4_5_compute_reason_ms"] = round((time.perf_counter() - t3) * 1000, 2)
 
             # [BƯỚC 6: VERIFY] Kiểm chứng an toàn lộ trình (Deontic Reasoning)
             t4 = time.perf_counter()
-            passed = ["CONNECTIVITY_OK", "DETERMINISTIC_WEIGHTS_OK", "VEHICLE_CLEARANCE_CHECKED"]
-            failed = []
+            if computation is not None:
+                edge_report = computation.data_provenance_summary.get("route_verification", {})
+                passed = list(edge_report.get("passed_checks", []))
+                failed = list(edge_report.get("failed_checks", []))
+                if computation.route_status != "meets_threshold":
+                    failed.append("ROUTE_NOT_VERIFIED")
+                    if decision.branch == RouteBranch.COMPUTE:
+                        decision.branch = RouteBranch.WARN
+                        decision.reason_code = "ROUTE_NOT_VERIFIED"
+                        decision.warning_messages.append(
+                            "Tuyến hiện chỉ để tham khảo vì chưa đạt ngưỡng kiểm chứng của mô hình."
+                        )
+                else:
+                    passed.append("VEHICLE_CLEARANCE_CHECKED")
+                passed.append("DETERMINISTIC_WEIGHTS_OK")
 
-            if computation.distance_overhead_percent > 50.0:
-                failed.append("DETOUR_EXCEEDS_50_PERCENT")
-                detour_msg = (
-                    f"Tuyến tránh ngập phải đi vòng xa hơn +{computation.distance_overhead_percent:.1f}% "
-                    f"(vượt ngưỡng 50%). Bạn cân nhắc giữa thời gian di chuyển và mức độ an toàn."
+                if computation.distance_overhead_percent > 50.0:
+                    failed.append("DETOUR_EXCEEDS_50_PERCENT")
+                    detour_msg = (
+                        f"Tuyến tránh ngập phải đi vòng xa hơn +{computation.distance_overhead_percent:.1f}% "
+                        f"(vượt ngưỡng 50%). Bạn cân nhắc giữa thời gian di chuyển và mức độ an toàn."
+                    )
+                    if detour_msg not in decision.warning_messages:
+                        decision.warning_messages.append(detour_msg)
+                else:
+                    passed.append("DETOUR_WITHIN_50_PERCENT_BOUND")
+
+                verification = VerificationResult(
+                    is_valid=(len(failed) == 0),
+                    passed_checks=passed,
+                    failed_checks=failed,
                 )
-                if detour_msg not in decision.warning_messages:
-                    decision.warning_messages.append(detour_msg)
-            else:
-                passed.append("DETOUR_WITHIN_50_PERCENT_BOUND")
-
-            verification = VerificationResult(
-                is_valid=(len(failed) == 0),
-                passed_checks=passed,
-                failed_checks=failed,
-            )
             timings["6_verify_ms"] = round((time.perf_counter() - t4) * 1000, 2)
 
-            if out_map_path:
+            if out_map_path and computation is not None:
                 saved_map = self.save_folium_map(
                     computation=computation,
                     origin_name=intent.origin or "Điểm xuất phát",

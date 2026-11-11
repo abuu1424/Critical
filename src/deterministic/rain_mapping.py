@@ -30,7 +30,7 @@ def explicit_rain_level(query: str) -> Optional[RainLevel]:
     normalized = re.sub(r"\s+", " ", normalized)
     if re.search(r"\b(khong mua|kho rao|tanh mua|troi nang|nang rao)\b", normalized):
         return RainLevel.NONE
-    if re.search(r"\b(mua (?:rat )?(?:to|lon)|mua nhu trut|troi bao|con bao)\b", normalized):
+    if re.search(r"\b(mua (?:rat )?(?:to|lon)|mua (?:bao|giong)(?: lon)?|mua nhu trut|troi bao|con bao)\b", normalized):
         return RainLevel.HEAVY
     if re.search(r"\b(mua (?:nho|nhe|phun|lam ram))\b", normalized):
         return RainLevel.LIGHT

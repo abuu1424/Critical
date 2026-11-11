@@ -54,7 +54,7 @@ def clean_address_query(raw_location: str) -> str:
         norm,
     ).strip()
 
-    return stripped_suffix if len(stripped_suffix) >= 3 else norm
+    return stripped_suffix.rstrip(" ,") if len(stripped_suffix) >= 3 else norm
 
 
 # Danh mục tọa độ (lat, lon) chuẩn bám đúng tâm mặt đường OpenStreetMap cho Quận 7, Quận 8, Nhà Bè & Giáp ranh

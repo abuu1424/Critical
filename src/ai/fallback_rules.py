@@ -452,6 +452,8 @@ def generate_response_fallback(
         return f"❓ [CẦN LÀM RÕ] {decision.clarification_prompt}"
 
     if not computation:
+        if decision.reason_code == "NO_ROUTE_FOUND":
+            return "⚠️ Không tìm được tuyến nối hai địa điểm trên dữ liệu đường hiện có."
         return "⚠️ Không thể tính toán lộ trình cho yêu cầu này."
 
     warn_prefix = ""
