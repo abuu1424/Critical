@@ -1,6 +1,5 @@
-"""
-src/ai/fallback_rules.py
-Cơ chế Fallback tĩnh (Rule-based Regex) cho AI bóc tách thực thể và sinh câu trả lời.
+"""Cung cấp quy tắc dự phòng để trích xuất intent và sinh câu trả lời.
+
 Hoạt động 100% Tất định (Deterministic) & Offline khi mất kết nối mạng, quá thời gian chờ hoặc hết quota API.
 """
 
@@ -12,16 +11,18 @@ from src.schemas.pipeline_schemas import (
     FloodReport,
     FloodReportStatus,
     MAX_REPORT_DEPTH_CM,
+    ComputationResult,
     RainLevel,
     RouteBranch,
+    RoutingDecision,
     VehicleType,
 )
 from src.deterministic.spatial_utils import strip_vietnamese_accents
 
 
 class StaticFallbackExtractor:
-    """
-    Bộ bóc tách thực thể giao thông bằng tập luật Regex và từ điển địa danh cục bộ.
+    """Bóc tách thực thể giao thông bằng Regex và địa danh cục bộ.
+
     Phân tách rạch ròi giữa câu hỏi tìm đường (Routing Query) và báo cáo ngập cộng đồng (Community Report).
     """
 
@@ -149,8 +150,13 @@ class StaticFallbackExtractor:
 
     @classmethod
     def extract(cls, raw_query: str) -> ExtractedIntent:
-        """
-        Bóc tách thực thể từ câu truy vấn tiếng Việt bằng tập luật tất định.
+        """Bóc tách thực thể từ câu truy vấn tiếng Việt bằng luật tất định.
+
+        Args:
+            raw_query: Nội dung người dùng nhập.
+
+        Returns:
+            Intent cùng nhãn nguồn dự phòng.
         """
         if not raw_query or not raw_query.strip():
             return ExtractedIntent(
@@ -352,7 +358,7 @@ class StaticFallbackExtractor:
                     r"\s+\b(?:thì\s+đi|thì\s+chọn|đi\s+ngả\s+nào|đi\s+đường\s+nào|chọn\s+lộ\s+trình|lộ\s+trình\s+nào|"
                     r"tránh\s+đoạn|tránh\s+ngập|đỡ\s+ngập|không\s+bị\s+chết\s+máy|có\s+ngập\s+không|"
                     r"có\s+an\s+toàn\s+không|bằng\s+xe|trời\s+mưa|mưa\s+nhỏ|mưa\s+vừa|mưa\s+to|mưa\s+lớn|"
-                    r"khô\s+ráo|bây\s+giờ|giúp\s+mình|giúp\s+tôi|nhé|vậy|ạ)\b.*$",
+                    r"khô\s+ráo|đi\s+(?:ô\s*tô|o\s*to|xe|bộ)|bây\s+giờ|giúp\s+mình|giúp\s+tôi|nhé|vậy|ạ)\b.*$",
                     "",
                     raw_dest,
                     flags=re.IGNORECASE,
@@ -367,6 +373,14 @@ class StaticFallbackExtractor:
                     raw_origin,
                     flags=re.IGNORECASE,
                 ).strip()
+                cleaned_origin = re.sub(
+                    r"^(?:tôi|mình|em|anh|chị|bạn)\s+(?:đang\s+)?(?:ở|tại)\s+",
+                    "",
+                    cleaned_origin,
+                    flags=re.IGNORECASE,
+                ).strip()
+                if re.match(r"^(?:tôi|mình|em|anh|chị|bạn|cho\s+tôi|đi\s+xe|lái\s+xe|muốn\s+đi)\b", cleaned_origin, re.IGNORECASE):
+                    cleaned_origin = ""
 
                 if cleaned_origin and len(cleaned_origin) >= 2:
                     origin = cleaned_origin
@@ -395,7 +409,7 @@ class StaticFallbackExtractor:
         # Nếu vẫn chưa đủ, quét các địa danh quen thuộc theo thứ tự xuất hiện trong câu
         if not origin or not dest:
             lower_q = query.lower()
-            found_locs = []
+            found_locs: list[tuple[int, str]] = []
             for loc in sorted(cls.KNOWN_LOCATIONS, key=len, reverse=True):
                 idx = lower_q.find(loc.lower())
                 if idx != -1:
@@ -419,25 +433,36 @@ extract_intent_fallback = StaticFallbackExtractor.extract
 
 
 def generate_response_fallback(
-    decision,
-    computation=None,
+    decision: RoutingDecision,
+    computation: Optional[ComputationResult] = None,
     origin_name: Optional[str] = None,
     dest_name: Optional[str] = None,
 ) -> str:
-    """
-    Sinh câu trả lời tiếng Việt tự nhiên bằng mẫu tĩnh (100% không phụ thuộc LLM)
+    """Sinh câu trả lời tiếng Việt từ dữ kiện đã được pipeline tính.
+
     cho cả 5 nhánh của DeterministicRouter, kèm bảng Chỉ dẫn từng chặng (Turn-by-Turn GPS).
+
+    Args:
+        decision: Nhánh xử lý và cảnh báo do router cung cấp.
+        computation: Kết quả định tuyến, nếu có.
+        origin_name: Tên điểm đi để hiển thị.
+        dest_name: Tên điểm đến để hiển thị.
+
+    Returns:
+        Câu trả lời theo mẫu tĩnh, không gọi mô hình ngôn ngữ.
     """
     if decision.branch == RouteBranch.REFUSE:
-        return f"⛔ [TỪ CHỐI YÊU CẦU] {decision.refusal_reason}"
+        return f"⛔ [TỪ CHỐI YÊU CẦU] {decision.refusal_reason or 'Mình không thể xử lý yêu cầu này.'}"
 
     if decision.branch == RouteBranch.REPORT:
         data = decision.report_data or {}
         loc = data.get("location_name") or "khu vực bạn báo"
         depth = data.get("water_depth_cm")
         source = data.get("depth_source", "unknown")
+        flood_status = data.get("flood_status")
+        status_value = getattr(flood_status, "value", flood_status)
         label = {"dry": "khô ráo", "shallow": "ngập nhẹ", "deep": "ngập sâu"}.get(
-            getattr(data.get("flood_status"), "value", data.get("flood_status")), "chưa rõ")
+            status_value if isinstance(status_value, str) else "", "chưa rõ")
         detail = f"Tình trạng: {label}."
         if depth is not None:
             provenance = {"user_numeric": "do người dùng báo, chưa xác minh",
@@ -445,11 +470,11 @@ def generate_response_fallback(
                           "unknown": "chưa rõ nguồn độ sâu"}.get(source, "chưa rõ nguồn độ sâu")
             detail += f" Độ sâu {depth:g} cm ({provenance})."
         if data.get("save_status") == "saved":
-            return f"[GHI NHẬN BÁO NGẬP] Đã lưu báo cáo tại {loc}. {detail}"
-        return f"[GHI NHẬN BÁO NGẬP] Chưa lưu được báo cáo tại {loc}; vui lòng thử lại. {detail}"
+            return f"[GHI NHẬN BÁO NGẬP] Đã lưu báo cáo ở {loc}. {detail}"
+        return f"[GHI NHẬN BÁO NGẬP] Chưa lưu được báo cáo ở {loc}. Bạn thử lại nhé. {detail}"
 
     if decision.branch == RouteBranch.CLARIFY:
-        return f"❓ [CẦN LÀM RÕ] {decision.clarification_prompt}"
+        return f"❓ {decision.clarification_prompt or 'Bạn cho mình biết điểm đi và điểm đến nhé.'}"
 
     if not computation:
         if decision.reason_code == "NO_ROUTE_FOUND":
@@ -466,18 +491,18 @@ def generate_response_fallback(
     label = "Tuyến đạt ngưỡng mô hình" if meets else "Chỉ để tham khảo"
     reason = ""
     if computation.route_status == "reference_only":
-        reason = "Không tìm được tuyến đạt ngưỡng mô hình; tuyến hiển thị có đoạn vượt ngưỡng. "
+        reason = "Chưa có tuyến đạt ngưỡng mô hình; tuyến dưới đây có đoạn vượt ngưỡng. "
     elif not meets:
-        reason = "Chưa đủ dữ liệu kiểm chứng ngưỡng của tuyến. "
+        reason = "Chưa đủ dữ liệu để kiểm chứng ngưỡng của tuyến. "
     body = (
-        f"{reason}Lộ trình từ **{origin_name or 'điểm xuất phát'}** đến **{dest_name or 'điểm đến'}**:\n"
-        f"- Tuyến ngắn nhất: **{short_len:.0f}m**; điểm rủi ro theo mô hình "
+        f"{reason}Từ **{origin_name or 'điểm xuất phát'}** đến **{dest_name or 'điểm đến'}**:\n"
+        f"- Tuyến ngắn nhất: **{short_len:.0f}m**, điểm rủi ro mô hình "
         f"{computation.shortest_path.average_risk_score * 100:.1f}/100.\n"
-        f"- **{label}: {candidate.total_length_m:.0f}m**; điểm rủi ro theo mô hình "
-        f"{candidate.average_risk_score * 100:.1f}/100. Đi vòng thêm "
-        f"{computation.distance_overhead_m:.0f}m ({computation.distance_overhead_percent:.1f}%). "
-        f"Mức giảm điểm rủi ro: {computation.risk_reduction_percent:.1f}%.\n"
-        "Các chỉ số là ước lượng theo mô hình, không cam kết 100% không ngập."
+        f"- **{label}: {candidate.total_length_m:.0f}m**, điểm rủi ro mô hình "
+        f"{candidate.average_risk_score * 100:.1f}/100; dài hơn "
+        f"{computation.distance_overhead_m:.0f}m ({computation.distance_overhead_percent:.1f}%), "
+        f"giảm điểm rủi ro {computation.risk_reduction_percent:.1f}%.\n"
+        "Số liệu là ước lượng theo mô hình, không cam kết 100% không ngập."
     )
     if meets and candidate.turn_by_turn_steps:
         body += "\nChỉ dẫn từng chặng:\n" + "\n".join(candidate.turn_by_turn_steps)

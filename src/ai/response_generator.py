@@ -20,10 +20,16 @@ _UNSET = object()
 class ResponseGenerator:
     """Render verified facts and optionally add a tightly limited Gemini sentence."""
 
-    def __init__(self, api_key: Any = _UNSET, model_name: Optional[str] = None):
+    def __init__(self, api_key: Any = _UNSET, model_name: Optional[str] = None) -> None:
+        """Khởi tạo mẫu trả lời với Gemini diễn đạt bổ sung tùy chọn.
+
+        Args:
+            api_key: Khóa Gemini; bỏ qua để đọc biến môi trường, None để tắt.
+            model_name: Model Gemini dùng khi bật AI_NARRATION_ENABLED.
+        """
         self.api_key = os.getenv("GEMINI_API_KEY") if api_key is _UNSET else api_key
         self.display_model_name = os.getenv("GEMINI_DISPLAY_MODEL", "Gemini 3.5 Flash Lite")
-        self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        self.model_name: str = model_name or os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite"
         self.api_endpoint = os.getenv("GEMINI_API_ENDPOINT", "gemini-3.5-flash-lite")
         self._genai = None
 
@@ -38,7 +44,21 @@ class ResponseGenerator:
         groq_api_key: Optional[str] = None,
         rain_context: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """Keep route facts in templates; reject unsupported generated claims."""
+        """Diễn đạt dữ kiện tuyến, giữ nguyên số liệu và chặn suy diễn AI.
+
+        Args:
+            decision: Nhánh xử lý và cảnh báo từ router.
+            computation: Kết quả định tuyến đã tính, nếu có.
+            origin_name: Tên điểm đi để hiển thị.
+            dest_name: Tên điểm đến để hiển thị.
+            force_fallback: Bỏ qua lượt Gemini diễn đạt bổ sung khi True.
+            model_choice: Lựa chọn model, gồm chế độ offline.
+            groq_api_key: Khóa Groq để kiểm tra rò rỉ trong câu trả lời.
+            rain_context: Dữ liệu mưa và nguồn do pipeline cung cấp.
+
+        Returns:
+            Câu trả lời theo mẫu và câu Gemini tùy chọn đã được kiểm tra.
+        """
         answer = generate_response_fallback(decision, computation, origin_name, dest_name)
         if contains_secret_leak(answer, (self.api_key, groq_api_key)):
             return safe_refusal_message()
@@ -56,7 +76,7 @@ class ResponseGenerator:
             note = rain.get("label", "Mức mưa mặc định của mô hình; chưa có dữ liệu mưa hiện tại")
         answer += f"\n\n🌧️ {note}"
         if (
-            force_fallback or not self.api_key or os.getenv("AI_NARRATION_ENABLED", "1") != "1"
+            force_fallback or not self.api_key or os.getenv("AI_NARRATION_ENABLED", "0") != "1"
             or model_choice == "offline"
         ):
             return answer
