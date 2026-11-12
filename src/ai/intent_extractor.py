@@ -1,6 +1,5 @@
-"""
-src/ai/intent_extractor.py
-Module bóc tách thực thể bằng Groq/Gemini với fallback tĩnh.
+"""Bóc tách intent giao thông bằng Groq/Gemini với fallback tĩnh.
+
 Tuân thủ chặt chẽ Hard Constraints của Agent.md:
 - Chỉ bóc tách thực thể tại Bước 2 (UNDERSTAND), tuyệt đối không tìm đường tại đây.
 - Có timeout và tự động fallback sang StaticFallbackExtractor khi lỗi/mất mạng.
@@ -45,8 +44,8 @@ def _location_mentioned(raw_query: str, location: str) -> bool:
 
 
 class GeminiIntentExtractor:
-    """
-    Bóc tách thực thể sử dụng Gemini & Groq AI với cơ chế Structured Output JSON & Auto-Cascade.
+    """Bóc tách thực thể bằng Groq/Gemini với đầu ra JSON.
+
     Tự động Fallback xuống Rule-based khi gặp sự cố mạng hoặc hết quota.
     """
 
@@ -73,11 +72,17 @@ Neu chi co mo ta bang loi thi de "report_depth_cm" = null.
 Khong tu tinh duong, rui ro, hoac them loi khuyen. Khong them van ban ngoai JSON.
 """
 
-    def __init__(self, api_key: Any = _UNSET, model_name: Optional[str] = None):
+    def __init__(self, api_key: Any = _UNSET, model_name: Optional[str] = None) -> None:
+        """Khởi tạo extractor với khóa và model Gemini tùy chọn.
+
+        Args:
+            api_key: Khóa Gemini; bỏ qua để đọc biến môi trường, None để tắt.
+            model_name: Model Gemini ưu tiên khi không chọn Groq.
+        """
         load_dotenv()
         self.api_key = os.getenv("GEMINI_API_KEY") if api_key is _UNSET else api_key
         self.display_model_name = os.getenv("GEMINI_DISPLAY_MODEL", "Gemini 3.5 Flash Lite")
-        self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        self.model_name: str = model_name or os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite"
         self.api_endpoint = os.getenv("GEMINI_API_ENDPOINT", "gemini-3.5-flash-lite")
         self.model = None
 
@@ -88,9 +93,16 @@ Khong tu tinh duong, rui ro, hoac them loi khuyen. Khong them van ban ngoai JSON
         model_choice: Optional[str] = None,
         groq_api_key: Optional[str] = None,
     ) -> ExtractedIntent:
-        """
-        Bóc tách câu hỏi. Ưu tiên Multi-Model AI (Gemini/Groq với Auto-Cascade),
-        nếu lỗi hoặc hết quota thì tự động Fallback về Regex.
+        """Bóc tách câu hỏi bằng AI, rồi dùng Regex khi AI thất bại.
+
+        Args:
+            raw_query: Nội dung chat cần trích xuất.
+            timeout: Ngân sách thời gian cho toàn bộ yêu cầu mô hình, tính bằng giây.
+            model_choice: Model được chọn; None để chọn tự động.
+            groq_api_key: Khóa Groq tùy chọn cho yêu cầu này.
+
+        Returns:
+            Intent đã kiểm tra căn cứ và gắn nguồn trích xuất.
         """
         if not raw_query or not raw_query.strip():
             return StaticFallbackExtractor.extract(raw_query)
@@ -101,7 +113,7 @@ Khong tu tinh duong, rui ro, hoac them loi khuyen. Khong them van ban ngoai JSON
         if not (self.api_key or groq_api_key or os.getenv("GROQ_API_KEY")):
             return StaticFallbackExtractor.extract(raw_query)
 
-        active_choice = model_choice or (
+        active_choice: str = model_choice or (
             "auto" if groq_api_key or os.getenv("GROQ_API_KEY") else self.model_name
         )
 
@@ -186,7 +198,18 @@ Khong tu tinh duong, rui ro, hoac them loi khuyen. Khong them van ban ngoai JSON
         model_choice: Optional[str] = None,
         groq_api_key: Optional[str] = None,
     ) -> ExtractedIntent:
-        """Alias tương thích cho Pipeline Orchestrator."""
+        """Trích xuất intent qua giao diện tương thích với orchestrator.
+
+        Args:
+            raw_query: Nội dung chat cần trích xuất.
+            force_fallback: Chỉ dùng quy tắc tĩnh khi True.
+            timeout: Ngân sách thời gian gọi mô hình, tính bằng giây.
+            model_choice: Model tùy chọn.
+            groq_api_key: Khóa Groq tùy chọn.
+
+        Returns:
+            Intent đã trích xuất cùng nhãn nguồn.
+        """
         if force_fallback:
             return StaticFallbackExtractor.extract(raw_query)
         return self.extract_intent(
@@ -204,7 +227,18 @@ Khong tu tinh duong, rui ro, hoac them loi khuyen. Khong them van ban ngoai JSON
         model_choice: Optional[str] = None,
         groq_api_key: Optional[str] = None,
     ) -> ExtractedIntent:
-        """Extract this turn, then fill one missing route endpoint from a prior turn."""
+        """Ghép địa điểm còn thiếu từ lượt chat trước khi phù hợp.
+
+        Args:
+            raw_query: Nội dung lượt chat hiện tại.
+            pending_intent: Intent trước còn thiếu một đầu tuyến.
+            force_fallback: Chỉ dùng quy tắc tĩnh khi True.
+            model_choice: Model tùy chọn.
+            groq_api_key: Khóa Groq tùy chọn.
+
+        Returns:
+            Intent hiện tại, có thể đã ghép một địa điểm từ lượt trước.
+        """
         current = self.extract(
             raw_query,
             force_fallback=force_fallback,

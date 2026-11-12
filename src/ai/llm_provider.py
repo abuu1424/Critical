@@ -1,6 +1,4 @@
-"""
-src/ai/llm_provider.py
-Groq-first provider with a two-attempt, request-wide time budget and offline fallback.
+"""Gọi Groq trước với tối đa hai lượt trong một ngân sách thời gian.
 
 Tác giả: FloodAware AI Core Team (Phan Đình Quốc & Phan Gia Huy)
 """
@@ -66,6 +64,11 @@ class ProviderHTTPError(RuntimeError):
     """Only the HTTP status crosses this boundary; never retain the response body."""
 
     def __init__(self, status_code: int):
+        """Giữ mã HTTP để chọn fallback mà không giữ nội dung lỗi.
+
+        Args:
+            status_code: Mã trạng thái HTTP từ nhà cung cấp.
+        """
         self.status_code = status_code
         super().__init__("provider_http_failed")
 
@@ -116,9 +119,18 @@ def call_gemini_rest(
     json_mode: bool = False,
     timeout: float = 10.0,
 ) -> Tuple[str, float]:
-    """
-    Gọi Gemini REST API trực tiếp qua endpoint generativelanguage.googleapis.com.
-    Tránh hoàn toàn overhead gRPC và cảnh báo deprecation của thư viện cũ.
+    """Gọi Gemini REST API với giới hạn thời gian cho một lượt.
+
+    Args:
+        prompt: Nội dung yêu cầu của người dùng.
+        system_prompt: Chỉ dẫn của ứng dụng, nếu có.
+        model: Mã model Gemini.
+        api_key: Khóa Gemini.
+        json_mode: Yêu cầu phản hồi JSON khi True.
+        timeout: Giới hạn thời gian HTTP, tính bằng giây.
+
+    Returns:
+        Nội dung phản hồi và độ trễ tính bằng mili giây.
     """
     if not api_key:
         raise ValueError("GEMINI_API_KEY không được cung cấp.")
@@ -171,9 +183,18 @@ def call_groq_rest(
     json_mode: bool = False,
     timeout: float = 8.0,
 ) -> Tuple[str, float]:
-    """
-    Gọi Groq Cloud API siêu tốc qua chuẩn OpenAI REST.
-    Tốc độ xử lý ~200-400ms trên hạ tầng LPU chuyên dụng.
+    """Gọi Groq qua REST API tương thích OpenAI.
+
+    Args:
+        prompt: Nội dung yêu cầu của người dùng.
+        system_prompt: Chỉ dẫn của ứng dụng, nếu có.
+        model: Mã model Groq.
+        api_key: Khóa Groq.
+        json_mode: Yêu cầu phản hồi JSON khi True.
+        timeout: Giới hạn thời gian HTTP, tính bằng giây.
+
+    Returns:
+        Nội dung phản hồi và độ trễ tính bằng mili giây.
     """
     if not api_key:
         raise ValueError("GROQ_API_KEY không được cung cấp.")
@@ -222,7 +243,15 @@ def call_groq_rest(
 
 
 def format_badge(model_name: str, latency_ms: float) -> str:
-    """Tạo badge hiển thị tên model và độ trễ thực tế cho giao diện người dùng."""
+    """Tạo badge hiển thị tên model và độ trễ thực tế.
+
+    Args:
+        model_name: Mã model đã được gọi, hoặc offline.
+        latency_ms: Thời gian phản hồi tính bằng mili giây.
+
+    Returns:
+        Nhãn ngắn để hiển thị trong giao diện.
+    """
     sec = latency_ms / 1000
     time_str = f"{latency_ms:.0f}ms" if latency_ms < 1000 else f"{sec:.1f}s"
 
@@ -257,7 +286,20 @@ def execute_llm_request(
     groq_api_key: Optional[str] = None,
     timeout: float = 10.0,
 ) -> LLMResult:
-    """Call at most two models within one wall-clock budget, then fall back."""
+    """Thử tối đa hai model trong một ngân sách thời gian rồi fallback.
+
+    Args:
+        prompt: Nội dung yêu cầu của người dùng.
+        system_prompt: Chỉ dẫn của ứng dụng, nếu có.
+        json_mode: Kiểm tra đầu ra là đối tượng JSON khi True.
+        model_choice: Model được chọn hoặc auto/offline.
+        gemini_api_key: Khóa Gemini dự phòng, nếu có.
+        groq_api_key: Khóa Groq, nếu có.
+        timeout: Ngân sách thời gian toàn yêu cầu, tính bằng giây.
+
+    Returns:
+        Phản hồi cùng nhãn model hoặc kết quả fallback tĩnh.
+    """
     g_key = gemini_api_key or os.getenv("GEMINI_API_KEY")
     q_key = groq_api_key or os.getenv("GROQ_API_KEY")
 

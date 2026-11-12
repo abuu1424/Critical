@@ -1,6 +1,5 @@
-"""
-src/ai/fallback_rules.py
-Cơ chế Fallback tĩnh (Rule-based Regex) cho AI bóc tách thực thể và sinh câu trả lời.
+"""Cung cấp quy tắc dự phòng để trích xuất intent và sinh câu trả lời.
+
 Hoạt động 100% Tất định (Deterministic) & Offline khi mất kết nối mạng, quá thời gian chờ hoặc hết quota API.
 """
 
@@ -12,16 +11,18 @@ from src.schemas.pipeline_schemas import (
     FloodReport,
     FloodReportStatus,
     MAX_REPORT_DEPTH_CM,
+    ComputationResult,
     RainLevel,
     RouteBranch,
+    RoutingDecision,
     VehicleType,
 )
 from src.deterministic.spatial_utils import strip_vietnamese_accents
 
 
 class StaticFallbackExtractor:
-    """
-    Bộ bóc tách thực thể giao thông bằng tập luật Regex và từ điển địa danh cục bộ.
+    """Bóc tách thực thể giao thông bằng Regex và địa danh cục bộ.
+
     Phân tách rạch ròi giữa câu hỏi tìm đường (Routing Query) và báo cáo ngập cộng đồng (Community Report).
     """
 
@@ -149,8 +150,13 @@ class StaticFallbackExtractor:
 
     @classmethod
     def extract(cls, raw_query: str) -> ExtractedIntent:
-        """
-        Bóc tách thực thể từ câu truy vấn tiếng Việt bằng tập luật tất định.
+        """Bóc tách thực thể từ câu truy vấn tiếng Việt bằng luật tất định.
+
+        Args:
+            raw_query: Nội dung người dùng nhập.
+
+        Returns:
+            Intent cùng nhãn nguồn dự phòng.
         """
         if not raw_query or not raw_query.strip():
             return ExtractedIntent(
@@ -403,7 +409,7 @@ class StaticFallbackExtractor:
         # Nếu vẫn chưa đủ, quét các địa danh quen thuộc theo thứ tự xuất hiện trong câu
         if not origin or not dest:
             lower_q = query.lower()
-            found_locs = []
+            found_locs: list[tuple[int, str]] = []
             for loc in sorted(cls.KNOWN_LOCATIONS, key=len, reverse=True):
                 idx = lower_q.find(loc.lower())
                 if idx != -1:
@@ -427,14 +433,23 @@ extract_intent_fallback = StaticFallbackExtractor.extract
 
 
 def generate_response_fallback(
-    decision,
-    computation=None,
+    decision: RoutingDecision,
+    computation: Optional[ComputationResult] = None,
     origin_name: Optional[str] = None,
     dest_name: Optional[str] = None,
 ) -> str:
-    """
-    Sinh câu trả lời tiếng Việt tự nhiên bằng mẫu tĩnh (100% không phụ thuộc LLM)
+    """Sinh câu trả lời tiếng Việt từ dữ kiện đã được pipeline tính.
+
     cho cả 5 nhánh của DeterministicRouter, kèm bảng Chỉ dẫn từng chặng (Turn-by-Turn GPS).
+
+    Args:
+        decision: Nhánh xử lý và cảnh báo do router cung cấp.
+        computation: Kết quả định tuyến, nếu có.
+        origin_name: Tên điểm đi để hiển thị.
+        dest_name: Tên điểm đến để hiển thị.
+
+    Returns:
+        Câu trả lời theo mẫu tĩnh, không gọi mô hình ngôn ngữ.
     """
     if decision.branch == RouteBranch.REFUSE:
         return f"⛔ [TỪ CHỐI YÊU CẦU] {decision.refusal_reason or 'Mình không thể xử lý yêu cầu này.'}"
@@ -444,8 +459,10 @@ def generate_response_fallback(
         loc = data.get("location_name") or "khu vực bạn báo"
         depth = data.get("water_depth_cm")
         source = data.get("depth_source", "unknown")
+        flood_status = data.get("flood_status")
+        status_value = getattr(flood_status, "value", flood_status)
         label = {"dry": "khô ráo", "shallow": "ngập nhẹ", "deep": "ngập sâu"}.get(
-            getattr(data.get("flood_status"), "value", data.get("flood_status")), "chưa rõ")
+            status_value if isinstance(status_value, str) else "", "chưa rõ")
         detail = f"Tình trạng: {label}."
         if depth is not None:
             provenance = {"user_numeric": "do người dùng báo, chưa xác minh",
