@@ -56,7 +56,7 @@ class ResponseGenerator:
             note = rain.get("label", "Mức mưa mặc định của mô hình; chưa có dữ liệu mưa hiện tại")
         answer += f"\n\n🌧️ {note}"
         if (
-            force_fallback or not self.api_key or os.getenv("AI_NARRATION_ENABLED", "1") != "1"
+            force_fallback or not self.api_key or os.getenv("AI_NARRATION_ENABLED", "0") != "1"
             or model_choice == "offline"
         ):
             return answer

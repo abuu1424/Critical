@@ -437,7 +437,7 @@ def generate_response_fallback(
     cho cả 5 nhánh của DeterministicRouter, kèm bảng Chỉ dẫn từng chặng (Turn-by-Turn GPS).
     """
     if decision.branch == RouteBranch.REFUSE:
-        return f"⛔ [TỪ CHỐI YÊU CẦU] {decision.refusal_reason}"
+        return f"⛔ [TỪ CHỐI YÊU CẦU] {decision.refusal_reason or 'Mình không thể xử lý yêu cầu này.'}"
 
     if decision.branch == RouteBranch.REPORT:
         data = decision.report_data or {}
@@ -453,11 +453,11 @@ def generate_response_fallback(
                           "unknown": "chưa rõ nguồn độ sâu"}.get(source, "chưa rõ nguồn độ sâu")
             detail += f" Độ sâu {depth:g} cm ({provenance})."
         if data.get("save_status") == "saved":
-            return f"[GHI NHẬN BÁO NGẬP] Đã lưu báo cáo tại {loc}. {detail}"
-        return f"[GHI NHẬN BÁO NGẬP] Chưa lưu được báo cáo tại {loc}; vui lòng thử lại. {detail}"
+            return f"[GHI NHẬN BÁO NGẬP] Đã lưu báo cáo ở {loc}. {detail}"
+        return f"[GHI NHẬN BÁO NGẬP] Chưa lưu được báo cáo ở {loc}. Bạn thử lại nhé. {detail}"
 
     if decision.branch == RouteBranch.CLARIFY:
-        return f"❓ [CẦN LÀM RÕ] {decision.clarification_prompt}"
+        return f"❓ {decision.clarification_prompt or 'Bạn cho mình biết điểm đi và điểm đến nhé.'}"
 
     if not computation:
         if decision.reason_code == "NO_ROUTE_FOUND":
@@ -474,18 +474,18 @@ def generate_response_fallback(
     label = "Tuyến đạt ngưỡng mô hình" if meets else "Chỉ để tham khảo"
     reason = ""
     if computation.route_status == "reference_only":
-        reason = "Không tìm được tuyến đạt ngưỡng mô hình; tuyến hiển thị có đoạn vượt ngưỡng. "
+        reason = "Chưa có tuyến đạt ngưỡng mô hình; tuyến dưới đây có đoạn vượt ngưỡng. "
     elif not meets:
-        reason = "Chưa đủ dữ liệu kiểm chứng ngưỡng của tuyến. "
+        reason = "Chưa đủ dữ liệu để kiểm chứng ngưỡng của tuyến. "
     body = (
-        f"{reason}Lộ trình từ **{origin_name or 'điểm xuất phát'}** đến **{dest_name or 'điểm đến'}**:\n"
-        f"- Tuyến ngắn nhất: **{short_len:.0f}m**; điểm rủi ro theo mô hình "
+        f"{reason}Từ **{origin_name or 'điểm xuất phát'}** đến **{dest_name or 'điểm đến'}**:\n"
+        f"- Tuyến ngắn nhất: **{short_len:.0f}m**, điểm rủi ro mô hình "
         f"{computation.shortest_path.average_risk_score * 100:.1f}/100.\n"
-        f"- **{label}: {candidate.total_length_m:.0f}m**; điểm rủi ro theo mô hình "
-        f"{candidate.average_risk_score * 100:.1f}/100. Đi vòng thêm "
-        f"{computation.distance_overhead_m:.0f}m ({computation.distance_overhead_percent:.1f}%). "
-        f"Mức giảm điểm rủi ro: {computation.risk_reduction_percent:.1f}%.\n"
-        "Các chỉ số là ước lượng theo mô hình, không cam kết 100% không ngập."
+        f"- **{label}: {candidate.total_length_m:.0f}m**, điểm rủi ro mô hình "
+        f"{candidate.average_risk_score * 100:.1f}/100; dài hơn "
+        f"{computation.distance_overhead_m:.0f}m ({computation.distance_overhead_percent:.1f}%), "
+        f"giảm điểm rủi ro {computation.risk_reduction_percent:.1f}%.\n"
+        "Số liệu là ước lượng theo mô hình, không cam kết 100% không ngập."
     )
     if meets and candidate.turn_by_turn_steps:
         body += "\nChỉ dẫn từng chặng:\n" + "\n".join(candidate.turn_by_turn_steps)
