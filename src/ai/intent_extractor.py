@@ -20,8 +20,6 @@ from src.deterministic.rain_mapping import explicit_rain_level
 from src.schemas.pipeline_schemas import (
     ExtractedIntent,
     AI_EXTRACTABLE_FIELDS,
-    RainLevel,
-    VehicleType,
 )
 
 # Cấu hình logging cơ bản
