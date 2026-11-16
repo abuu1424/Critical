@@ -5,6 +5,7 @@ Tuan thu chat che Pydantic v2.
 Thanh vien phu trach: Phan Dinh Quoc (AI, Schemas & QA)
 """
 
+import math
 from enum import Enum
 from typing import List, Optional, Tuple, Dict, Any
 from pydantic import BaseModel, Field, ConfigDict, model_validator
@@ -23,13 +24,13 @@ class VehicleType(str, Enum):
     Loai phuong tien va nguong chieu sau ngap an toan (Clearance).
     Quy dinh boi de cuong do an (Moi loai co nguong chieu sau ngap toi da khac nhau).
     """
-    SCOOTER = "scooter"        # Xe tay ga (Nguong ngap an toan: 15cm = 0.15m)
-    MOTORBIKE = "motorbike"    # Xe so / con tay (Nguong ngap an toan: 25cm = 0.25m)
-    CAR = "car"                # O to con (Nguong ngap an toan: 45cm = 0.45m)
+    SCOOTER = "scooter"        # Xe tay ga (Nguong mo hinh: 15cm = 0.15m)
+    MOTORBIKE = "motorbike"    # Xe so / con tay (Nguong mo hinh: 25cm = 0.25m)
+    CAR = "car"                # O to con (Nguong mo hinh: 45cm = 0.45m)
 
     @property
     def safe_clearance_m(self) -> float:
-        """Tra ve nguong chiu ngap an toan (don vi: met)."""
+        """Tra ve nguong do sau cua mo hinh (don vi: met)."""
         thresholds = {
             VehicleType.SCOOTER: 0.15,
             VehicleType.MOTORBIKE: 0.25,
@@ -50,6 +51,26 @@ class RouteBranch(str, Enum):
 # Nguong phan loai muc do ngap khi nguoi dung bao cao (don vi: cm)
 SHALLOW_MAX_DEPTH_CM = 20.0
 MAX_REPORT_DEPTH_CM = 200.0
+
+
+
+def parse_boolean(value: Any) -> bool:
+    """Accept JSON booleans and explicit true/false strings only."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    raise ValueError("Expected a boolean or true/false string")
+
+
+def parse_depth(value: Any) -> float:
+    """Normalize decimal comma and reject nonfinite/out-of-range report depths."""
+    if isinstance(value, bool):
+        raise ValueError("Boolean depth is invalid")
+    result = float(str(value).replace(",", "."))
+    if not math.isfinite(result) or not 0 <= result <= MAX_REPORT_DEPTH_CM:
+        raise ValueError("Depth outside 0..200 cm")
+    return result
 
 
 class FloodReportStatus(str, Enum):
@@ -101,7 +122,7 @@ class RoutingStatus(str, Enum):
 
 class UserRequest(BaseModel):
     """Dau vao tu nguoi dung."""
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
     raw_query: str = Field(..., min_length=2, max_length=500, description="Cau hoi tieng Viet tu nhien")
     session_id: Optional[str] = Field(None, description="ID phien hoi thoai")
@@ -109,7 +130,7 @@ class UserRequest(BaseModel):
 
 class ExtractedIntent(BaseModel):
     """Ket qua buoc 2 UNDERSTAND (Gemini AI hoac Fallback Regex)."""
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
     origin: Optional[str] = Field(None, description="Diem xuat phat")
     destination: Optional[str] = Field(None, description="Diem den")
@@ -130,7 +151,8 @@ class ExtractedIntent(BaseModel):
         le=MAX_REPORT_DEPTH_CM,
         description="Do sau ngap do nguoi dung neu (cm), vd: 'ngap 30cm' -> 30.0",
     )
-    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    report_depth_source: str = Field(default="unknown", pattern="^(user_numeric|representative|unknown)$")
     extraction_source: str = Field("llm", description="'llm' hoac 'rule_based_fallback'")
 
     @model_validator(mode="before")
@@ -146,49 +168,26 @@ class ExtractedIntent(BaseModel):
         if not isinstance(data, dict):
             return data
 
-        # Report fields chi co nghia khi is_community_report = true.
-        # Voi cau hoi tim duong thong thuong, xoa sach de tranh du lieu "mo coi".
-        if not data.get("is_community_report"):
-            payload = dict(data)
-            payload["report_location"] = None
-            payload["report_flood_status"] = None
-            payload["report_depth_cm"] = None
-            return payload
-
         payload = dict(data)
+        for name in ("is_community_report", "is_valid_traffic_query", "asks_absolute_guarantee"):
+            if name in payload:
+                payload[name] = parse_boolean(payload[name])
         depth = payload.get("report_depth_cm")
         status = payload.get("report_flood_status")
-
-        depth_value: Optional[float] = None
         if depth is not None:
-            try:
-                depth_value = float(str(depth).replace(",", "."))
-            except (TypeError, ValueError):
-                depth_value = None
-            if depth_value is not None and not (0.0 <= depth_value <= MAX_REPORT_DEPTH_CM):
-                depth_value = None
-
-        if depth_value is not None:
-            payload["report_depth_cm"] = depth_value
-            payload["report_flood_status"] = FloodReportStatus.from_depth_cm(depth_value)
-        else:
-            payload["report_depth_cm"] = None
-            if status is not None:
-                try:
-                    status_value = (
-                        status
-                        if isinstance(status, FloodReportStatus)
-                        else FloodReportStatus(str(status).strip().lower())
-                    )
-                except ValueError:
-                    # LLM tra ve gia tri la -> coi nhu khong co, de tang tren xu ly tiep
-                    status_value = None
-                if status_value is not None:
-                    payload["report_flood_status"] = status_value
-                    payload["report_depth_cm"] = status_value.default_depth_cm
-                else:
-                    payload["report_flood_status"] = None
-
+            depth = parse_depth(depth)
+        if status is not None:
+            status = FloodReportStatus(status)
+        if not payload.get("is_community_report", False):
+            payload.update(report_location=None, report_flood_status=None,
+                           report_depth_cm=None, report_depth_source="unknown")
+            return payload
+        if depth is not None:
+            payload["report_depth_cm"] = depth
+            payload["report_flood_status"] = FloodReportStatus.from_depth_cm(depth)
+        elif status is not None:
+            payload["report_depth_cm"] = status.default_depth_cm
+            payload["report_flood_status"] = status
         return payload
 
 
@@ -222,14 +221,15 @@ class FloodReport(BaseModel):
     2. Chi co `status` -> dien `water_depth_cm` bang gia tri dai dien cua muc do.
     3. Do sau <= 0 -> DRY; (0, 20] -> SHALLOW; > 20 -> DEEP.
     """
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
     location_name: str = Field(
         ..., min_length=2, max_length=200, description="Doan duong/khu vuc dang ngap"
     )
     status: FloodReportStatus = Field(..., description="Muc do ngap da chuan hoa")
     water_depth_cm: float = Field(..., ge=0.0, le=MAX_REPORT_DEPTH_CM, description="Do sau ngap (cm)")
-    confidence: float = Field(default=0.9, ge=0.0, le=1.0)
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    depth_source: str = Field(default="unknown", pattern="^(user_numeric|representative|unknown)$")
     source: str = Field("llm", description="'llm' hoac 'rule_based_fallback'")
 
     @model_validator(mode="before")
@@ -240,27 +240,20 @@ class FloodReport(BaseModel):
             return data
 
         payload = dict(data)
-        raw_aliases = {"water_depth_cm", "report_depth_cm", "depth_cm"}
-        depth = next((payload[key] for key in raw_aliases if payload.get(key) is not None), None)
+        aliases = ("water_depth_cm", "report_depth_cm", "depth_cm")
+        values = [parse_depth(payload[key]) for key in aliases if payload.get(key) is not None]
+        if values and any(value != values[0] for value in values[1:]):
+            raise ValueError("Conflicting depth aliases")
+        depth_value = values[0] if values else None
         status = payload.get("status", payload.get("report_flood_status"))
-
-        depth_value: Optional[float] = None
-        if depth is not None:
-            try:
-                depth_value = float(str(depth).replace(",", "."))
-            except (TypeError, ValueError):
-                depth_value = None
-
+        if status is not None:
+            status = FloodReportStatus(status)
         if depth_value is not None:
-            # So lieu do duoc la nguon su that: suy status tu depth.
             payload["water_depth_cm"] = depth_value
             payload["status"] = FloodReportStatus.from_depth_cm(depth_value)
         elif status is not None:
-            status_value = (
-                status if isinstance(status, FloodReportStatus) else FloodReportStatus(str(status).lower())
-            )
-            payload["status"] = status_value
-            payload["water_depth_cm"] = status_value.default_depth_cm
+            payload["status"] = status
+            payload["water_depth_cm"] = status.default_depth_cm
 
         payload.pop("report_depth_cm", None)
         payload.pop("depth_cm", None)
@@ -280,7 +273,7 @@ class FloodReport(BaseModel):
 
 class RoutingDecision(BaseModel):
     """Ket qua buoc 3 ROUTE (DeterministicRouter)."""
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
     branch: RouteBranch
     reason_code: str
@@ -315,10 +308,17 @@ class PathSegmentProfile(BaseModel):
     )
 
 
+class RouteStatus(str, Enum):
+    MEETS_THRESHOLD = "meets_threshold"
+    REFERENCE_ONLY = "reference_only"
+    UNVERIFIED = "unverified"
+
+
 class ComputationResult(BaseModel):
     """Ket qua tinh toan va so sanh 2 tuyen duong."""
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
+    route_status: RouteStatus = RouteStatus.UNVERIFIED
     shortest_path: PathSegmentProfile
     flood_aware_path: PathSegmentProfile
     distance_overhead_m: float
@@ -352,7 +352,7 @@ class VerificationResult(BaseModel):
 
 class FinalSystemResponse(BaseModel):
     """Dau ra cuoi cung tra ve cho nguoi dung (Buoc 7 RESPOND)."""
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
     branch: RouteBranch
     natural_language_answer: str

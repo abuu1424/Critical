@@ -12,14 +12,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, Optional, Tuple
 
+from src.ai.area_status import ChatIntent, area_status_reference, is_area_status_question, render_area_status
 from src.ai.guardrails import (
     contains_secret_leak,
     detect_prompt_injection,
+    normalize_for_security,
     safe_refusal_message,
 )
 from src.ai.llm_provider import execute_llm_request
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator, PipelineExecutionTrace
-from src.deterministic.spatial_utils import strip_vietnamese_accents
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch, VehicleType
 
 
@@ -34,103 +35,52 @@ class ChatMessage:
     route_summary: Optional[str] = None
 
 
-CONVERSATIONAL_PATTERNS = [
-    r"\bxin chao\b",
-    r"\bchao ban\b",
-    r"\bchao\b",
-    r"\bhello\b",
-    r"\bhi\b",
-    r"\bhey\b",
-    r"\balo\b",
-    r"\bhom nay\b",
-    r"\bntn\b",
-    r"\bthe nao\b",
-    r"\bra sao\b",
-    r"\bsao roi\b",
-    r"\bthoi tiet\b",
-    r"\btinh hinh\b",
-    r"\bban la ai\b",
-    r"\bban ten gi\b",
-    r"\bgiup duoc gi\b",
-    r"\blam duoc gi\b",
-    r"\bhuong dan\b",
-    r"\bcam on\b",
-    r"\bthank\b",
-    r"\btks\b",
-    r"\bok\b",
-    r"\boke\b",
-    r"\nhiet do\b",
-    r"\btrieu cuong\b",
-]
+# Full matches only: a greeting prefix must never hide a road/route question.
+_SOCIAL_PHRASES = (
+    r"(?:xin )?chao(?: ban)?|hello|hi|hey|alo|"
+    r"cam on(?: ban)?|thank(?:s| you)?|tks|ok|oke|"
+    r"ban la ai|ban ten gi|ban (?:giup|lam) duoc gi|huong dan(?: su dung)?|"
+    r"(?:hom nay )?(?:ntn|the nao|ra sao|sao roi)|"
+    r"(?:thoi tiet|tinh hinh|trieu cuong)(?: hom nay)?(?: the nao| ra sao| sao roi)?"
+)
+_SOCIAL_QUERY = re.compile(rf"(?:(?:{_SOCIAL_PHRASES})(?: nhe| a)?\s*)+")
 
-ROUTE_INTENT_INDICATORS = [
-    r"\btu\b.+\b(?:den|toi|ve|qua|di|sang|ra)\b",
-    r"\bdi duong nao\b",
-    r"\bdi nga nao\b",
-    r"\blo trinh\b",
-    r"\bchi duong\b",
-    r"\btranh ngap\b",
-    r"\bdo ngap\b",
-    r"\bbao ngap\b",
-    r"\bdang ngap\b",
-    r"\bcam ket 100\b",
-]
+_RISK_NOTE = "Đây là ước lượng rủi ro tương đối, không cam kết không ngập."
+_ROUTE_CHAT_REPLY = (
+    "Mình cần điểm đi và điểm đến để kiểm tra lộ trình qua hệ thống tính toán. "
+    "Mình chưa có kết quả đã kiểm chứng cho câu hỏi này. " + _RISK_NOTE
+)
+_CHAT_REPLIES = {
+    "greeting": (
+        "Xin chào! Mình là Flood-Aware Route Assistant, hỗ trợ tìm đường và báo ngập "
+        "tại Quận 7, Quận 8 và Nhà Bè. Bạn hãy nhập điểm đi → điểm đến. " + _RISK_NOTE
+    ),
+    "thanks": "Rất vui được hỗ trợ bạn! Bạn có thể nhập điểm đi → điểm đến để kiểm tra lộ trình. " + _RISK_NOTE,
+    "help": "Bạn hãy nhập điểm đi, điểm đến và phương tiện; hoặc gửi vị trí và tình trạng ngập quan sát được. " + _RISK_NOTE,
+    "status": (
+        "Mình cần điểm đi → điểm đến để lấy ước tính mưa Open-Meteo gần tuyến và tính đường. "
+        "Nguồn này là dự báo mô hình, không phải số đo ngập mặt đường; triều và tình trạng "
+        "đường hiện chưa có dữ liệu quan trắc cho thời điểm bạn hỏi. " + _RISK_NOTE
+    ),
+}
 
 
 def is_conversational_greeting_or_status(raw_text: str) -> bool:
-    """
-    Kiểm tra xem tin nhắn của người dùng có phải là câu chào hỏi / hỏi thăm tình hình chung
-    (VD: "xin chào", "hôm nay ntn", "thời tiết hôm nay sao", "bạn là ai") hay không.
-    Nếu câu có chứa cấu trúc hỏi đường A -> B hoặc báo ngập cụ thể thì luôn ưu tiên Pipeline 7 bước.
-    """
-    norm = strip_vietnamese_accents(raw_text)
-    if not norm:
-        return False
-
-    # Nếu có dấu hiệu hỏi đường hoặc báo ngập rõ ràng -> Chạy Pipeline 7 bước
-    for pattern in ROUTE_INTENT_INDICATORS:
-        if re.search(pattern, norm):
-            return False
-
-    # Nếu khớp với các mẫu chào hỏi / hỏi thăm hôm nay ntn
-    for pattern in CONVERSATIONAL_PATTERNS:
-        if re.search(pattern, norm):
-            return True
-
-    # Các câu ngắn <= 4 từ không chứa tên địa danh thường là câu xã giao
-    words = norm.split()
-    if len(words) <= 3 and any(w in ("chao", "hi", "hello", "alo", "ok", "oke", "ntn", "sao") for w in words):
-        return True
-
-    return False
+    """Only allow complete social phrases; send all other questions to the pipeline."""
+    return bool(_SOCIAL_QUERY.fullmatch(normalize_for_security(raw_text)))
 
 
-def _get_static_conversational_reply(
-    norm: str,
-    rain_status: str,
-    vehicle_status: str,
-) -> str:
-    """Fallback trò chuyện thông minh tức thì (0ms) khi offline hoặc không có API key."""
-    if any(k in norm for k in ["hom nay", "ntn", "the nao", "thoi tiet", "tinh hinh", "sao roi", "trieu cuong"]):
-        return (
-            f"Chào bạn! 👋 Tình hình giao thông & thủy văn **hôm nay tại khu vực Nam Sài Gòn (Quận 7, Quận 8, Nhà Bè)** như sau:\n\n"
-            f"- 🌧️ **Thời tiết hiện tại:** {rain_status}.\n"
-            f"- 🌊 **Thủy triều trạm Phú An:** Đỉnh triều dao động quanh mức **1.46m – 1.54m** (tiệm cận mức Báo động II).\n"
-            f"- ⚠️ **Các điểm trũng cần chú ý:** Trục **Nguyễn Hữu Thọ, Huỳnh Tấn Phát, Trần Xuân Soạn** dễ đọng nước sâu nếu mưa lớn kéo dài; trong khi trục **Nguyễn Thị Thập, Nguyễn Văn Linh, Tạ Quang Bửu** giữ cốt nền cao ráo.\n\n"
-            f"Bạn dự định di chuyển bằng **{vehicle_status}** từ đâu đến đâu hôm nay để mình phân tích lộ trình an toàn nhé?"
-        )
-
-    if any(k in norm for k in ["cam on", "thank", "tks", "ok", "oke"]):
-        return (
-            "Rất vui được hỗ trợ bạn! 🌟 Nếu trên đường di chuyển bạn thấy điểm nào ngập mới hoặc muốn đổi lộ trình sang địa điểm khác tại Quận 7, Quận 8, Nhà Bè thì cứ nhắn cho mình bất cứ lúc nào nhé. Chúc bạn thượng lộ bình an!"
-        )
-
-    return (
-        f"Xin chào bạn! 👋 Mình là **Flood-Aware Route Assistant** — Trợ lý AI Tìm đường Tránh ngập 3D khu vực **Quận 7, Quận 8 & Nhà Bè**.\n\n"
-        f"- 🛵 **Cấu hình hiện tại:** {vehicle_status} | {rain_status}.\n"
-        f"- 🗺️ **Mình có thể giúp bạn:** Tìm song song 2 lộ trình (**Ngắn nhất** vs **Tránh ngập an toàn**), mô phỏng bản đồ đô thị 3D, mặt cắt địa hình lòng chảo và cập nhật báo ngập cộng đồng.\n\n"
-        f"💡 *Bạn có thể hỏi mình kiểu: \"Hôm nay thế nào?\", hoặc \"Mưa to đi từ Lotte Mart Q7 về ĐH Tôn Đức Thắng đi ngả nào?\" nhé!*"
-    )
+def _get_static_conversational_reply(norm: str, rain_status: str, vehicle_status: str) -> str:
+    """Select reviewed conversation text without live claims or invented figures."""
+    if not is_conversational_greeting_or_status(norm):
+        return _ROUTE_CHAT_REPLY
+    if any(k in norm for k in ("hom nay", "ntn", "the nao", "thoi tiet", "tinh hinh", "sao roi", "trieu cuong", "ra sao")):
+        return _CHAT_REPLIES["status"]
+    if any(k in norm for k in ("cam on", "thank", "tks", "ok", "oke")):
+        return _CHAT_REPLIES["thanks"]
+    if any(k in norm for k in ("huong dan", "giup duoc", "lam duoc")):
+        return _CHAT_REPLIES["help"]
+    return _CHAT_REPLIES["greeting"]
 
 
 def generate_conversational_reply(
@@ -164,60 +114,42 @@ def generate_conversational_reply_with_badge(
     model_choice: str = "auto",
     groq_api_key: Optional[str] = None,
 ) -> Tuple[str, str]:
-    """
-    Sinh câu trả lời hội thoại kèm badge hiển thị tên model và độ trễ thực tế.
-    """
-    # Guardrail: chặn Prompt Injection trước khi ghép câu người dùng vào prompt LLM.
-    if detect_prompt_injection(raw_query):
-        return safe_refusal_message(), "🛡️ Guardrail • Đã chặn Prompt Injection"
-
-    norm = strip_vietnamese_accents(raw_query)
-
-    rain_desc_map = {
-        RainLevel.NONE: "Trời khô ráo, không mưa (Hệ số rủi ro mưa γ = 0.0)",
-        RainLevel.LIGHT: "Mưa nhỏ rải rác (Hệ số rủi ro mưa γ = 0.5)",
-        RainLevel.MEDIUM: "Mưa vừa (Hệ số rủi ro mưa γ = 1.0)",
-        RainLevel.HEAVY: "Mưa rất to, cảnh báo ngập diện rộng (Hệ số rủi ro mưa γ = 2.0)",
-    }
-    vehicle_desc_map = {
-        VehicleType.SCOOTER: "Xe tay ga (Ngưỡng ngập an toàn: 15cm)",
-        VehicleType.MOTORBIKE: "Xe số / Côn tay (Ngưỡng ngập an toàn: 25cm)",
-        VehicleType.CAR: "Ô tô con (Ngưỡng ngập an toàn: 45cm)",
-    }
-
-    rain_status = rain_desc_map.get(active_rain, "Mưa vừa")
-    vehicle_status = vehicle_desc_map.get(active_vehicle, "Xe tay ga (15cm)")
+    """Allow an LLM to select a reviewed reply ID; never display generated prose."""
+    if detect_prompt_injection(raw_query) or contains_secret_leak(raw_query, (groq_api_key,)):
+        return safe_refusal_message(), "🛡️ Guardrail • Đã chặn yêu cầu"
+    norm = normalize_for_security(raw_query)
+    static_text = _get_static_conversational_reply(norm, "", "")
+    if not is_conversational_greeting_or_status(raw_query):
+        return static_text, "🛡️ Mẫu cố định • Cần kiểm tra lộ trình"
 
     if not force_fallback:
-        prompt = f"""
-Bạn là Trợ lý AI Thông minh "FloodAware" (Chuyên gia Tìm đường Tránh ngập 3D tại Quận 7, Quận 8 và Nhà Bè - TP.HCM).
-Người dùng vừa nhắn trong khung chat: "{raw_query}"
-
-Thông tin hệ thống hôm nay:
-- Trạng thái thời tiết đang cấu hình: {rain_status}
-- Phương tiện đang chọn: {vehicle_status}
-- Mực nước trạm Phú An (Sông Sài Gòn): ~1.48m (Xấp xỉ Báo động II khi kết hợp mưa).
-- Các tuyến rốn ngập cần lưu ý: Nguyễn Hữu Thọ, Huỳnh Tấn Phát, Trần Xuân Soạn (độ trũng lòng chảo 35–120cm).
-- Các đại lộ cốt nền cao an toàn: Nguyễn Thị Thập, Nguyễn Văn Linh, Nguyễn Lương Bằng, Tạ Quang Bửu.
-
-Hãy trả lời tự nhiên, ấm áp, súc tích (khoảng 3-4 câu tiếng Việt), giải đáp đúng ý người dùng và gợi ý họ nhập Điểm đi -> Điểm đến để bạn tìm lộ trình tránh ngập tối ưu.
-"""
-        res = execute_llm_request(
-            prompt=prompt,
-            system_prompt="Bạn là Trợ lý AI Thông minh FloodAware tại TP.HCM. Trả lời thân thiện, ngắn gọn và hữu ích.",
-            json_mode=False,
-            model_choice=model_choice,
-            groq_api_key=groq_api_key,
-            timeout=10.0,
-        )
-        if not res.is_fallback and res.text:
-            # Guardrail: không trả về UI nếu LLM vô tình làm lộ API key/secret.
-            if contains_secret_leak(res.text):
+        try:
+            res = execute_llm_request(
+                prompt=raw_query,
+                system_prompt=(
+                    'Classify this social message. Return only a JSON object with exactly '
+                    'one field "reply_id", one of "greeting", "thanks", "help", "status". '
+                    'Do not generate prose, directions, statistics or additional fields.'
+                ),
+                json_mode=True, model_choice=model_choice,
+                groq_api_key=groq_api_key, timeout=10.0,
+            )
+            if contains_secret_leak(res.text, (groq_api_key,)):
                 return safe_refusal_message(), "🛡️ Guardrail • Đã chặn rò rỉ dữ liệu"
-            return res.text, res.badge_text
-
-    static_text = _get_static_conversational_reply(norm, rain_status, vehicle_status)
-    return static_text, "🛡️ Offline Fallback • 0ms"
+            data = res.json_data
+            if (
+                not res.is_fallback and isinstance(data, dict)
+                and set(data) == {"reply_id"} and isinstance(data["reply_id"], str)
+                and data["reply_id"] in _CHAT_REPLIES
+            ):
+                # Only display a provider identity from our fixed allowlist.
+                provider = getattr(res, "provider", "")
+                source = provider if provider in ("Gemini", "Groq") else "AI"
+                return _CHAT_REPLIES[data["reply_id"]], f"💬 {source} chọn mẫu • Mẫu cố định"
+        except Exception:
+            # Providers and alternate adapters may fail; never expose/log raw errors.
+            pass
+    return static_text, "🛡️ Quy tắc • Mẫu cố định"
 
 
 def process_user_chat_turn(
@@ -240,7 +172,7 @@ def process_user_chat_turn(
     eff_vehicle = override_vehicle or VehicleType.SCOOTER
 
     # Guardrail: chặn Prompt Injection trước cả nhánh hội thoại lẫn Pipeline 7 bước.
-    if detect_prompt_injection(raw_query):
+    if detect_prompt_injection(raw_query) or contains_secret_leak(raw_query, (groq_api_key,)):
         return (
             ChatMessage(
                 role="assistant",
@@ -252,7 +184,37 @@ def process_user_chat_turn(
             None,
         )
 
-    if is_conversational_greeting_or_status(raw_query) and known_intent is None:
+    area_reference = area_status_reference(raw_query) if known_intent is None else None
+    chat_intent = (
+        ChatIntent.AREA_STATUS if area_reference is not None else
+        ChatIntent.SOCIAL if known_intent is None and is_conversational_greeting_or_status(raw_query)
+        else ChatIntent.PIPELINE
+    )
+    if chat_intent == ChatIntent.AREA_STATUS:
+        reply, badge = render_area_status(
+            area_reference,
+            offline=force_fallback,
+            rain_service=getattr(orchestrator, "rain_service", None),
+            user_query=raw_query,
+            model_choice=model_choice,
+            groq_api_key=groq_api_key,
+        )
+        return ChatMessage(
+            role="assistant", content=reply, timestamp=now_str,
+            badge=badge, branch_code="AREA_STATUS",
+        ), None
+
+    if known_intent is None and is_area_status_question(raw_query):
+        return ChatMessage(
+            role="assistant",
+            content="Bạn muốn xem ước tính mưa tại Quận 7, Quận 8 hay Nhà Bè? "
+                    "Hãy chọn một khu vực để mình lấy ước tính mưa gần hiện tại tại điểm tham chiếu.",
+            timestamp=now_str,
+            badge="AREA_STATUS • Cần chọn khu vực",
+            branch_code="AREA_STATUS",
+        ), None
+
+    if chat_intent == ChatIntent.SOCIAL:
         reply_text, badge_text = generate_conversational_reply_with_badge(
             raw_query=raw_query,
             active_rain=eff_rain,
@@ -283,8 +245,8 @@ def process_user_chat_turn(
     )
 
     branch_labels: Dict[RouteBranch, str] = {
-        RouteBranch.COMPUTE: "🟢 COMPUTE • Đã tính 2 tuyến Dijkstra",
-        RouteBranch.WARN: "🟠 WARN • Cảnh báo mưa/triều & Tìm đường tránh ngập",
+        RouteBranch.COMPUTE: "COMPUTE • Kết quả tính toán",
+        RouteBranch.WARN: "⚠️ WARN • Kết quả chỉ để tham khảo",
         RouteBranch.CLARIFY: "🔵 CLARIFY • Cần làm rõ địa điểm",
         RouteBranch.REPORT: "🟣 REPORT • Đã ghi nhận báo ngập cộng đồng",
         RouteBranch.REFUSE: "🔴 REFUSE • Từ chối yêu cầu ngoài phạm vi/cam kết",
@@ -293,16 +255,28 @@ def process_user_chat_turn(
     route_summary = None
     if trace.computation:
         c = trace.computation
-        route_summary = (
-            f"🔴 Ngắn nhất: {c.shortest_path.total_length_m:.0f}m (Rủi ro {c.shortest_path.average_risk_score*100:.0f}%) "
-            f"➔ 🟢 Tránh ngập: {c.flood_aware_path.total_length_m:.0f}m (Giảm {c.risk_reduction_percent:.1f}% rủi ro)"
-        )
+        status = getattr(c, "route_status", "unverified")
+        if trace.decision.branch == RouteBranch.WARN or status == "reference_only":
+            route_summary = "⚠️ Chỉ để tham khảo; chưa xác nhận tuyến đạt ngưỡng."
+        elif status != "meets_threshold":
+            route_summary = "⚠️ Chưa kiểm chứng lộ trình."
+        else:
+            route_summary = (
+                f"Ngắn nhất: {c.shortest_path.total_length_m:.0f}m "
+                f"(điểm rủi ro tương đối {c.shortest_path.average_risk_score:.2f}) | "
+                f"Tuyến đạt ngưỡng mô hình: {c.flood_aware_path.total_length_m:.0f}m "
+                f"(điểm rủi ro tương đối {c.flood_aware_path.average_risk_score:.2f}). "
+                + _RISK_NOTE
+            )
 
     assistant_msg = ChatMessage(
         role="assistant",
         content=trace.final_response.natural_language_answer,
         timestamp=now_str,
-        badge=branch_labels.get(trace.decision.branch, trace.decision.branch.value.upper()),
+        badge=(branch_labels.get(trace.decision.branch, trace.decision.branch.value.upper())
+               + (" • Ý định: AI" if trace.intent.extraction_source == "llm" else " • Ý định: quy tắc")
+               + (" • Diễn đạt: Gemini" if "💬 Gemini:" in trace.final_response.natural_language_answer
+                  else " • Trả lời: mẫu cố định")),
         branch_code=trace.decision.branch.value.upper(),
         route_summary=route_summary,
     )

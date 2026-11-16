@@ -7,7 +7,12 @@ Phu trach boi: Nguyen Van Hai (Data Engineer)
 
 from src.database.osm_downloader import OSMNetworkDownloader, DEFAULT_Q7_NHABE_BBOX
 from src.database.osm_cleaner import OSMAttributeCleaner
-from src.database.db_manager import DatabaseManager, DEFAULT_DB_PATH
+from src.database.db_manager import (
+    DatabaseManager,
+    DEFAULT_DB_PATH,
+    DEFAULT_SUBDIVIDED_GRAPH_PATH,
+    DEFAULT_PROCESSED_DIR,
+)
 from src.database.tide_lookup import (
     TideScheduleManager,
     TideRecord,
@@ -43,6 +48,8 @@ __all__ = [
     "OSMAttributeCleaner",
     "DatabaseManager",
     "DEFAULT_DB_PATH",
+    "DEFAULT_SUBDIVIDED_GRAPH_PATH",
+    "DEFAULT_PROCESSED_DIR",
     "TideScheduleManager",
     "TideRecord",
     "TideLookupResult",

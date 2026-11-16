@@ -282,6 +282,24 @@ GEMINI_API_KEY="dien_api_key_cua_ban_vao_day"
 GROQ_API_KEY="dien_groq_api_key_tuy_chon"
 ```
 
+Các khóa AI chỉ do người vận hành cấu hình trên máy chạy ứng dụng; người dùng chat
+không phải nhập khóa. Khi hỏi thời tiết tại Quận 7, Quận 8 hoặc Nhà Bè, ứng dụng
+lấy ước tính mưa gần hiện tại từ Open-Meteo trước. Nếu máy chủ có khóa AI, Groq
+hoặc Gemini chọn cách diễn đạt; số mưa, điểm tham chiếu, thời điểm và cảnh báo về
+thiếu quan trắc ngập vẫn lấy từ dữ kiện đã kiểm tra. Badge chat ghi cả nguồn mưa
+và provider AI đã dùng. Nếu AI thiếu khóa hoặc lỗi, chat trả mẫu cố định; nếu
+Open-Meteo lỗi/offline, chat nói rõ chưa có dữ liệu hiện tại.
+
+Mặc định, ô mưa chọn **Tự động**: ứng dụng lấy mưa mô hình tại trung điểm tuyến từ
+[Open-Meteo](https://open-meteo.com/en/docs), theo thời điểm hiện tại hoặc giờ khởi hành.
+Đây là ước tính/dự báo, không phải số đo ngập trên đường. Khi người dùng chọn mức
+mưa hoặc viết "mưa lớn/nhỏ/không mưa", lựa chọn đó được ưu tiên; không có ô nhập
+mm/giờ. Nếu API lỗi hoặc dữ liệu cũ, kết quả ghi rõ mức mưa mặc định của mô hình.
+`RAIN_LIVE_ENABLED=0` tắt nguồn mạng và `AI_NARRATION_ENABLED=0` tắt câu diễn đạt
+Gemini; các ngưỡng quy ước cấu hình bằng `RAIN_LIGHT_MAX_MM_H` và
+`RAIN_HEAVY_MIN_MM_H`. API miễn phí của Open-Meteo chỉ dành cho mục đích phi thương
+mại và cần ghi nguồn theo [điều khoản](https://open-meteo.com/en/terms).
+
 ### 3. Khởi chạy Giao diện Web Streamlit (4 Tab SaaS)
 
 ```bash

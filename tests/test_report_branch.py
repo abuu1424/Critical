@@ -128,27 +128,10 @@ def test_extracted_intent_fills_depth_from_report_status():
     assert intent.report_depth_cm == 20.0
 
 
-def test_extracted_intent_ignores_absurd_depth():
-    """Do sau > 200cm bi coi la khong co so lieu, khong lam crash pipeline."""
-    intent = ExtractedIntent(
-        is_community_report=True,
-        report_location="Huynh Tan Phat",
-        report_depth_cm=500,
-    )
-
-    assert intent.report_depth_cm is None
-
-
-def test_extracted_intent_ignores_unknown_report_status():
-    """LLM tra ve status la (vd: 'flooded') -> bo qua thay vi nem ValidationError."""
-    intent = ExtractedIntent(
-        is_community_report=True,
-        report_location="Huynh Tan Phat",
-        report_flood_status="flooded",
-    )
-
-    assert intent.report_flood_status is None
-    assert intent.report_depth_cm is None
+@pytest.mark.parametrize("fields", [{"report_depth_cm": 500}, {"report_flood_status": "flooded"}])
+def test_extracted_intent_rejects_invalid_report(fields):
+    with pytest.raises(ValidationError):
+        ExtractedIntent(is_community_report=True, report_location="Huynh Tan Phat", **fields)
 
 
 def test_extracted_intent_does_not_touch_normal_route_query():
@@ -294,7 +277,7 @@ def test_router_accepts_flood_report_with_depth(router):
 
     # Do sau phai di xuyen qua cau tra loi tieng Viet cho nguoi dung
     answer = generate_response_fallback(decision)
-    assert "35cm" in answer
+    assert "35 cm" in answer
     assert "ngập sâu" in answer
 
 
@@ -335,7 +318,7 @@ def test_response_fallback_shows_depth_and_status():
 
     assert "[GHI NHẬN BÁO NGẬP]" in answer
     assert "ngập sâu" in answer
-    assert "35cm" in answer
+    assert "35 cm" in answer
     assert "None" not in answer
 
 
