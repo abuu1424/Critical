@@ -53,6 +53,8 @@ def print_trace(trace) -> None:
             f" -> So sánh đánh đổi:           Đi xa hơn +{c.distance_overhead_m}m (+{c.distance_overhead_percent}%) "
             f"| Giảm {c.risk_reduction_percent}% rủi ro ngập"
         )
+        status_name = c.routing_status.value if hasattr(c.routing_status, "value") else str(c.routing_status)
+        print(f" -> Trạng thái tối ưu Pareto:    [{status_name}] (Beta = {c.applied_beta}, Gamma = {c.applied_gamma}, {c.pruning_status})")
         if c.flood_aware_path.turn_by_turn_steps:
             print(" -> Chỉ dẫn từng chặng (Turn-by-Turn GPS Navigation):")
             for step in c.flood_aware_path.turn_by_turn_steps:

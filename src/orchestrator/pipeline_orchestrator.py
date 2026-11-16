@@ -18,6 +18,7 @@ from src.schemas.pipeline_schemas import (
     RainLevel,
     RouteBranch,
     RoutingDecision,
+    RoutingStatus,
     UserRequest,
     VehicleType,
     VerificationResult,
@@ -197,21 +198,34 @@ class FloodPipelineOrchestrator:
             )
             timings["4_5_compute_reason_ms"] = round((time.perf_counter() - t3) * 1000, 2)
 
-            # [BƯỚC 6: VERIFY] Kiểm chứng an toàn lộ trình (Deontic Reasoning)
+            # [BƯỚC 6: VERIFY] Kiểm chứng an toàn lộ trình (Deontic Reasoning & Recalibration Check theo Slide 5 & 33)
             t4 = time.perf_counter()
             passed = ["CONNECTIVITY_OK", "DETERMINISTIC_WEIGHTS_OK", "VEHICLE_CLEARANCE_CHECKED"]
             failed = []
 
-            if computation.distance_overhead_percent > 50.0:
+            status_val = (
+                computation.routing_status.value
+                if isinstance(computation.routing_status, RoutingStatus)
+                else str(computation.routing_status)
+            )
+
+            if status_val == RoutingStatus.CALIBRATED_WITHIN_BOUND.value:
+                passed.append("RECALIBRATED_WITHIN_BOUND")
+                passed.append("DETOUR_WITHIN_50_PERCENT_BOUND")
+            elif (
+                computation.distance_overhead_percent > 50.0
+                or status_val == RoutingStatus.SAFETY_PRIORITIZED_OVER_BOUND.value
+            ):
                 failed.append("DETOUR_EXCEEDS_50_PERCENT")
                 detour_msg = (
-                    f"Tuyến tránh ngập phải đi vòng xa hơn +{computation.distance_overhead_percent:.1f}% "
+                    f"⚠️ [CẢNH BÁO RỦI RO CAO] Tuyến tránh ngập phải đi vòng xa hơn +{computation.distance_overhead_percent:.1f}% "
                     f"(vượt ngưỡng 50%). Bạn cân nhắc giữa thời gian di chuyển và mức độ an toàn."
                 )
                 if detour_msg not in decision.warning_messages:
                     decision.warning_messages.append(detour_msg)
             else:
                 passed.append("DETOUR_WITHIN_50_PERCENT_BOUND")
+                passed.append("OPTIMAL_WITHIN_BOUND")
 
             verification = VerificationResult(
                 is_valid=(len(failed) == 0),

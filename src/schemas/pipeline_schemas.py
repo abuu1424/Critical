@@ -74,6 +74,20 @@ class FloodReportStatus(str, Enum):
             FloodReportStatus.DEEP: 40.0,
         }[self]
 
+
+class RoutingStatus(str, Enum):
+    """
+    Trạng thái tối ưu hóa Pareto theo Slide 33 của bài toán định tuyến tránh ngập:
+    - OPTIMAL_WITHIN_BOUND: Tuyến an toàn mặc định (beta=4.5, gamma=1.0) có detour <= 50%.
+    - CALIBRATED_WITHIN_BOUND: Sau khi quét lưới (beta 4.5 -> 0.5, gamma 1.0 -> 0.3), tìm được tuyến có detour <= 50%.
+    - SAFETY_PRIORITIZED_OVER_BOUND: Dù quét hết vẫn detour > 50%, ưu tiên an toàn tính mạng và phát cảnh báo đỏ.
+    - RELAXED_FALLBACK: Nới lỏng an toàn khi tất cả các nhánh đều vượt ngưỡng gầm xe.
+    """
+    OPTIMAL_WITHIN_BOUND = "OPTIMAL_WITHIN_BOUND"
+    CALIBRATED_WITHIN_BOUND = "CALIBRATED_WITHIN_BOUND"
+    SAFETY_PRIORITIZED_OVER_BOUND = "SAFETY_PRIORITIZED_OVER_BOUND"
+    RELAXED_FALLBACK = "RELAXED_FALLBACK"
+
     @classmethod
     def from_depth_cm(cls, depth_cm: float) -> "FloodReportStatus":
         """Suy muc do ngap tu do sau do duoc (cm). Ham thuan tuy, tat dinh."""
@@ -310,6 +324,22 @@ class ComputationResult(BaseModel):
     distance_overhead_m: float
     distance_overhead_percent: float
     risk_reduction_percent: float
+    routing_status: RoutingStatus = Field(
+        default=RoutingStatus.OPTIMAL_WITHIN_BOUND,
+        description="Trạng thái tối ưu Pareto theo Slide 33 (OPTIMAL_WITHIN_BOUND, CALIBRATED_WITHIN_BOUND, SAFETY_PRIORITIZED_OVER_BOUND, RELAXED_FALLBACK)",
+    )
+    applied_beta: float = Field(
+        default=4.5,
+        description="Hệ số phạt rủi ro ngập beta thực tế áp dụng (sau khi calibrate nếu có)",
+    )
+    applied_gamma: float = Field(
+        default=1.0,
+        description="Hệ số mưa gamma thực tế áp dụng (sau khi calibrate nếu có)",
+    )
+    pruning_status: str = Field(
+        default="STRICT_PRUNED",
+        description="Trạng thái tỉa cạnh theo gầm xe (STRICT_PRUNED hoặc RELAXED_FALLBACK)",
+    )
     data_provenance_summary: Dict[str, Any] = Field(default_factory=dict)
 
 

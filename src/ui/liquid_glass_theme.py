@@ -200,6 +200,18 @@ def render_route_results_cards(
     short_target = f"{short_len / 1000.0:.2f}" if short_is_km else f"{short_len:.0f}"
     safe_target = f"{safe_len / 1000.0:.2f}" if safe_is_km else f"{safe_len:.0f}"
 
+    status_val = (
+        c.routing_status.value
+        if hasattr(c.routing_status, "value")
+        else str(c.routing_status)
+    )
+    if status_val == "CALIBRATED_WITHIN_BOUND":
+        status_badge = f'<span class="badge-risk-mid" style="background:#FEF3C7; color:#D97706; border:1px solid #FCD34D;">⚡ Đã tự động hiệu chỉnh (β={c.applied_beta})</span>'
+    elif status_val == "SAFETY_PRIORITIZED_OVER_BOUND":
+        status_badge = f'<span class="badge-risk-high" style="background:#FEE2E2; color:#DC2626; border:1px solid #FCA5A5;">⚠️ Ưu tiên an toàn tuyệt đối</span>'
+    else:
+        status_badge = f'<span class="badge-risk-safe" style="background:#DCFCE7; color:#15803D; border:1px solid #86EFAC;">✅ Tối ưu Pareto chuẩn (β={c.applied_beta})</span>'
+
     cards_html = (
         f'<div class="route-compare-grid">'
         f'<div class="route-compact-box shortest stagger-1" style="background:#FFFDFD; border:1.5px solid #FCA5A5; border-radius:10px; padding:10px 14px; color:#0F172A;">'
@@ -235,9 +247,9 @@ def render_route_results_cards(
         f'</div>'
         f'</div>'
         f'</div>'
-        f'<div class="route-detour-footer stagger-3" style="background:#FFFFFF; border:1px solid #E2E8F0; color:#0F172A;">'
+        f'<div class="route-detour-footer stagger-3" style="background:#FFFFFF; border:1px solid #E2E8F0; color:#0F172A; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px;">'
         f'<span>↔️ Đi vòng thực tế: <b style="color:#0F172A;">+{detour_str} (+{actual_detour_pct:.0f}%)</b></span>'
-        f'<span class="{tol_badge_cls}">{tol_status_txt}</span>'
+        f'<div style="display:flex; gap:6px; align-items:center;">{status_badge}<span class="{tol_badge_cls}">{tol_status_txt}</span></div>'
         f'</div>'
     )
     st.markdown(cards_html, unsafe_allow_html=True)

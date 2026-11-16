@@ -23,6 +23,7 @@ from src.schemas.pipeline_schemas import (
     ElevationPoint,
     PathSegmentProfile,
     RainLevel,
+    RoutingStatus,
     VehicleType,
 )
 from src.deterministic.spatial_utils import SpatialService, strip_vietnamese_accents
@@ -899,12 +900,22 @@ class FloodAwarePathfinder:
             else 0.0
         )
 
+        resolved_routing_status = (
+            RoutingStatus(calibration_status)
+            if calibration_status in RoutingStatus._value2member_map_
+            else RoutingStatus.OPTIMAL_WITHIN_BOUND
+        )
+
         return ComputationResult(
             shortest_path=shortest_profile,
             flood_aware_path=flood_profile,
             distance_overhead_m=round(distance_overhead, 1),
             distance_overhead_percent=round(overhead_percent, 1),
             risk_reduction_percent=round(max(0.0, risk_reduction_pct), 1),
+            routing_status=resolved_routing_status,
+            applied_beta=round(float(applied_beta), 2),
+            applied_gamma=round(float(applied_gamma), 2),
+            pruning_status=pruning_status,
             data_provenance_summary={
                 "network_source": "OpenStreetMap Road Graph (Q7, Q8, Nhà Bè) - 100% LineString Geometry",
                 "flood_model": "3D Elevation & Vehicle Clearance Penalty Model",

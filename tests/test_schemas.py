@@ -90,3 +90,13 @@ def test_extracted_intent_custom_values():
     assert intent.vehicle_type.safe_clearance_m == 0.45
     assert intent.asks_absolute_guarantee is True
     assert intent.extraction_source == "rule_based_fallback"
+
+
+def test_routing_status_enum_values():
+    """Kiem tra cac trang thai toi uu hoa Pareto theo Slide 33."""
+    from src.schemas.pipeline_schemas import RoutingStatus
+    assert RoutingStatus.OPTIMAL_WITHIN_BOUND.value == "OPTIMAL_WITHIN_BOUND"
+    assert RoutingStatus.CALIBRATED_WITHIN_BOUND.value == "CALIBRATED_WITHIN_BOUND"
+    assert RoutingStatus.SAFETY_PRIORITIZED_OVER_BOUND.value == "SAFETY_PRIORITIZED_OVER_BOUND"
+    assert RoutingStatus.RELAXED_FALLBACK.value == "RELAXED_FALLBACK"
+
