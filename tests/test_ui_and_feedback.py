@@ -9,7 +9,9 @@ Kiểm thử tích hợp cho kiến trúc mới sau khi tái cấu trúc:
 """
 
 import os
+import shutil
 import tempfile
+from pathlib import Path
 
 from src.database.db_manager import DatabaseManager
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
@@ -141,13 +143,16 @@ def test_alpha_sensitivity_is_deterministic_math():
     assert rows[1.0]["single_false_report_exceeds_motorbike"] is True
 
 
-def test_google_maps_style_address_autocomplete_and_parameter_charts():
+def test_google_maps_style_address_autocomplete_and_parameter_charts(tmp_path: Path) -> None:
     """Kiểm tra gợi ý địa chỉ tự động kiểu Google Maps ('15 trần xuân' -> '15 Đường Trần Xuân Soạn, Quận 7') và biểu đồ tham số."""
-    from src.ui.address_autocomplete import get_autocomplete_service
+    from src.ui.address_autocomplete import AddressAutocompleteService
     from src.ui.charts import build_alpha_ewma_sensitivity_chart, build_beta_pareto_sweep_chart
     from evaluation.parameter_study import run_alpha_sensitivity
 
-    ac_svc = get_autocomplete_service()
+    source_db = Path(__file__).resolve().parents[1] / "data" / "processed" / "flood_route.db"
+    test_db = tmp_path / "flood_route.db"
+    shutil.copyfile(source_db, test_db)
+    ac_svc = AddressAutocompleteService(db_path=str(test_db))
     assert len(ac_svc._street_catalog) >= 2000
 
     sugs_txs = ac_svc.suggest("15 trần xuân", limit=4)

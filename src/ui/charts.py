@@ -225,17 +225,17 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
     now_level = past_levels[-1] if past_levels else 1.48
     fig = go.Figure()
 
-    # 1. Đường thực đo trong quá khứ đến Now
+    # 1. Chuỗi mô phỏng lịch sử; không phải số đo quan trắc.
     fig.add_trace(
         go.Scatter(
             x=past_dates,
             y=past_levels,
             mode="lines",
-            name="Thực đo (Phú An)",
+            name="Mô phỏng quá khứ (Phú An)",
             line=dict(color="#0F766E", width=3.0, shape="spline"),
             fill="tozeroy",
             fillcolor="rgba(15, 118, 110, 0.14)",
-            hovertemplate="📅 Ngày %{x}<br>🌊 Mực nước đo: <b>%{y:.2f} m</b><extra></extra>",
+            hovertemplate="📅 Ngày %{x}<br>🌊 Mực nước mô phỏng: <b>%{y:.2f} m</b><extra></extra>",
         )
     )
 
@@ -245,7 +245,7 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
             x=future_dates,
             y=future_levels,
             mode="lines+markers",
-            name="Dự báo (±0.06m)",
+            name="Mô phỏng tương lai (±0.06m)",
             line=dict(color="#0EA5E9", width=2.8, dash="dot", shape="spline"),
             marker=dict(size=5, color="#0EA5E9"),
             error_y=dict(
@@ -257,7 +257,7 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
             ),
             fill="tozeroy",
             fillcolor="rgba(14, 165, 233, 0.08)",
-            hovertemplate="📅 Ngày %{x} (Dự báo)<br>🌊 Mực nước: <b>%{y:.2f} ± 0.06 m</b><extra></extra>",
+            hovertemplate="📅 Ngày %{x} (Mô phỏng)<br>🌊 Mực nước: <b>%{y:.2f} ± 0.06 m</b><extra></extra>",
         )
     )
 
@@ -304,7 +304,7 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
     fig.add_annotation(
         x=now_label,
         y=min(1.72, now_level + 0.09),
-        text=f"<b>Hiện tại ({now_level:.2f}m)</b>",
+        text=f"<b>Mốc mô phỏng ({now_level:.2f}m)</b>",
         showarrow=False,
         xanchor="center",
         bgcolor="#0F172A",
@@ -316,7 +316,7 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
     fig.update_layout(
         title=dict(text=""),
         xaxis=dict(
-            title=dict(text="Ngày quan trắc & dự báo (Tháng 10–11)", font=dict(color="#64748B", size=12)),
+            title=dict(text="Ngày mô phỏng (Tháng 10–11)", font=dict(color="#64748B", size=12)),
             gridcolor="#F1F5F9",
             tickfont=dict(color="#334155", size=11),
         ),

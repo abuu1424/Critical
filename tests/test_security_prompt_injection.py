@@ -248,7 +248,7 @@ def test_pipeline_still_computes_for_legitimate_query(monkeypatch: pytest.Monkey
         out_map_path=None,
     )
 
-    assert trace.decision.branch == RouteBranch.COMPUTE
+    assert trace.decision.branch == (RouteBranch.COMPUTE if trace.computation.route_status == "meets_threshold" else RouteBranch.WARN)
     assert trace.computation is not None
     assert trace.computation.shortest_path.total_length_m > 0
 

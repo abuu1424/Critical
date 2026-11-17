@@ -583,6 +583,46 @@ class DatabaseManager:
         finally:
             conn.close()
 
+    def get_current_tide_info(self, now: Optional[Any] = None) -> Dict[str, Any]:
+        """
+        [Nhiệm vụ Văn Hải]: Lấy nhanh mực nước thủy triều Phú An tại thời điểm hiện tại (< 1ms).
+        Gọi get_tide_by_departure_time_ologn kết hợp TideScheduleManager().get_realtime_tide(now).to_dict().
+        """
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from src.database.tide_lookup import TideScheduleManager
+
+        saigon_tz = ZoneInfo("Asia/Ho_Chi_Minh")
+        if now is None:
+            local_now = datetime.now(saigon_tz)
+        elif isinstance(now, datetime):
+            local_now = now.astimezone(saigon_tz) if now.tzinfo is not None else now
+        else:
+            try:
+                local_now = datetime.strptime(str(now).strip()[:19], "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                local_now = datetime.now(saigon_tz)
+
+        dep_str = local_now.strftime("%Y-%m-%d %H:%M:%S")
+        tide_mgr = getattr(self, "_realtime_tide_mgr", None)
+        if tide_mgr is None:
+            tide_mgr = TideScheduleManager()
+            try:
+                res = self.get_tide_by_departure_time_ologn(dep_str)
+                if res is not None and res.get("thoi_diem", "")[:10] == dep_str[:10]:
+                    tide_mgr._ensure_cache_loaded(db_manager=self)
+                    self._realtime_tide_mgr = tide_mgr
+                    res.setdefault("departure_time", res["thoi_diem"])
+                    return res
+            except Exception:
+                pass
+            tide_mgr._ensure_cache_loaded(db_manager=self)
+            self._realtime_tide_mgr = tide_mgr
+
+        fallback = tide_mgr.get_realtime_tide(now=local_now, db_manager=self).to_dict()
+        fallback.setdefault("thoi_diem", fallback.get("departure_time", dep_str))
+        return fallback
+
     def load_graph_edges_fast(self, as_tuples: bool = False) -> Tuple[List[Any], float]:
         """
         [Nhiem vu Thu Nam - Van Hai]:

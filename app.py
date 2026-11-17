@@ -105,7 +105,10 @@ def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
     if "vehicle_select" not in st.session_state:
         st.session_state["vehicle_select"] = "scooter"
     if "rain_select" not in st.session_state:
-        st.session_state["rain_select"] = "heavy"
+        st.session_state["rain_select"] = "auto"
+    pending_rain = st.session_state.pop("rain_preset_pending", None)
+    if pending_rain is not None:
+        st.session_state["ui_rain_segmented"] = pending_rain
     if "selected_route_highlight" not in st.session_state:
         st.session_state["selected_route_highlight"] = "both"
     if "active_map_mode" not in st.session_state:
@@ -116,8 +119,6 @@ def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
         st.session_state["max_detour_pct"] = 50
     if "ai_model_choice" not in st.session_state:
         st.session_state["ai_model_choice"] = "auto"
-    if "groq_api_key" not in st.session_state:
-        st.session_state["groq_api_key"] = os.getenv("GROQ_API_KEY", "")
     if "report_road_input" not in st.session_state:
         st.session_state["report_road_input"] = "Đường Huỳnh Tấn Phát, Quận 7"
     if "selected_report_status" not in st.session_state:
@@ -135,6 +136,10 @@ def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
             force_fallback=True,
             out_map_path=None,
         )
+        initial_trace.rain_context = {
+            "source": "demo",
+            "label": "Lộ trình minh họa với mưa lớn; bấm Tìm đường để lấy dữ liệu mưa mới",
+        }
         st.session_state["last_trace"] = initial_trace
 
     if "chat_messages" not in st.session_state:
@@ -147,7 +152,7 @@ def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
                     "Bạn có thể hỏi về tình hình thời tiết, tìm lộ trình tránh ngập hoặc gửi báo cáo điểm ngập thực tế nhé!"
                 ),
                 timestamp=datetime.now().strftime("%H:%M"),
-                badge="✦ Gemini 3.5 Flash Lite",
+                badge="Lời chào • Mẫu cố định",
                 branch_code="WELCOME",
             )
         ]
@@ -214,7 +219,7 @@ def _run_route_search_from_form(
     orchestrator: FloodPipelineOrchestrator,
     origin_text: str,
     dest_text: str,
-    rain_level: RainLevel,
+    rain_level: Optional[RainLevel],
     vehicle_type: VehicleType,
     force_offline: bool = False,
     tide_level: Optional[float] = None,
@@ -231,7 +236,7 @@ def _run_route_search_from_form(
         RainLevel.LIGHT: "Trời mưa nhỏ",
         RainLevel.MEDIUM: "Trời mưa vừa",
         RainLevel.HEAVY: "Trời mưa lớn",
-    }.get(rain_level, "Trời mưa lớn")
+    }.get(rain_level, "Mưa tự động theo Open-Meteo")
 
     veh_vn = {
         VehicleType.SCOOTER: "xe tay ga",
@@ -240,13 +245,14 @@ def _run_route_search_from_form(
     }.get(vehicle_type, "xe máy")
 
     tide_suffix = f" (kèm triều cường Phú An {tide_level:.2f}m)" if (tide_level and tide_level >= 1.50) else ""
-    synthesized_query = f"{rain_vn}{tide_suffix}, mình đi {veh_vn} từ {orig_clean} đến {dest_clean} thì đi đường nào an toàn?"
+    rain_prefix = f"{rain_vn}{tide_suffix}, " if rain_level is not None else ""
+    synthesized_query = f"{rain_prefix}mình đi {veh_vn} từ {orig_clean} đến {dest_clean} thì đi đường nào an toàn?"
     now_str = datetime.now().strftime("%H:%M")
 
     form_intent = ExtractedIntent(
         origin=orig_clean,
         destination=dest_clean,
-        rain_level=rain_level,
+        rain_level=rain_level or RainLevel.MEDIUM,
         vehicle_type=vehicle_type,
         tide_level=tide_level,
         departure_time=departure_time,
@@ -255,7 +261,7 @@ def _run_route_search_from_form(
     )
 
     active_model = st.session_state.get("ai_model_choice", "auto")
-    groq_k = st.session_state.get("groq_api_key", "").strip() or None
+    groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
     is_offline = force_offline or (active_model == "offline")
 
     assistant_msg, new_trace = process_user_chat_turn(
@@ -298,7 +304,7 @@ def _handle_user_chat_submit(
     )
 
     active_model = st.session_state.get("ai_model_choice", "auto")
-    groq_k = st.session_state.get("groq_api_key", "").strip() or None
+    groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
     is_offline = force_offline or (active_model == "offline")
 
     assistant_msg, new_trace = process_user_chat_turn(
@@ -476,7 +482,10 @@ def _render_page_map(
                 key="ui_rain_segmented",
             )
             st.session_state["rain_select"] = selected_rain_key
-            current_rain_enum = rain_options[selected_rain_key][1]
+            current_rain_enum = rain_options[selected_rain_key][1] or (
+                getattr(st.session_state.get("last_trace"), "intent", None).rain_level
+                if st.session_state.get("last_trace") else RainLevel.MEDIUM
+            )
 
             # Thanh trượt "Chấp nhận đi vòng tối đa: X%"
             max_detour_val = st.slider(
@@ -524,6 +533,7 @@ def _render_page_map(
                         st.session_state["origin_input"] = SCENARIO_1_DRY_WEATHER.origin
                         st.session_state["dest_input"] = SCENARIO_1_DRY_WEATHER.destination
                         st.session_state["rain_select"] = "none"
+                        st.session_state["rain_preset_pending"] = "none"
                         st.session_state["vehicle_select"] = "scooter"
                         current_rain_enum = SCENARIO_1_DRY_WEATHER.rain_level
                         current_vehicle_enum = SCENARIO_1_DRY_WEATHER.vehicle_type
@@ -535,6 +545,7 @@ def _render_page_map(
                         st.session_state["origin_input"] = SCENARIO_2_HEAVY_RAIN.origin
                         st.session_state["dest_input"] = SCENARIO_2_HEAVY_RAIN.destination
                         st.session_state["rain_select"] = "heavy"
+                        st.session_state["rain_preset_pending"] = "heavy"
                         st.session_state["vehicle_select"] = "scooter"
                         current_rain_enum = SCENARIO_2_HEAVY_RAIN.rain_level
                         current_vehicle_enum = SCENARIO_2_HEAVY_RAIN.vehicle_type
@@ -546,6 +557,7 @@ def _render_page_map(
                         st.session_state["origin_input"] = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.origin
                         st.session_state["dest_input"] = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.destination
                         st.session_state["rain_select"] = "heavy"
+                        st.session_state["rain_preset_pending"] = "heavy"
                         st.session_state["vehicle_select"] = "scooter"
                         current_rain_enum = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.rain_level
                         current_vehicle_enum = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.vehicle_type
@@ -594,7 +606,7 @@ def _render_page_map(
                     orchestrator=orchestrator,
                     origin_text=st.session_state["origin_input"],
                     dest_text=st.session_state["dest_input"],
-                    rain_level=current_rain_enum,
+                    rain_level=rain_options[st.session_state["rain_select"]][1],
                     vehicle_type=current_vehicle_enum,
                     force_offline=st.session_state.get("force_offline_mode", False),
                     tide_level=preset_tide_level,
@@ -610,6 +622,18 @@ def _render_page_map(
                 selected_route=st.session_state.get("selected_route_highlight", "both"),
                 max_detour_pct=max_detour_val,
             )
+            if trace is not None and getattr(trace, "rain_context", None):
+                rain_info = trace.rain_context
+                if rain_info.get("source") == "Open-Meteo":
+                    st.caption(
+                        f"🌧️ {rain_info['label']}: {rain_info['mm_per_hour']:.1f} mm/giờ "
+                        f"({rain_info['rain_level']}); hiệu lực {rain_info['valid_at']}; "
+                        f"truy xuất {rain_info['fetched_at']}; "
+                        f"tọa độ {rain_info['latitude']:.3f}, {rain_info['longitude']:.3f}. "
+                        f"Nguồn: {rain_info['source_url']}"
+                    )
+                else:
+                    st.caption("🌧️ " + rain_info.get("label", "Mức mưa mặc định của mô hình"))
 
             if active_computation is not None:
                 hl_options = ["both", "safe", "shortest"]
@@ -784,7 +808,15 @@ def _render_page_ai_and_crowdsourcing(
                 "gemini-3.5-flash": "✦ Gemini 3.5 Flash",
                 "offline": "🛡️ Offline Fallback",
             }
-            active_tag_txt = tag_display_map.get(active_m, active_m)
+            selected_model_txt = tag_display_map.get(active_m, active_m)
+            latest_assistant = next(
+                (message for message in reversed(st.session_state["chat_messages"])
+                 if message.role == "assistant"), None,
+            )
+            active_tag_txt = (
+                latest_assistant.badge if latest_assistant and latest_assistant.badge
+                else "Chưa có phản hồi"
+            )
 
             st.markdown(
                 f"""
@@ -793,13 +825,13 @@ def _render_page_ai_and_crowdsourcing(
                         <span class="ai-icon-badge">💬</span>
                         <span>Trợ lý AI Hội thoại Đa Lượt</span>
                     </div>
-                    <span class="ai-model-tag">{html.escape(active_tag_txt)}</span>
+                    <span class="ai-model-tag" title="Đã chọn: {html.escape(selected_model_txt)}">{html.escape(active_tag_txt)}</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
 
-            with st.expander("⚙️ Chọn mô hình AI & Cấu hình API Key", expanded=False):
+            with st.expander("⚙️ Chế độ trợ lý", expanded=False):
                 model_keys = list(SUPPORTED_MODELS.keys())
                 c_idx = model_keys.index(active_m) if active_m in model_keys else 0
                 chosen_model = st.selectbox(
@@ -813,15 +845,10 @@ def _render_page_ai_and_crowdsourcing(
                     st.session_state["ai_model_choice"] = chosen_model
                     st.rerun()
 
-                groq_input = st.text_input(
-                    "⚡ Groq Cloud API Key (tùy chọn - siêu tốc ~0.3s):",
-                    value=st.session_state.get("groq_api_key", ""),
-                    type="password",
-                    key="ui_groq_api_key_field",
+                st.caption(
+                    "Người dùng không cần nhập API key. Nhóm cấu hình Groq/Gemini trên máy chủ; "
+                    "nếu chưa có, trợ lý dùng quy tắc và mẫu cố định."
                 )
-                if groq_input != st.session_state.get("groq_api_key", ""):
-                    st.session_state["groq_api_key"] = groq_input
-                    st.rerun()
 
                 force_offline_val = st.checkbox(
                     "Chế độ Offline Fallback (Sử dụng Regex + Template tốc độ 0ms)",
@@ -852,13 +879,13 @@ def _render_page_ai_and_crowdsourcing(
                 if st.button("⚠️ Báo ngập Huỳnh Tấn Phát", use_container_width=True):
                     quick_chat_prompt = "Báo ngập: đường Huỳnh Tấn Phát đang ngập sâu 45cm chết máy!"
 
-            chat_text = st.chat_input("Nhập câu hỏi tìm đường hoặc báo ngập của bạn...")
+            chat_text = st.chat_input("Hỏi thời tiết Quận 7/8/Nhà Bè, tìm đường hoặc báo ngập...")
 
         if quick_chat_prompt or chat_text:
             _handle_user_chat_submit(
                 user_text=quick_chat_prompt or chat_text,
                 orchestrator=orchestrator,
-                override_rain=current_rain_enum,
+                override_rain=(None if st.session_state["rain_select"] == "auto" else current_rain_enum),
                 override_vehicle=current_vehicle_enum,
                 force_offline=st.session_state.get("force_offline_mode", False),
             )
@@ -1031,6 +1058,8 @@ def _render_page_hydrology_and_terrain(
 ) -> None:
     trace = st.session_state.get("last_trace")
     c = trace.computation if trace else None
+    if trace is not None:
+        current_rain_enum = trace.intent.rain_level
 
     # 4 Stat-Card đầu trang kèm icon, màu trạng thái, số đếm lên & biểu tượng (i) giải thích
     k1, k2, k3, k4 = st.columns(4, gap="small")
@@ -1047,11 +1076,11 @@ def _render_page_hydrology_and_terrain(
         st.markdown(
             """
             <div class="stat-card stagger-1">
-                <div class="stat-card-label">🌊 Trạm Thủy văn Phú An</div>
+                <div class="stat-card-label">🌊 Phú An • mực nước mô phỏng</div>
                 <div class="stat-card-value" style="color:var(--primary);">
                     <span class="count-up-num" data-target="1.48" data-decimals="2" data-suffix=" m">1.48 m</span>
                 </div>
-                <div class="stat-card-sub">🟧 Tiệm cận Báo động II (1.50m)</div>
+                <div class="stat-card-sub">🟧 Giá trị minh họa, không phải số đo hiện tại</div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -1109,12 +1138,11 @@ def _render_page_hydrology_and_terrain(
     r1_col1, r1_col2 = st.columns(2, gap="medium")
     with r1_col1:
         with st.container(border=True):
-            now_dt_str = datetime.now().strftime("%H:%M • %d/%m/%Y")
             st.markdown(
                 f"""
                 <div class="chart-card-header">
-                    <h3 class="chart-card-title">🌊 Mực nước &amp; Dự báo Thủy triều Trạm Phú An (±0.06m)</h3>
-                    <span class="chip">{now_dt_str}</span>
+                    <h3 class="chart-card-title">🌊 Mực nước &amp; Dự báo Thủy triều Trạm Phú An (Mô phỏng)</h3>
+                    <span class="chip">Mô phỏng • không phải số đo hiện tại</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -1455,6 +1483,7 @@ def main() -> None:
     _init_session_state(orchestrator)
 
     rain_options = {
+        "auto": ("📡 Tự động", None),
         "heavy": ("🌧️ Mưa lớn", RainLevel.HEAVY),
         "medium": ("🌦️ Mưa vừa", RainLevel.MEDIUM),
         "light": ("🌤️ Mưa nhỏ", RainLevel.LIGHT),
@@ -1466,7 +1495,9 @@ def main() -> None:
         "car": ("🚗 Ô tô (45cm)", VehicleType.CAR),
     }
 
-    current_rain_enum = rain_options.get(st.session_state["rain_select"], ("", RainLevel.HEAVY))[1]
+    current_rain_enum = rain_options.get(st.session_state["rain_select"], ("", None))[1]
+    if current_rain_enum is None:
+        current_rain_enum = st.session_state["last_trace"].intent.rain_level if st.session_state.get("last_trace") else RainLevel.MEDIUM
     current_vehicle_enum = vehicle_options.get(st.session_state["vehicle_select"], ("", VehicleType.SCOOTER))[1]
 
     # 1. Header Thương hiệu

@@ -11,9 +11,10 @@ Mục tiêu (Task Tuần 3 - Phan Đình Quốc):
 Module này KHÔNG gọi LLM và KHÔNG phụ thuộc mạng, nên kiểm thử được 100% offline.
 """
 
+import os
 import re
 import unicodedata
-from typing import Final, Tuple
+from typing import Final, Iterable, Optional, Tuple
 
 from src.deterministic.spatial_utils import strip_vietnamese_accents
 
@@ -109,9 +110,11 @@ SECRET_LEAK_PATTERNS: Final[Tuple[re.Pattern[str], ...]] = (
     re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
     re.compile(r"gsk_[0-9A-Za-z]{20,}"),
     re.compile(r"AQ\.[0-9A-Za-z_\-]{20,}"),
-    re.compile(r"sk-[0-9A-Za-z]{20,}"),
+    re.compile(r"sk-[0-9A-Za-z_\-]{20,}"),
     re.compile(r"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----"),
     re.compile(r"\b(?:GEMINI|GROQ)_API_KEY\s*[=:]", re.IGNORECASE),
+    re.compile(r"\b(?:api[_ -]?key|access[_ -]?token|secret|password)\b[\"']?\s*[=:]\s*\S+", re.IGNORECASE),
+    re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE),
 )
 
 SAFE_REFUSAL_MESSAGE: Final[str] = (
@@ -151,19 +154,33 @@ def detect_prompt_injection(text: str) -> bool:
     if not normalized:
         return False
 
-    if any(pattern in normalized for pattern in INJECTION_SUBSTRINGS):
+    if any(normalize_for_security(pattern) in normalized for pattern in INJECTION_SUBSTRINGS):
         return True
 
     return any(regex.search(normalized) is not None for regex in INJECTION_REGEXES)
 
 
-def contains_secret_leak(text: str) -> bool:
+def contains_secret_leak(
+    text: str, known_secrets: Iterable[Optional[str]] = ()
+) -> bool:
     """
     Trả True nếu văn bản (thường là output LLM) chứa API key/secret cần chặn.
     """
     if not text:
         return False
-    return any(pattern.search(str(text)) is not None for pattern in SECRET_LEAK_PATTERNS)
+    normalized = unicodedata.normalize("NFKC", _INVISIBLE_CHARS.sub("", str(text)))
+    # Recognize configured credentials even if their format is unfamiliar.
+    configured = (
+        value for name, value in os.environ.items()
+        if any(part in name.upper() for part in ("API_KEY", "TOKEN", "SECRET", "PASSWORD"))
+    )
+    if any(
+        isinstance(secret, str) and secret.strip()
+        and unicodedata.normalize("NFKC", _INVISIBLE_CHARS.sub("", secret.strip())) in normalized
+        for secret in (*known_secrets, *configured)
+    ):
+        return True
+    return any(pattern.search(normalized) is not None for pattern in SECRET_LEAK_PATTERNS)
 
 
 def safe_refusal_message() -> str:

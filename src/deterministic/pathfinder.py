@@ -26,6 +26,7 @@ from src.schemas.pipeline_schemas import (
     VehicleType,
 )
 from src.deterministic.spatial_utils import SpatialService, strip_vietnamese_accents
+from src.deterministic.route_verifier import estimate_water_depth, verify_selected_edges
 from src.deterministic.edge_splitter import (
     EdgeSplitter,
     prune_bloated_graph_attributes,
@@ -881,7 +882,30 @@ class FloodAwarePathfinder:
             )
 
         shortest_profile = self._build_path_profile("shortest", shortest_node_ids)
-        flood_profile = self._build_path_profile("flood_aware", flood_node_ids)
+        if flood_node_ids == shortest_node_ids:
+            flood_profile = shortest_profile.model_copy(deep=True, update={"path_type": "flood_aware"})
+        else:
+            flood_profile = self._build_path_profile("flood_aware", flood_node_ids)
+
+        # Verify the same edges used to build the displayed route. Missing depth
+        # evidence stays unknown rather than becoming an implicit dry road.
+        gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
+        selected_edges = []
+        for u, v in zip(flood_node_ids, flood_node_ids[1:]):
+            edge = self._get_single_edge_dict(u, v)
+            selected_edges.append({
+                "u": u,
+                "v": v,
+                "key": edge.get("sub_edge_id"),
+                "water_depth_m": estimate_water_depth(edge, gamma, tide_level),
+            })
+        route_verification = verify_selected_edges(
+            selected_edges,
+            vehicle_type.safe_clearance_m,
+            relaxed_fallback=pruning_status == "RELAXED_FALLBACK",
+        )
+        if not route_verification["is_valid"]:
+            flood_profile.turn_by_turn_steps = []
 
         routing_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 3)
 
@@ -900,12 +924,14 @@ class FloodAwarePathfinder:
         )
 
         return ComputationResult(
+            route_status=route_verification["route_status"],
             shortest_path=shortest_profile,
             flood_aware_path=flood_profile,
             distance_overhead_m=round(distance_overhead, 1),
             distance_overhead_percent=round(overhead_percent, 1),
             risk_reduction_percent=round(max(0.0, risk_reduction_pct), 1),
             data_provenance_summary={
+                "route_verification": route_verification,
                 "network_source": "OpenStreetMap Road Graph (Q7, Q8, Nhà Bè) - 100% LineString Geometry",
                 "flood_model": "3D Elevation & Vehicle Clearance Penalty Model",
                 "rain_level_applied": rain_level.value,
