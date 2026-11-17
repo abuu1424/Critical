@@ -12,7 +12,24 @@ import os
 import re
 import sqlite3
 import unicodedata
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
+
+
+_WS_RE = re.compile(r"\s+")
+_DASH_RE = re.compile(r"\s*[—–]\s*")
+_HYPHEN_ADMIN_RE = re.compile(
+    r"\s+-\s+(?=(?:quan\s*\d+|q\.?\s*\d+|huyen\s*nha\s*be|nha\s*be|tp\.?\s*hcm|sai\s*gon)\b)"
+)
+_DUONG_SO_RE = re.compile(r"^duong\s+so\s+\d+\b")
+_HOUSE_NUM_RE = re.compile(
+    r"^(?:so\s+|hem\s+|ngo\s+)?\d+[a-z0-9/\-]*\s+(?:(?:duong|pho|hem|quoc lo|tinh lo|dai lo)\s+(?!so\b))?"
+)
+_PREFIX_RE = re.compile(r"^(?:duong|pho|tuyen|khu vuc|dia diem|o|tai)\s+")
+_ADMIN_SUFFIX_RE = re.compile(
+    r"\s*(?:,|\s+)\b(?:quan\s*7|q\.?\s*7|quan\s*8|q\.?\s*8|quan\s*4|q\.?\s*4|huyen\s*nha\s*be|nha\s*be|tp\.?\s*hcm|sai\s*gon)\b.*$"
+)
+_SHORT_ROAD_PREFIX_RE = re.compile(r"^(?:duong|pho|tuyen)\s+")
+_WKT_PT_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s+([0-9]+(?:\.[0-9]+)?)")
 
 
 def strip_vietnamese_accents(text: str) -> str:
@@ -22,7 +39,7 @@ def strip_vietnamese_accents(text: str) -> str:
     text = text.replace("đ", "d").replace("Đ", "D")
     text = unicodedata.normalize("NFD", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Mn")
-    return re.sub(r"\s+", " ", text).lower().strip()
+    return _WS_RE.sub(" ", text).lower().strip()
 
 
 def clean_address_query(raw_location: str) -> str:
@@ -32,27 +49,29 @@ def clean_address_query(raw_location: str) -> str:
       - '28 đường Phạm Thế Hiển' -> 'pham the hien'
       - 'số 14 Lê Văn Linh, Quận 4' -> 'le van linh'
       - 'đường Lê Văn Lương Nhà Bè' -> 'le van luong'
+      - 'Đường Cao Lỗ — Quận 8' -> 'cao lo'
     """
     norm = strip_vietnamese_accents(raw_location)
     if not norm:
         return ""
 
-    # 1. Loại bỏ cụm 'so nha / hem / ngo + con so' ở đầu câu (VD: '28 duong...', 'so 14/2a...')
-    norm = re.sub(
-        r"^(?:so\s+|hem\s+|ngo\s+)?\d+[a-z0-9/\-]*\s*(?:duong\s+|pho\s+|hem\s+|quoc lo\s+|tinh lo\s+)?",
-        "",
-        norm,
-    ).strip()
+    # 0. Chuẩn hóa dấu gạch ngang dài — hoặc – thành dấu phẩy ',' trước khi cắt hậu tố Quận/Huyện
+    norm = _DASH_RE.sub(", ", norm)
+    norm = _HYPHEN_ADMIN_RE.sub(", ", norm)
 
-    # 2. Loại bỏ tiền tố 'duong / pho / tuyen / khu vuc' nếu đứng đầu mà không có số nhà
-    norm = re.sub(r"^(?:duong|pho|tuyen|khu vuc|dia diem|o|tai)\s+", "", norm).strip()
+    # 1. Bảo toàn tên Đường số nếu đứng đầu câu (VD: 'duong so 7' -> 'duong so 7')
+    if not _DUONG_SO_RE.match(norm):
+        # Chỉ cắt số nhà / hẻm ở đầu câu khi phía sau còn tên đường (không cắt mất 'so X' của 'duong so X')
+        stripped_num = _HOUSE_NUM_RE.sub("", norm).strip()
+        if stripped_num:
+            norm = stripped_num
+
+    # 2. Loại bỏ tiền tố 'duong / pho / tuyen / khu vuc' nếu đứng đầu mà không phải 'duong so'
+    if not _DUONG_SO_RE.match(norm):
+        norm = _PREFIX_RE.sub("", norm).strip()
 
     # 3. Loại bỏ hậu tố quận/huyện/thành phố ở cuối (trừ khi toàn bộ chuỗi chính là tên Quận/Huyện)
-    stripped_suffix = re.sub(
-        r"\s*(?:,|\s+)\b(?:quan\s*7|q\.?\s*7|quan\s*8|q\.?\s*8|quan\s*4|q\.?\s*4|huyen\s*nha\s*be|nha\s*be|tp\.?\s*hcm|sai\s*gon)\b.*$",
-        "",
-        norm,
-    ).strip()
+    stripped_suffix = _ADMIN_SUFFIX_RE.sub("", norm).strip()
 
     return stripped_suffix.rstrip(" ,") if len(stripped_suffix) >= 3 else norm
 
@@ -203,10 +222,82 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
 }
 
 
+_SORTED_POIS: List[Tuple[str, Tuple[float, float]]] = sorted(
+    POI_COORDINATES.items(), key=lambda item: len(item[0]), reverse=True
+)
+_SORTED_POI_BOUNDARIES: List[Tuple[str, re.Pattern[str], Tuple[float, float]]] = [
+    (name, re.compile(rf"\b{re.escape(name)}\b"), coords) for name, coords in _SORTED_POIS
+]
+
+
 class SpatialService:
     """Cung cấp dịch vụ định vị địa danh 3 tầng (Offline & Google Maps) và khoảng cách hình học."""
 
     DEFAULT_SQLITE_PATH = "data/processed/flood_route.db"
+    _SQLITE_STREET_CACHE: Dict[str, List[Tuple[str, Tuple[float, float]]]] = {}
+    _SQLITE_EXACT_MAP: Dict[str, Dict[str, Tuple[float, float]]] = {}
+
+    @classmethod
+    def _get_sqlite_cache(
+        cls, db_path: str
+    ) -> Tuple[List[Tuple[str, Tuple[float, float]]], Dict[str, Tuple[float, float]]]:
+        """Nạp danh mục đường từ SQLite vào bộ nhớ đệm RAM 1 lần duy nhất (< 0.05ms cho các lần tra cứu sau)."""
+        if db_path in cls._SQLITE_STREET_CACHE and db_path in cls._SQLITE_EXACT_MAP:
+            return cls._SQLITE_STREET_CACHE[db_path], cls._SQLITE_EXACT_MAP[db_path]
+
+        if not db_path or not os.path.exists(db_path):
+            return [], {}
+
+        street_list: List[Tuple[str, Tuple[float, float]]] = []
+        exact_map: Dict[str, Tuple[float, float]] = {}
+        grouped_pts: Dict[str, List[Tuple[float, float]]] = {}
+
+        try:
+            with sqlite3.connect(db_path) as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """
+                    SELECT rm.name, re.geom
+                    FROM road_master rm
+                    JOIN routing_edges re ON re.parent_road_id = rm.road_id
+                    WHERE re.geom IS NOT NULL AND rm.name IS NOT NULL AND rm.name != 'Đường nội bộ không tên'
+                    GROUP BY rm.road_id
+                    """
+                )
+                for road_name, geom_wkt in cursor.fetchall():
+                    road_norm = strip_vietnamese_accents(str(road_name))
+                    if not road_norm or not geom_wkt or "LINESTRING" not in str(geom_wkt):
+                        continue
+                    pts = _WKT_PT_RE.findall(str(geom_wkt))
+                    if not pts:
+                        continue
+                    mid_idx = (len(pts) - 1) // 2
+                    lon_str, lat_str = pts[mid_idx]
+                    coords = (float(lat_str), float(lon_str))
+                    grouped_pts.setdefault(road_norm, []).append(coords)
+
+                for road_norm, coord_list in grouped_pts.items():
+                    if len(coord_list) == 1:
+                        rep_coords = coord_list[0]
+                    else:
+                        avg_lat = sum(c[0] for c in coord_list) / len(coord_list)
+                        avg_lon = sum(c[1] for c in coord_list) / len(coord_list)
+                        rep_coords = min(
+                            coord_list,
+                            key=lambda c: (c[0] - avg_lat) ** 2 + (c[1] - avg_lon) ** 2,
+                        )
+                    street_list.append((road_norm, rep_coords))
+                    exact_map[road_norm] = rep_coords
+                    short_norm = _SHORT_ROAD_PREFIX_RE.sub("", road_norm).strip()
+                    if short_norm and short_norm not in exact_map:
+                        exact_map[short_norm] = rep_coords
+        except Exception:
+            return [], {}
+
+        street_list.sort(key=lambda item: len(item[0]), reverse=True)
+        cls._SQLITE_STREET_CACHE[db_path] = street_list
+        cls._SQLITE_EXACT_MAP[db_path] = exact_map
+        return street_list, exact_map
 
     @classmethod
     def geocode(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
@@ -239,67 +330,108 @@ class SpatialService:
     @classmethod
     def geocode_offline(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
         """
-        Bộ định vị ngoại tuyến 3 tầng 100% tất định (Deterministic & Offline).
+        Bộ định vị ngoại tuyến 4 bước ưu tiên 100% tất định (Deterministic & Offline).
         """
         if not location_name or not location_name.strip():
             return None
 
         raw_norm = strip_vietnamese_accents(location_name)
+        if not raw_norm:
+            return None
+
+        # Bước 1a (Fast Exact POI Match trên raw_norm): O(1)
+        if raw_norm in POI_COORDINATES:
+            return POI_COORDINATES[raw_norm]
+
+        _, exact_road_map = cls._get_sqlite_cache(cls.DEFAULT_SQLITE_PATH)
+
+        # Bước 2a (Fast Exact SQLite Road Match trên raw_norm): O(1) (< 0.005ms)
+        if raw_norm in exact_road_map:
+            return exact_road_map[raw_norm]
+
+        admin_norm = _DASH_RE.sub(", ", raw_norm)
+        admin_stripped = _ADMIN_SUFFIX_RE.sub("", admin_norm).strip(" ,")
+        if len(admin_stripped) < 2:
+            admin_stripped = raw_norm
+
         cleaned_norm = clean_address_query(location_name)
 
-        # 1. Tra cứu khớp trực tiếp (Exact Match) trên chuỗi gốc và chuỗi đã gọt số nhà
-        for candidate in (raw_norm, cleaned_norm):
-            if candidate in POI_COORDINATES:
-                return POI_COORDINATES[candidate]
+        # Hỗ trợ định vị chính xác số nhà dựa trên các con hẻm mang số nhà tương ứng trong SQLite (VD: '517 Lê Văn Lương' -> 'hem 517 le van luong')
+        num_match = re.match(r"^(?:so\s+|hem\s+|ngo\s+)?(\d+[a-z0-9/\-]*)\s+", admin_stripped)
+        if num_match and cleaned_norm:
+            house_num = num_match.group(1)
+            for alley_cand in (
+                f"hem {house_num} {cleaned_norm}",
+                f"hem {house_num} duong {cleaned_norm}",
+                f"hem {house_num.split('/')[0]} {cleaned_norm}",
+                f"hem {house_num.split('/')[0]} duong {cleaned_norm}",
+            ):
+                if alley_cand in exact_road_map:
+                    return exact_road_map[alley_cand]
 
-        # 2. Tra cứu chuỗi con (Substring Match) ưu tiên khóa dài nhất để tránh khớp nhầm
-        sorted_pois = sorted(POI_COORDINATES.items(), key=lambda item: len(item[0]), reverse=True)
-        for candidate in (cleaned_norm, raw_norm):
-            if not candidate or len(candidate) < 3:
-                continue
-            for poi_name, coords in sorted_pois:
-                if poi_name in candidate or (len(candidate) >= 4 and candidate in poi_name):
-                    return coords
+        # Bước 1b (Exact POI Match trên chuỗi đã làm sạch khi không trùng tên đường SQLite)
+        if admin_stripped not in exact_road_map:
+            for candidate in (admin_stripped, cleaned_norm):
+                if candidate in POI_COORDINATES:
+                    return POI_COORDINATES[candidate]
 
-        # 3. Tra cứu dự phòng trong CSDL SQLite (8,620 tuyến đường Quận 7, Quận 8, Nhà Bè)
+        # Bước 2b (Exact SQLite Road Match trên admin_stripped & cleaned_norm)
+        for candidate in (admin_stripped, cleaned_norm):
+            if candidate and candidate in exact_road_map:
+                return exact_road_map[candidate]
+
+        if cleaned_norm in POI_COORDINATES:
+            return POI_COORDINATES[cleaned_norm]
+
+        # Bước 3 (Word-Boundary POI Match): Khớp theo ranh giới từ trên POI_COORDINATES (khi không phải hẻm cụ thể)
+        if not raw_norm.startswith(("hem ", "ngo ")):
+            for candidate in (cleaned_norm, admin_stripped, raw_norm):
+                if not candidate or len(candidate) < 3:
+                    continue
+                for _, poi_pat, coords in _SORTED_POI_BOUNDARIES:
+                    if poi_pat.search(candidate):
+                        return coords
+
+        # Bước 4 (Substring SQLite Road & POI Match): Tìm khớp chuỗi con tốt nhất (ưu tiên SQLite rồi đến POI)
         sqlite_coords = cls._lookup_road_in_sqlite(cleaned_norm or raw_norm)
         if sqlite_coords is not None:
             return sqlite_coords
+
+        if raw_norm != cleaned_norm:
+            sqlite_raw_coords = cls._lookup_road_in_sqlite(raw_norm)
+            if sqlite_raw_coords is not None:
+                return sqlite_raw_coords
+
+        for candidate in (cleaned_norm, raw_norm):
+            if not candidate or len(candidate) < 3:
+                continue
+            for poi_name, coords in _SORTED_POIS:
+                if poi_name in candidate or (len(candidate) >= 4 and candidate in poi_name):
+                    return coords
 
         return None
 
     @classmethod
     def _lookup_road_in_sqlite(cls, normalized_street: str) -> Optional[Tuple[float, float]]:
         """
-        Tìm tọa độ (lat, lon) của một con đường bất kỳ trong bảng road_master + routing_edges.
+        Tìm tọa độ (lat, lon) của một con đường bất kỳ từ RAM Cache của bảng road_master + routing_edges.
         """
-        if not normalized_street or len(normalized_street) < 4:
-            return None
-        if not os.path.exists(cls.DEFAULT_SQLITE_PATH):
+        if not normalized_street or len(normalized_street) < 2:
             return None
 
-        try:
-            with sqlite3.connect(cls.DEFAULT_SQLITE_PATH) as conn:
-                cursor = conn.cursor()
-                cursor.execute(
-                    """
-                    SELECT rm.name, re.geom
-                    FROM road_master rm
-                    JOIN routing_edges re ON re.parent_road_id = rm.road_id
-                    WHERE re.geom IS NOT NULL AND rm.name != 'Đường nội bộ không tên'
-                    GROUP BY rm.road_id
-                    """
-                )
-                for road_name, geom_wkt in cursor.fetchall():
-                    road_norm = strip_vietnamese_accents(str(road_name))
-                    if normalized_street in road_norm or road_norm in normalized_street:
-                        # Parse WKT LINESTRING (lon lat, ...)
-                        m = re.search(r"LINESTRING\s*\(\s*([0-9\.]+)\s+([0-9\.]+)", str(geom_wkt))
-                        if m:
-                            lon, lat = float(m.group(1)), float(m.group(2))
-                            return (lat, lon)
-        except Exception:
+        street_list, exact_map = cls._get_sqlite_cache(cls.DEFAULT_SQLITE_PATH)
+        if not street_list:
             return None
+
+        if normalized_street in exact_map:
+            return exact_map[normalized_street]
+
+        if len(normalized_street) < 4:
+            return None
+
+        for road_norm, coords in street_list:
+            if normalized_street in road_norm or (len(road_norm) >= 4 and road_norm in normalized_street):
+                return coords
 
         return None
 

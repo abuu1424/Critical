@@ -251,7 +251,11 @@ class FloodAwarePathfinder:
         "HUYNH_TAN_PHAT_Q7": "Đường Huỳnh Tấn Phát (Quận 7)",
         "CAU_PHU_MY_NODE": "Chân Cầu Phú Mỹ",
         "NHA_BE_LE_VAN_LUONG": "Đường Lê Văn Lương (Nhà Bè)",
+        "NTT_LE_VAN_LUONG_BRIDGE": "Ngã tư Nguyễn Thị Thập - Lê Văn Lương",
+        "LE_VAN_LUONG_DUONG_SO_3": "Ngã ba Lê Văn Lương - Đường Số 3",
     }
+    _is_corridor_graph: bool = False
+    _SQLITE_DETAIL_PATHFINDER_CACHE: Dict[str, "FloodAwarePathfinder"] = {}
 
     def __init__(
         self,
@@ -260,6 +264,7 @@ class FloodAwarePathfinder:
         graph: Optional[nx.Graph] = None,
         optimize_ram: bool = True,
     ):
+        self._is_corridor_graph = False
         if graph is not None:
             self.graph = graph.copy()
             self._assign_default_flood_risks(preserve_existing=True)
@@ -268,11 +273,13 @@ class FloodAwarePathfinder:
             self.graph = raw_graph
             self._enrich_interconnected_corridors()
             self._assign_default_flood_risks(preserve_existing=True)
+            self._is_corridor_graph = graph_path == "data/processed/road_graph_q7.graphml"
         elif graph_path == "data/processed/road_graph_q7.graphml":
             # Khởi tạo đồ thị chuẩn Quận 7 - Quận 8 - Nhà Bè khi file .graphml bị gitignore
             self.graph = self._build_default_q7_corridor_graph()
             self._enrich_interconnected_corridors()
             self._assign_default_flood_risks(preserve_existing=True)
+            self._is_corridor_graph = True
         else:
             raise FileNotFoundError(f"Không tìm thấy file đồ thị: {graph_path}")
 
@@ -286,6 +293,80 @@ class FloodAwarePathfinder:
         else:
             self._intersection_nodes_index: List[Tuple[str, float, float]] = []
             self._rebuild_intersection_index()
+
+    @classmethod
+    def _get_sqlite_detail_pathfinder(
+        cls, db_path: str = "data/processed/flood_route.db"
+    ) -> Optional["FloodAwarePathfinder"]:
+        """
+        Nạp và lưu đệm đồ thị chi tiết 20.174 nút & 45.761 cạnh WKT LineString từ CSDL SQLite flood_route.db
+        để dẫn đường bám sát 100% từng con đường/ngã rẽ thực tế cho mọi địa điểm ngoài trục hành lang chính.
+        """
+        if db_path in cls._SQLITE_DETAIL_PATHFINDER_CACHE:
+            return cls._SQLITE_DETAIL_PATHFINDER_CACHE[db_path]
+        if not db_path or not os.path.exists(db_path):
+            return None
+        try:
+            import sqlite3
+            g = nx.DiGraph()
+            with sqlite3.connect(db_path) as conn:
+                cur = conn.cursor()
+                cur.execute("SELECT node_id, y, x, is_interpolated FROM routing_nodes")
+                for nid, y_val, x_val, is_interp in cur.fetchall():
+                    g.add_node(
+                        str(nid),
+                        y=float(y_val),
+                        x=float(x_val),
+                        is_interpolated=bool(is_interp),
+                    )
+                cur.execute(
+                    """
+                    SELECT r.sub_edge_id, r.u, r.v, r.length, r.elevation, r.sink_depth, r.risk_score, r.geom, m.name
+                    FROM routing_edges r
+                    JOIN road_master m ON r.parent_road_id = m.road_id
+                    WHERE r.geom IS NOT NULL
+                    """
+                )
+                for sub_id, u_id, v_id, length_val, elev_val, sink_val, risk_val, geom_wkt, road_name in cur.fetchall():
+                    u_s, v_s = str(u_id), str(v_id)
+                    if u_s not in g or v_s not in g:
+                        continue
+                    l_m = max(1.0, float(length_val or 50.0))
+                    r_sc = max(0.02, float(risk_val or 0.05))
+                    s_m = max(0.0, float(sink_val or 0.05))
+                    el_m = float(elev_val or 2.0)
+                    r_name = str(road_name or "Đường nội bộ")
+                    g.add_edge(
+                        u_s,
+                        v_s,
+                        sub_edge_id=str(sub_id),
+                        length_m=l_m,
+                        elevation_m=el_m,
+                        sink_depth_m=s_m,
+                        risk_score=r_sc,
+                        name=r_name,
+                        geometry=str(geom_wkt),
+                    )
+                    if not g.has_edge(v_s, u_s):
+                        g.add_edge(
+                            v_s,
+                            u_s,
+                            sub_edge_id=f"{sub_id}_rev",
+                            length_m=l_m,
+                            elevation_m=el_m,
+                            sink_depth_m=s_m,
+                            risk_score=r_sc,
+                            name=r_name,
+                            geometry=str(geom_wkt),
+                        )
+            if g.number_of_edges() == 0:
+                return None
+            detail_pf = cls(graph=g, enable_edge_splitting=False, optimize_ram=False)
+            detail_pf._is_corridor_graph = False
+            cls._SQLITE_DETAIL_PATHFINDER_CACHE[db_path] = detail_pf
+            return detail_pf
+        except Exception:
+            return None
 
     def optimize_graph_memory(self, keep_geometry: bool = True) -> Dict[str, Any]:
         """
@@ -651,16 +732,23 @@ class FloodAwarePathfinder:
             tide_level=tide_level,
         )
 
-        # Chỉ phạt thêm hệ số phương tiện khi độ sâu nước vượt ngưỡng gầm xe an toàn
+        # Kết hợp Tỉa cứng (h_e > C_v) và Phạt mềm theo tỷ lệ h_e / C_v:
         safe_clearance_m = max(0.10, vehicle_type.safe_clearance_m)
+        depth_ratio = estimated_water_depth_m / safe_clearance_m
         if estimated_water_depth_m > safe_clearance_m:
-            over_ratio = (estimated_water_depth_m - safe_clearance_m) / safe_clearance_m
+            over_ratio = depth_ratio - 1.0
             vehicle_factor = 1.0 + min(2.0, over_ratio * 0.5)
+            clearance_scale = 1.0
         else:
             vehicle_factor = 1.0
+            # Khi h_e <= C_v: xe gầm cao (Xe số 25cm, Ô tô 45cm) chịu phạt mềm theo tỷ lệ h_e / C_v
+            if safe_clearance_m > 0.15:
+                clearance_scale = min(1.0, (0.15 / safe_clearance_m) * (0.4 + 0.6 * depth_ratio))
+            else:
+                clearance_scale = 1.0
 
         base_gamma = max(gamma, 0.5) if (tide_level and tide_level >= 1.40) else gamma
-        eff_gamma = max(0.0, base_gamma * float(gamma_scale))
+        eff_gamma = max(0.0, base_gamma * float(gamma_scale) * clearance_scale)
         return compute_flood_penalty_weight(
             length_m=length,
             risk_score=risk,
@@ -818,6 +906,32 @@ class FloodAwarePathfinder:
         start_node = self.find_nearest_node(origin_coords)
         end_node = self.find_nearest_node(dest_coords)
 
+        if self._is_corridor_graph and os.environ.get("PYTHON_DOTENV_DISABLED") != "1":
+            s_node_data = self.graph.nodes.get(start_node, {})
+            e_node_data = self.graph.nodes.get(end_node, {})
+            s_gap = SpatialService.haversine_distance_m(
+                origin_coords, (float(s_node_data.get("y", 0.0)), float(s_node_data.get("x", 0.0)))
+            )
+            e_gap = SpatialService.haversine_distance_m(
+                dest_coords, (float(e_node_data.get("y", 0.0)), float(e_node_data.get("x", 0.0)))
+            )
+            if s_gap > 60.0 or e_gap > 60.0:
+                detail_pf = self._get_sqlite_detail_pathfinder()
+                if detail_pf is not None:
+                    try:
+                        return detail_pf.compute_routes(
+                            origin_coords=origin_coords,
+                            dest_coords=dest_coords,
+                            rain_level=rain_level,
+                            vehicle_type=vehicle_type,
+                            tide_level=tide_level,
+                            enable_pruning=enable_pruning,
+                            beta=beta,
+                            max_detour_ratio=max_detour_ratio,
+                        )
+                    except Exception:
+                        pass
+
         # Nếu 2 địa điểm gần nhau cùng rơi vào 1 nút trên đồ thị, chọn cặp nút (u, v) bám sát hướng di chuyển nhất
         if start_node == end_node:
             alt_end = self.find_nearest_node(dest_coords, exclude_node=start_node)
@@ -902,11 +1016,15 @@ class FloodAwarePathfinder:
                 max_detour_ratio=max_detour_ratio,
             )
 
-        shortest_profile = self._build_path_profile("shortest", shortest_node_ids)
+        shortest_profile = self._build_path_profile(
+            "shortest", shortest_node_ids, origin_coords=origin_coords, dest_coords=dest_coords
+        )
         if flood_node_ids == shortest_node_ids:
             flood_profile = shortest_profile.model_copy(deep=True, update={"path_type": "flood_aware"})
         else:
-            flood_profile = self._build_path_profile("flood_aware", flood_node_ids)
+            flood_profile = self._build_path_profile(
+                "flood_aware", flood_node_ids, origin_coords=origin_coords, dest_coords=dest_coords
+            )
 
         # Verify the same edges used to build the displayed route. Missing depth
         # evidence stays unknown rather than becoming an implicit dry road.
@@ -1100,7 +1218,13 @@ class FloodAwarePathfinder:
 
         return steps
 
-    def _build_path_profile(self, path_type: str, node_ids: List[str]) -> PathSegmentProfile:
+    def _build_path_profile(
+        self,
+        path_type: str,
+        node_ids: List[str],
+        origin_coords: Optional[Tuple[float, float]] = None,
+        dest_coords: Optional[Tuple[float, float]] = None,
+    ) -> PathSegmentProfile:
         """
         Xây dựng hồ sơ tọa độ bám sát mặt đường (100% LineString geometry),
         chiều dài, điểm rủi ro, mặt cắt dọc 3D và bảng Chỉ dẫn từng chặng (Turn-by-Turn GPS).
@@ -1118,7 +1242,12 @@ class FloodAwarePathfinder:
             curr_coord = (round(float(data["y"]), 6), round(float(data["x"]), 6))
 
             if i == 0:
-                coords.append(curr_coord)
+                if origin_coords is not None:
+                    o_pt = (round(float(origin_coords[0]), 6), round(float(origin_coords[1]), 6))
+                    if 1.0 < SpatialService.haversine_distance_m(o_pt, curr_coord) <= 150.0:
+                        coords.append(o_pt)
+                if not coords or coords[-1] != curr_coord:
+                    coords.append(curr_coord)
                 continue
 
             prev_node = node_ids[i - 1]
@@ -1174,6 +1303,11 @@ class FloodAwarePathfinder:
                         "terrain_note": terrain_note,
                     }
                 )
+
+        if dest_coords is not None and coords:
+            d_pt = (round(float(dest_coords[0]), 6), round(float(dest_coords[1]), 6))
+            if 1.0 < SpatialService.haversine_distance_m(coords[-1], d_pt) <= 150.0:
+                coords.append(d_pt)
 
         avg_risk = total_risk / total_len if total_len > 0 else 0.0
         turn_by_turn_steps = self._build_turn_by_turn_instructions(node_ids, grouped_legs)

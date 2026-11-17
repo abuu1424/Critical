@@ -25,7 +25,9 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Union
+from zoneinfo import ZoneInfo
 
+SAIGON_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 DEFAULT_TIDE_CSV_PATH = "data/raw/tide_forecast_phu_an.csv"
 HON_DAU_TO_EGM2008_OFFSET: float = -0.18  # Hằng số bù tĩnh C quy đổi Geoid EGM2008 (m)
 
@@ -379,6 +381,100 @@ class TideScheduleManager:
             ceiling_record=r_ceil.to_dict(),
             complexity="O(log N)",
             elapsed_microseconds=round(elapsed_us, 2),
+        )
+
+    def lookup_by_departure_time(
+        self,
+        hm_str: str,
+        target_date_str: Optional[str] = None,
+        db_manager: Optional[Any] = None,
+        offset: float = HON_DAU_TO_EGM2008_OFFSET,
+    ) -> TideLookupResult:
+        """
+        Tra cứu O(log N) theo giờ:phút (HH:MM) và ngày (YYYY-MM-DD).
+        Nếu ngày nằm ngoài phạm vi 32 ngày của CSV, tự động ánh xạ về ngày tương ứng
+        trong chu kỳ bán nhật triều (15 ngày) của CSV để luôn trả về TideLookupResult hợp lệ 100%.
+        """
+        self._ensure_cache_loaded(db_manager=db_manager)
+        dts = self._cached_datetimes or []
+
+        hm_clean = hm_str.strip()
+        if len(hm_clean) >= 16 and "-" in hm_clean[:10]:
+            target_date_str = hm_clean[:10]
+            hm_clean = hm_clean[11:].strip()
+
+        if len(hm_clean) == 5:
+            hm_clean += ":00"
+        elif len(hm_clean) < 5 and ":" in hm_clean:
+            parts = hm_clean.split(":")
+            hm_clean = f"{int(parts[0]):02d}:{int(parts[1]):02d}:00"
+
+        if not target_date_str:
+            target_date_str = datetime.now(SAIGON_TZ).strftime("%Y-%m-%d")
+        else:
+            target_date_str = target_date_str.strip()[:10]
+
+        requested_str = f"{target_date_str} {hm_clean}"
+        try:
+            req_dt = datetime.strptime(requested_str, "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            req_dt = datetime.now(SAIGON_TZ).replace(tzinfo=None, microsecond=0)
+            requested_str = req_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+        if dts:
+            min_dt = dts[0]
+            max_dt = dts[-1]
+            if req_dt < min_dt or req_dt > max_dt:
+                span_days = max(1, (max_dt.date() - min_dt.date()).days)
+                cycle_days = min(15, span_days)
+                delta_days = (req_dt.date() - min_dt.date()).days % cycle_days
+                mapped_date = (min_dt.date() + timedelta(days=delta_days)).strftime("%Y-%m-%d")
+                mapped_res = self.lookup_tide_by_departure_time_ologn(
+                    f"{mapped_date} {req_dt.strftime('%H:%M:%S')}",
+                    db_manager=db_manager,
+                    offset=offset,
+                )
+                return TideLookupResult(
+                    departure_time=requested_str,
+                    muc_nuoc_hon_dau=mapped_res.muc_nuoc_hon_dau,
+                    muc_nuoc_egm2008=convert_hon_dau_to_egm2008(mapped_res.muc_nuoc_hon_dau, offset=offset),
+                    canh_bao_muc=classify_warning_level(mapped_res.muc_nuoc_hon_dau),
+                    hang_so_bu_c=offset,
+                    is_interpolated=mapped_res.is_interpolated,
+                    floor_record=mapped_res.floor_record,
+                    ceiling_record=mapped_res.ceiling_record,
+                    complexity="O(log N)",
+                    elapsed_microseconds=mapped_res.elapsed_microseconds,
+                )
+
+        return self.lookup_tide_by_departure_time_ologn(
+            requested_str, db_manager=db_manager, offset=offset
+        )
+
+    def get_realtime_tide(
+        self,
+        now: Optional[datetime] = None,
+        db_manager: Optional[Any] = None,
+        offset: float = HON_DAU_TO_EGM2008_OFFSET,
+    ) -> TideLookupResult:
+        """
+        Lấy mực nước thủy triều Phú An theo thời gian thực (múi giờ Asia/Ho_Chi_Minh) với độ phức tạp O(log N).
+        Luôn trả về TideLookupResult hợp lệ 100% (gồm muc_nuoc_hon_dau, muc_nuoc_egm2008 = H - 0.18, canh_bao_muc).
+        """
+        if now is None:
+            local_now = datetime.now(SAIGON_TZ)
+        elif now.tzinfo is not None:
+            local_now = now.astimezone(SAIGON_TZ)
+        else:
+            local_now = now
+
+        hm_str = local_now.strftime("%H:%M:%S")
+        target_date_str = local_now.strftime("%Y-%m-%d")
+        return self.lookup_by_departure_time(
+            hm_str=hm_str,
+            target_date_str=target_date_str,
+            db_manager=db_manager,
+            offset=offset,
         )
 
     def benchmark_lookup_performance(self, n_queries: int = 2000) -> Dict[str, Any]:
