@@ -58,6 +58,8 @@ from src.ui.charts import (
 )
 from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
+from src.ui.route_depth import path_max_water_depth_cm
+from src.ui.vn_time import now_vn, tide_now
 from src.ui.liquid_glass_theme import (
     inject_liquid_glass_css,
     render_chat_history,
@@ -138,7 +140,7 @@ def _init_session_state() -> None:
             ChatMessage(
                 role="assistant",
                 content="Xin chào! Mình có thể tìm đường, xem mưa hoặc giúp bạn báo ngập ở Quận 7, Quận 8 và Nhà Bè.",
-                timestamp=datetime.now().strftime("%H:%M"),
+                timestamp=now_vn().strftime("%H:%M"),
                 branch_code="WELCOME",
             )
         ]
@@ -240,7 +242,7 @@ def _run_route_search_from_form(
     tide_suffix = f" (kèm triều cường Phú An {tide_level:.2f}m)" if (tide_level and tide_level >= 1.50) else ""
     rain_prefix = f"{rain_vn}{tide_suffix}, " if rain_level is not None else ""
     synthesized_query = f"{rain_prefix}mình đi {veh_vn} từ {orig_clean} đến {dest_clean} thì đi đường nào an toàn?"
-    now_str = datetime.now().strftime("%H:%M")
+    now_str = now_vn().strftime("%H:%M")
 
     form_intent = ExtractedIntent(
         origin=orig_clean,
@@ -289,7 +291,7 @@ def _handle_user_chat_submit(
     if len(cleaned) < 2:
         return
 
-    now_str = datetime.now().strftime("%H:%M")
+    now_str = now_vn().strftime("%H:%M")
     st.session_state["chat_messages"].append(
         ChatMessage(role="user", content=cleaned, timestamp=now_str)
     )
@@ -605,6 +607,13 @@ def _render_page_map(
                     """,
                     unsafe_allow_html=True,
                 )
+                if preset_tide_level is None and not preset_dep_time:
+                    # Tìm đường thường (không phải kịch bản mẫu): tính mực triều lúc này (giờ Việt Nam).
+                    # Trước đây truyền None nên pipeline bỏ qua triều, kể cả lúc triều cường.
+                    tide_row = tide_now(orchestrator.db_manager)
+                    if tide_row is not None:
+                        preset_tide_level = float(tide_row["muc_nuoc_hon_dau"])
+                        preset_dep_time = now_vn().strftime("%Y-%m-%d %H:%M")
                 _run_route_search_from_form(
                     orchestrator=orchestrator,
                     origin_text=st.session_state["origin_input"],
@@ -619,11 +628,24 @@ def _render_page_map(
 
             # KẾT QUẢ HIỆN NGAY DƯỚI CTA (Bảng so sánh gọn Ngắn nhất vs An toàn)
             active_computation = trace.computation if trace else None
+            short_water_cm = safe_water_cm = None
+            if active_computation is not None and trace is not None:
+                intent_obj = getattr(trace, "intent", None)
+                rain_used = getattr(intent_obj, "rain_level", None)
+                tide_used = getattr(intent_obj, "tide_level", None)
+                short_water_cm = path_max_water_depth_cm(
+                    orchestrator.pathfinder, active_computation.shortest_path, rain_used, tide_used
+                )
+                safe_water_cm = path_max_water_depth_cm(
+                    orchestrator.pathfinder, active_computation.flood_aware_path, rain_used, tide_used
+                )
             render_route_results_cards(
                 computation=active_computation,
                 active_vehicle=current_vehicle_enum,
                 selected_route=st.session_state.get("selected_route_highlight", "both"),
                 max_detour_pct=max_detour_val,
+                short_water_cm=short_water_cm,
+                safe_water_cm=safe_water_cm,
             )
             if trace is not None and active_computation is None and getattr(trace, "final_response", None):
                 msg_txt = getattr(trace.final_response, "natural_language_answer", "")
@@ -1082,23 +1104,26 @@ def _render_page_hydrology_and_terrain(
         tide_val = getattr(trace.intent, "tide_level", None) if trace else None
         tide_warn_str = "Mực nước lịch triều theo giờ hiện tại"
         if tide_val is None:
-            try:
-                now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                t_row = get_orchestrator().db_manager.get_tide_by_departure_time_ologn(now_ts)
-                if t_row and t_row.get("muc_nuoc_hon_dau") is not None:
-                    tide_val = float(t_row["muc_nuoc_hon_dau"])
-                    tide_warn_str = f"Cấp: {t_row.get('canh_bao_muc', 'Bình thường')} (Geoid: {float(t_row.get('muc_nuoc_egm2008', tide_val - 0.18)):.2f}m)"
-            except Exception:
-                tide_val = 1.32
+            # Giờ Việt Nam; không dùng số của ngày khác khi bảng triều không có giờ này (trước đây hiện 1,32 m).
+            t_row = tide_now(get_orchestrator().db_manager)
+            if t_row is not None:
+                tide_val = float(t_row["muc_nuoc_hon_dau"])
+                tide_warn_str = f"Cấp: {t_row.get('canh_bao_muc', 'Bình thường')} (Geoid: {float(t_row.get('muc_nuoc_egm2008', tide_val - 0.18)):.2f}m)"
+            else:
+                tide_warn_str = "Bảng triều chưa có số liệu cho giờ này"
         else:
-            tide_warn_str = f"Kịch bản triều cường ({tide_val:.2f}m Hòn Dấu)"
-        tide_val = float(tide_val if tide_val is not None else 1.32)
+            tide_warn_str = f"Mực triều đã dùng để tìm đường ({tide_val:.2f}m Hòn Dấu)"
+        tide_value_html = (
+            f'<span class="count-up-num" data-target="{tide_val:.2f}" data-decimals="2" data-suffix=" m">{tide_val:.2f} m</span>'
+            if tide_val is not None
+            else "—"
+        )
         st.markdown(
             f"""
             <div class="stat-card stagger-1">
                 <div class="stat-card-label">🌊 Phú An • Mực nước Thủy triều</div>
                 <div class="stat-card-value" style="color:var(--primary);">
-                    <span class="count-up-num" data-target="{tide_val:.2f}" data-decimals="2" data-suffix=" m">{tide_val:.2f} m</span>
+                    {tide_value_html}
                 </div>
                 <div class="stat-card-sub">🟦 {html.escape(tide_warn_str)}</div>
             </div>
@@ -1113,7 +1138,7 @@ def _render_page_hydrology_and_terrain(
                     🌧️ Hệ số Vũ lượng Mưa (γ)
                     <span class="info-tooltip-icon" title="Hệ số γ (Gamma) đo mức độ mưa khuếch đại ngập: γ=0 (Không mưa), γ=1 (Mưa vừa), γ=2 (Mưa rất to làm nước dâng nhanh gấp đôi).">i</span>
                 </div>
-                <div class="stat-card-value" style="color:var(--risk-mid);">
+                <div class="stat-card-value" style="color:#C2410C;">
                     γ = <span class="count-up-num" data-target="{gamma_str}" data-decimals="1">{gamma_str}</span>
                 </div>
                 <div class="stat-card-sub">{rain_desc}</div>
