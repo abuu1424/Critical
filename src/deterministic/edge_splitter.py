@@ -113,6 +113,7 @@ def parse_edge_linestring(
     return LineString([(lon1, lat1), (lon2, lat2)])
 
 
+# // Pattern A2: Local sink — Xác định hố trũng cục bộ trên từng phân đoạn 50-100m
 def compute_relative_sink_depth(
     junction_start_elev_m: float,
     junction_end_elev_m: float,
@@ -121,7 +122,8 @@ def compute_relative_sink_depth(
     max_reference_depth_m: float = 1.50
 ) -> Tuple[float, float]:
     """
-    [Nhiệm vụ Thứ Năm] Tính độ trũng tương đối (Delta h) giữa giao lộ và đoạn đường con:
+    [Nhiệm vụ Thứ Năm | Pattern A2: Local sink]
+    Tính độ trũng tương đối (Delta h) giữa giao lộ và đoạn đường con:
         Delta_h = max(0.0, h_giao_lo - h_doan_con)
     trong đó h_giao_lo được nội suy tuyến tính giữa cao độ đầu đường (h_u) và cuối đường (h_v)
     tại vị trí tương đối fraction in [0, 1].
@@ -300,6 +302,7 @@ class EdgeSplitter:
         except Exception:
             return None
 
+    # // Pattern A2: Local sink — Thuật toán cắt cạnh dài > 100m thành các đoạn con 50-100m bằng Shapely
     def split_single_edge(
         self,
         u: str,
@@ -312,7 +315,8 @@ class EdgeSplitter:
         edge_key: Optional[Any] = None
     ) -> List[SubEdgeInfo]:
         """
-        Chia nhỏ một cạnh đơn lẻ u -> v thành danh sách các SubEdgeInfo nếu cạnh dài hơn max_length_m.
+        [Pattern A2: Local sink] Chia nhỏ một cạnh đơn lẻ u -> v thành danh sách các SubEdgeInfo
+        nếu cạnh dài hơn max_length_m (50-100m) để định vị chính xác hố trũng cục bộ giữa đường.
         Sử dụng shapely.ops.substring và interpolate trên LineString để bám sát hình học đường cong.
         """
         u_str, v_str = str(u), str(v)
