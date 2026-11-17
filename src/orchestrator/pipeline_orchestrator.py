@@ -25,6 +25,7 @@ from src.schemas.pipeline_schemas import (
     VehicleType,
     VerificationResult,
 )
+from src.ai.area_status import fetch_rain_snapshot_resilient
 from src.ai.intent_extractor import IntentExtractor
 from src.ai.response_generator import ResponseGenerator
 from src.database.open_meteo_rain import OpenMeteoRainService
@@ -182,10 +183,18 @@ class FloodPipelineOrchestrator:
                 if service is None:
                     service = OpenMeteoRainService()
                     self.rain_service = service
-                snapshot = service.fetch(*midpoint, departure_time=intent.departure_time)
+                try:
+                    snapshot = service.fetch(*midpoint, departure_time=intent.departure_time)
+                except ValueError:
+                    snapshot = fetch_rain_snapshot_resilient(
+                        service, midpoint[0], midpoint[1], departure_time=intent.departure_time
+                    )
                 intent.rain_level = snapshot.rain_level
                 rain_context = snapshot.model_dump(mode="json")
-                rain_context["label"] = "Ước tính/dự báo mưa Open-Meteo, không phải đo tại mặt đường"
+                if snapshot.mm_per_hour <= 0.0 or snapshot.rain_level == RainLevel.NONE:
+                    rain_context["label"] = "Ước tính/dự báo mưa Open-Meteo (☀️ Trời khô ráo, không mưa), không phải đo tại mặt đường"
+                else:
+                    rain_context["label"] = "Ước tính/dự báo mưa Open-Meteo, không phải đo tại mặt đường"
             except Exception:
                 # Never present a failed feed as live data or let it stop routing.
                 rain_context = {"source": "default", "label": "Không lấy được mưa Open-Meteo; dùng mức mưa mặc định của mô hình"}

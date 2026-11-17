@@ -191,3 +191,16 @@ def test_social_badge_names_actual_source(monkeypatch: pytest.MonkeyPatch) -> No
     ))
     _, badge = generate_conversational_reply_with_badge("xin chào", model_choice="auto")
     assert "Quy tắc" in badge and "Groq" not in badge
+
+
+def test_online_status_query_fetches_live_rain_when_service_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Asking 'hôm nay ntn' in online mode fetches live weather instead of static refusal."""
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    for key in ("GEMINI_API_KEY", "GROQ_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    service = FakeRainService()
+    orchestrator = SimpleNamespace(rain_service=service, run=lambda **_: pytest.fail("route pipeline called"))
+    message, trace = process_user_chat_turn("hôm nay ntn", orchestrator, force_fallback=False)
+    assert trace is None and message.branch_code == "AREA_STATUS"
+    assert service.calls == [(10.740447, 106.700887)]
+    assert "1.2 mm/giờ" in message.content

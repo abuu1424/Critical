@@ -163,3 +163,18 @@ def test_provider_error_uses_static_places(monkeypatch):
 
     assert (intent.origin, intent.destination) == ("RMIT", "Lotte Mart Q7")
     assert intent.extraction_source == "rule_based_fallback"
+
+
+def test_ai_abbreviation_expansion_keeps_valid_llm_places(monkeypatch):
+    def provider(**kwargs):
+        return SimpleNamespace(
+            is_fallback=False,
+            json_data={"origin": "Đại học Tôn Đức Thắng", "destination": "Bệnh viện FV"},
+        )
+
+    monkeypatch.setattr("src.ai.intent_extractor.execute_llm_request", provider)
+    intent = GeminiIntentExtractor(api_key="fake").extract_intent("Từ ĐH TĐT đến BV FV")
+
+    assert intent.origin == "Đại học Tôn Đức Thắng"
+    assert intent.destination == "Bệnh viện FV"
+    assert intent.extraction_source == "llm"
