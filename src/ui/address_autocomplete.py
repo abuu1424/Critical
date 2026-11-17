@@ -40,14 +40,28 @@ CURATED_LANDMARKS: List[Tuple[str, str, str, float, float]] = [
     ("Lotte Mart Quận 7", "469 Nguyễn Hữu Thọ, P. Tân Hưng, Quận 7", "🏢", 10.740447, 106.700887),
     ("ĐH Tôn Đức Thắng", "19 Nguyễn Hữu Thọ, P. Tân Phong, Quận 7", "🎓", 10.733051, 106.699864),
     ("ĐH RMIT", "702 Nguyễn Văn Linh, P. Tân Phong, Quận 7", "🎓", 10.728704, 106.694347),
+    ("Học viện Cảnh sát nhân dân", "Đường Nguyễn Hữu Thọ, P. Tân Phong, Quận 7", "🎓", 10.735800, 106.695200),
     ("Crescent Mall", "101 Tôn Dật Tiên, Phú Mỹ Hưng, Quận 7", "🏢", 10.731033, 106.720309),
+    ("Công viên Hồ Bán Nguyệt", "Khu Hồ Bán Nguyệt, Phú Mỹ Hưng, Quận 7", "🌳", 10.731033, 106.720309),
+    ("Vietopia", "Số 2–4 Đường số 9, KDC Him Lam, Quận 7", "🎡", 10.741850, 106.699350),
     ("SC VivoCity", "1058 Nguyễn Văn Linh, P. Tân Phong, Quận 7", "🏢", 10.728905, 106.700323),
+    ("Sunrise City", "23–27 Nguyễn Hữu Thọ, P. Tân Hưng, Quận 7", "🏢", 10.740850, 106.701650),
+    ("Sky Garden Phú Mỹ Hưng", "Đại lộ Nguyễn Văn Linh, Phú Mỹ Hưng, Quận 7", "🏘️", 10.730500, 106.707500),
+    ("Phú Mỹ Hưng Midtown (Sakura Park)", "Đường Nguyễn Lương Bằng, Phú Mỹ Hưng, Quận 7", "🌸", 10.724500, 106.721500),
+    ("Trường Quốc tế Canada (CIS)", "Số 7 Đường số 23, Phú Mỹ Hưng, Quận 7", "🎓", 10.722500, 106.723500),
+    ("Trường Quốc tế VFIS", "Số 1 Đường D1, P. Tân Phong, Quận 7", "🎓", 10.730500, 106.698200),
+    ("Trường Đinh Thiện Lý", "80 Nguyễn Đức Cảnh, Phú Mỹ Hưng, Quận 7", "🎓", 10.728200, 106.717800),
     ("Bệnh viện FV", "6 Nguyễn Lương Bằng, Phú Mỹ Hưng, Quận 7", "🏥", 10.730200, 106.721400),
     ("Bệnh viện Tim Tâm Đức", "4 Nguyễn Lương Bằng, Phú Mỹ Hưng, Quận 7", "🏥", 10.730800, 106.720800),
     ("Bệnh viện Quận 7", "101 Nguyễn Thị Thập, P. Tân Phú, Quận 7", "🏥", 10.737500, 106.724200),
     ("SECC Triển lãm Sài Gòn", "799 Nguyễn Văn Linh, Phú Mỹ Hưng, Quận 7", "🏢", 10.731500, 106.722500),
     ("KDC Him Lam", "Phường Tân Hưng, Quận 7, TP.HCM", "🏘️", 10.742587, 106.701271),
     ("KDC Trung Sơn", "Bình Hưng, Giáp Quận 7 & Quận 8, TP.HCM", "🏘️", 10.741249, 106.696083),
+    ("KDC Nam Long", "Đường Trần Trọng Cung, P. Tân Thuận Đông, Quận 7", "🏘️", 10.743500, 106.733500),
+    ("Jamona City", "Đường Đào Trí, P. Phú Thuận, Quận 7", "🏘️", 10.736500, 106.734500),
+    ("KDC Tân Quy Đông", "Phường Tân Phong, Quận 7, TP.HCM", "🏘️", 10.735500, 106.702500),
+    ("Eco Green Sài Gòn", "107 Nguyễn Văn Linh, P. Tân Thuận Tây, Quận 7", "🏢", 10.748500, 106.718500),
+    ("Chung cư Era Town (Đức Khải)", "Đường 15B Nguyễn Lương Bằng, P. Phú Mỹ, Quận 7", "🏢", 10.713500, 106.731500),
     ("Chợ Tân Mỹ", "Đường Tân Mỹ, P. Tân Phú, Quận 7", "🏪", 10.738784, 106.711214),
     ("Chợ Tân Quy", "Đường Mai Văn Vĩnh, P. Tân Quy, Quận 7", "🏪", 10.745200, 106.708800),
     ("Chợ Tân Thuận", "Đường Huỳnh Tấn Phát, P. Tân Thuận Đông, Quận 7", "🏪", 10.755000, 106.721000),
@@ -57,17 +71,26 @@ CURATED_LANDMARKS: List[Tuple[str, str, str, float, float]] = [
     ("Cầu Phú Mỹ", "Nối Quận 7 & TP. Thủ Đức", "🌉", 10.742890, 106.740759),
     ("Cầu Tân Thuận", "Nối Quận 4 & Đường Huỳnh Tấn Phát, Quận 7", "🌉", 10.756200, 106.711500),
     ("Cầu Ánh Sao", "Khu Hồ Bán Nguyệt, Phú Mỹ Hưng, Quận 7", "🌉", 10.729800, 106.721000),
+    ("Cầu Rạch Bàng", "Đường Lê Văn Lương (P. Tân Phong, Quận 7)", "🌉", 10.737891, 106.703208),
     ("Cầu Rạch Đĩa", "Đường Lê Văn Lương (Nối Quận 7 & Nhà Bè)", "🌉", 10.728843, 106.690866),
     ("Cầu Phú Xuân", "Đường Huỳnh Tấn Phát (Nối Quận 7 & Nhà Bè)", "🌉", 10.714662, 106.699535),
     ("Cầu Chữ Y", "Nối Quận 5 & Đường Phạm Thế Hiển, Quận 8", "🌉", 10.745658, 106.680369),
     ("Cầu Nguyễn Tri Phương", "Nối Quận 5 & Đường Phạm Hùng, Quận 8", "🌉", 10.745658, 106.680369),
     ("Cầu Chánh Hưng", "Trục Phạm Hùng – Tạ Quang Bửu, Quận 8", "🌉", 10.739045, 106.674580),
     ("Cầu Nhị Thiên Đường", "Quốc lộ 50 – Tùng Thiện Vương, Quận 8", "🌉", 10.738000, 106.657000),
+    ("Parc Mall Quận 8", "547–549 Tạ Quang Bửu, Phường 4, Quận 8", "🏢", 10.739800, 106.682500),
+    ("Topaz Elite", "Đường Tạ Quang Bửu – Cao Lỗ, Phường 4, Quận 8", "🏢", 10.738800, 106.679500),
+    ("Central Premium (Giai Việt)", "854 Tạ Quang Bửu, Phường 5, Quận 8", "🏢", 10.740500, 106.678000),
+    ("KDC Đại Phúc Green Villas", "Đường Phạm Hùng, Bình Hưng (Giáp Quận 8)", "🏘️", 10.723500, 106.681500),
+    ("KDC Phú Lợi", "Đại lộ Nguyễn Văn Linh, Phường 7, Quận 8", "🏘️", 10.711500, 106.638500),
     ("Bến xe Quận 8", "Quốc lộ 50, Phường 5, Quận 8", "🚌", 10.739045, 106.674580),
     ("ĐH Công nghệ Sài Gòn (STU)", "180 Cao Lỗ, Phường 4, Quận 8", "🎓", 10.738500, 106.677500),
     ("Bệnh viện Quận 8", "82 Cao Lỗ, Phường 4, Quận 8", "🏥", 10.743800, 106.680500),
     ("Bến Bình Đông", "Ven kênh Tàu Hủ, Phường 13–14, Quận 8", "🛣️", 10.749500, 106.667300),
     ("UBND Quận 8", "4 Dương Quang Đông, Phường 5, Quận 8", "🏛️", 10.742200, 106.677000),
+    ("Làng Đại học Nhà Bè", "Đường Lê Văn Lương – Nguyễn Hữu Thọ, Phước Kiển, Nhà Bè", "🏘️", 10.718500, 106.701500),
+    ("Hoàng Anh Gold House (An Tiến)", "187A Lê Văn Lương, Xã Phước Kiển, Nhà Bè", "🏢", 10.711500, 106.701000),
+    ("Khu đô thị Zeitgeist Nhà Bè", "Đường Nguyễn Hữu Thọ, Xã Phước Kiển – Nhơn Đức, Nhà Bè", "🏙️", 10.692500, 106.704500),
     ("UBND Huyện Nhà Bè", "330 Nguyễn Bình, Xã Phú Xuân, Nhà Bè", "🏛️", 10.695000, 106.738000),
     ("Bệnh viện Huyện Nhà Bè", "281A Lê Văn Lương, Xã Phước Kiển, Nhà Bè", "🏥", 10.694000, 106.736500),
     ("KCN Hiệp Phước", "Xã Hiệp Phước, Huyện Nhà Bè", "🏭", 10.645000, 106.745000),
@@ -231,6 +254,7 @@ class AddressAutocompleteService:
             norm_search_core = norm_search
 
         results: List[Tuple[int, AddressSuggestion]] = []
+        search_tokens = [t for t in norm_search_core.split() if t]
 
         # 1. Nếu người dùng KHÔNG nhập số nhà ở đầu -> Tìm kiếm cả trong Địa danh (POI)
         if house_num is None:
@@ -244,6 +268,8 @@ class AddressAutocompleteService:
                     score = 84
                 elif norm_search_core in norm_key:
                     score = 72
+                elif len(search_tokens) >= 2 and all(tok in norm_key for tok in search_tokens):
+                    score = 70
                 else:
                     continue
 
@@ -262,7 +288,6 @@ class AddressAutocompleteService:
                 )
 
         # 2. Tìm kiếm trên 2.256 tuyến đường & hẻm thực tế (kèm ghép Số nhà tự động kiểu Google Maps)
-        search_tokens = [t for t in norm_search_core.split() if t]
         for road_display, dist_label, norm_road, lat, lon, is_alley in self._street_catalog:
             # Kiểm tra khớp chuỗi hoặc khớp tất cả các từ khóa con
             if norm_road == norm_search_core:

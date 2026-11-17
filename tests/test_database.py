@@ -979,4 +979,37 @@ def test_realtime_tide_and_db_current_tide_info(tmp_path):
     assert abs(info_out["muc_nuoc_egm2008"] - (info_out["muc_nuoc_hon_dau"] - 0.18)) < 0.015
 
 
+def test_landmark_and_partial_token_geocoding_coverage():
+    """
+    Kiểm thử định vị chính xác các địa danh thực tế trên bản đồ (như 'Công viên bán nguyệt',
+    'Vietopia', 'Sunrise City', 'Học viện Cảnh sát', 'Bệnh viện Tâm Đức', 'Parc Mall', 'Zeitgeist Nhà Bè')
+    kể cả khi người dùng gõ lược bỏ từ đệm ở giữa.
+    """
+    from src.deterministic.router import ALLOWED_BOUNDING_BOX
+    from src.deterministic.spatial_utils import SpatialService
+
+    queries = [
+        "Công viên bán nguyệt",
+        "Công viên Hồ Bán Nguyệt",
+        "Vietopia",
+        "Khu vui chơi Vietopia Quận 7",
+        "Sunrise City",
+        "Học viện Cảnh sát",
+        "ĐH Cảnh sát",
+        "Bệnh viện Tâm Đức",
+        "Parc Mall Quận 8",
+        "KDC Nam Long",
+        "Jamona City",
+        "Sky Garden",
+        "Zeitgeist Nhà Bè",
+    ]
+    for q in queries:
+        coords = SpatialService.geocode_offline(q)
+        assert coords is not None, f"Không định vị được địa danh hợp lệ trong vùng: {q}"
+        lat, lon = coords
+        assert ALLOWED_BOUNDING_BOX["min_lat"] <= lat <= ALLOWED_BOUNDING_BOX["max_lat"], f"{q} lat={lat} ngoài vùng"
+        assert ALLOWED_BOUNDING_BOX["min_lon"] <= lon <= ALLOWED_BOUNDING_BOX["max_lon"], f"{q} lon={lon} ngoài vùng"
+
+
+
 

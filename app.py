@@ -7,7 +7,7 @@ Giai đoạn 3 — Thiết kế tối ưu chi tiết cho từng Tab:
 - Tab 1 (`PAGE_MAP`)          : Cột trái ~380px gồm 3 khối rõ ràng (Ô nhập gộp có đường nối dọc + Segmented chips Phương tiện/Thời tiết + CTA lớn & Kết quả so sánh ngay bên dưới), Bản đồ cao sát màn hình có nút Toàn màn hình & chú giải góc bản đồ, Timeline từng chặng + Mở Google Maps / Sao chép link.
 - Tab 2 (`PAGE_AI_REPORT`)    : Khung chat ≥70vh kèm chỉ báo 3 chấm nhấp nháy, Gợi ý nhanh đồng bộ, Thẻ chọn mức ngập có viền sáng & Timeline Nhật ký báo cáo cộng đồng sửa triệt để lỗi hiển thị tên tuyến + thời gian tương đối ("x phút trước").
 - Tab 3 (`PAGE_HYDROLOGY`)    : 4 Stat-card có tooltip (i) giải thích γ, C_v; Lưới 2 cột các Card biểu đồ với tiêu đề HTML 15px tách rời (0% chồng chữ), Dải sai số dự báo triều ±0.06m và nút Đặt lại góc nhìn 3D.
-- Tab 4 (`PAGE_VERIFICATION`) : Stepper 7 bước có đường nối & bấm chọn từng bước xem Input/Output/Thời gian; Đồ thị quét β và EWMA α chuẩn hóa; Giải thích tiêu chí đi vòng ≤ 50% và 4 Stat-card dữ liệu đếm số.
+- Tab 4 (,`PAGE_VERIFICATION`) : Stepper 7 bước có đường nối & bấm chọn từng bước xem Input/Output/Thời gian; Đồ thị quét β và EWMA α chuẩn hóa; Giải thích tiêu chí đi vòng ≤ 50% và 4 Stat-card dữ liệu đếm số.
 """
 
 import html
@@ -626,6 +626,10 @@ def _render_page_map(
                 selected_route=st.session_state.get("selected_route_highlight", "both"),
                 max_detour_pct=max_detour_val,
             )
+            if trace is not None and active_computation is None and getattr(trace, "final_response", None):
+                msg_txt = getattr(trace.final_response, "natural_language_answer", "")
+                if msg_txt:
+                    st.warning(f"ℹ️ {msg_txt}")
             if trace is not None and getattr(trace, "rain_context", None):
                 rain_info = trace.rain_context
                 if rain_info.get("source") == "Open-Meteo":
