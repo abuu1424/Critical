@@ -212,3 +212,48 @@ def test_gemini_sentence_is_checked_and_falls_back(monkeypatch):
         rejected = generator.generate(decision, computation())
         assert "💬 Gemini:" not in rejected
         assert "100m" in rejected
+
+
+def test_open_meteo_simulated_year_clock_sync_and_explicit_now_staleness(monkeypatch):
+    """
+    When now=None and system clock is in simulated year 2026 while Open-Meteo returns real-world
+    timestamps (e.g. 2025), fetch() succeeds and caches for both current and departure_time forecast.
+    When now=NOW is passed explicitly with 2-hour-old data, it still raises ValueError('Weather data is stale').
+    """
+    real_server_time = datetime(2025, 5, 15, 10, 0, tzinfo=timezone.utc)
+    slot_1730 = datetime(2025, 5, 15, 10, 30, tzinfo=timezone.utc)  # 17:30 Asia/Ho_Chi_Minh
+    payload = current_payload(rate=0.0, interval=900, valid_at=real_server_time)
+    payload["hourly"] = {"time": [int(slot_1730.timestamp())], "rain": [3.2]}
+
+    calls = []
+
+    def fake_get(url, params, timeout):
+        calls.append(params)
+        return FakeResponse(payload)
+
+    monkeypatch.setattr("src.database.open_meteo_rain.requests.get", fake_get)
+    service = OpenMeteoRainService()
+
+    # 1. now=None (implicit simulated year clock) -> returns valid RainSnapshot & caches in RAM
+    snap_current = service.fetch(10.74, 106.70)
+    assert snap_current.kind == "current"
+    assert snap_current.mm_per_hour == 0.0
+    assert snap_current.rain_level == RainLevel.NONE
+    assert len(calls) == 1
+
+    snap_cached = service.fetch(10.74, 106.70)
+    assert snap_cached is snap_current
+    assert len(calls) == 1
+
+    # 2. now=None with departure_time="17:30" -> aligns date to Open-Meteo hourly forecast
+    snap_forecast = service.fetch(10.74, 106.70, departure_time="17:30")
+    assert snap_forecast.kind == "forecast"
+    assert snap_forecast.mm_per_hour == 3.2
+    assert snap_forecast.rain_level == RainLevel.MEDIUM
+
+    # 3. Explicit now=NOW with 2-hour-old data -> still raises ValueError("Weather data is stale")
+    stale_payload = current_payload(valid_at=NOW - timedelta(hours=2))
+    monkeypatch.setattr("src.database.open_meteo_rain.requests.get", lambda *a, **k: FakeResponse(stale_payload))
+    with pytest.raises(ValueError, match="Weather data is stale"):
+        OpenMeteoRainService().fetch(10.74, 106.70, now=NOW)
+

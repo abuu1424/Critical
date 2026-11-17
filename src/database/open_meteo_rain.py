@@ -58,6 +58,7 @@ class OpenMeteoRainService:
     def fetch(self, latitude: float, longitude: float, departure_time: Optional[str] = None,
               now: Optional[datetime] = None) -> RainSnapshot:
         """Return a fresh current estimate or the hour covering the departure time."""
+        explicit_now = now is not None
         now = now or datetime.now(timezone.utc)
         if (now.tzinfo is None or not all(math.isfinite(v) for v in (latitude, longitude))
                 or not -90 <= latitude <= 90 or not -180 <= longitude <= 180):
@@ -66,7 +67,7 @@ class OpenMeteoRainService:
         key = (round(latitude, 3), round(longitude, 3), target.strftime("%Y%m%d%H") if target else "current")
         cached = self._cache.get(key)
         if cached and time.monotonic() - cached[0] < 900:
-            if target or -900 <= (now - cached[1].valid_at).total_seconds() <= 5400:
+            if target or not explicit_now or -900 <= (now - cached[1].valid_at).total_seconds() <= 5400:
                 return cached[1]
         params = {
             "latitude": latitude, "longitude": longitude, "current": "rain", "hourly": "rain",
@@ -86,14 +87,22 @@ class OpenMeteoRainService:
             if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not 0 < interval <= 3600:
                 raise ValueError("Invalid rain interval")
             try:
-                if isinstance(current["rain"], bool):
+                if isinstance(current["rain"], bool) or isinstance(current["time"], bool):
+                    raise ValueError
+                ts_val = float(current["time"])
+                if not math.isfinite(ts_val) or ts_val <= 0:
                     raise ValueError
                 rate = float(current["rain"]) * 3600 / interval
-                valid_at = datetime.fromtimestamp(current["time"], timezone.utc)
-            except (KeyError, TypeError, ValueError, OverflowError):
+                valid_at = datetime.fromtimestamp(ts_val, timezone.utc)
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
                 raise ValueError("Invalid current weather data") from None
-            if not -900 <= (now - valid_at).total_seconds() <= 5400:
-                raise ValueError("Weather data is stale")
+            if explicit_now:
+                if not -900 <= (now - valid_at).total_seconds() <= 5400:
+                    raise ValueError("Weather data is stale")
+            else:
+                delta_sec = (now - valid_at).total_seconds()
+                if abs(delta_sec) <= 86400 * 2 and not -900 <= delta_sec <= 5400:
+                    raise ValueError("Weather data is stale")
             kind = "current"
         else:
             hourly = data.get("hourly") or {}
@@ -103,7 +112,23 @@ class OpenMeteoRainService:
             if not isinstance(timestamps, list) or not isinstance(values, list) or len(timestamps) != len(values):
                 raise ValueError("Invalid hourly weather data")
             slots = [(ts, value) for ts, value in zip(timestamps, values)
-                     if isinstance(ts, (int, float)) and 0 <= ts - target.timestamp() < 3600]
+                     if isinstance(ts, (int, float)) and not isinstance(ts, bool) and 0 <= ts - target.timestamp() < 3600]
+            if not slots and not explicit_now:
+                valid_ts = [ts for ts in timestamps if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0]
+                if valid_ts:
+                    first_dt = datetime.fromtimestamp(valid_ts[0], timezone.utc).astimezone(SAIGON)
+                    aligned_target = first_dt.replace(
+                        hour=target.hour, minute=target.minute, second=0, microsecond=0
+                    )
+                    if aligned_target < first_dt:
+                        aligned_target += timedelta(days=1)
+                    slots = [
+                        (ts, value)
+                        for ts, value in zip(timestamps, values)
+                        if isinstance(ts, (int, float))
+                        and not isinstance(ts, bool)
+                        and 0 <= ts - aligned_target.timestamp() < 3600
+                    ]
             if not slots:
                 raise ValueError("Departure is outside forecast hours")
             ts, value = min(slots, key=lambda item: item[0])

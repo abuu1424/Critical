@@ -311,6 +311,56 @@ class TestFloodAwarePathfinder(unittest.TestCase):
         self.assertGreater(storm_tide["synergy_bonus"], 0.0)
         self.assertGreater(storm_tide["comprehensive_risk_score"], 0.80)
 
+    def test_lotte_to_tdtu_micro_detour_via_duong_so_3_and_le_van_luong_bridge(self):
+        """
+        Kiểm tra tối ưu hóa lộ trình tránh ngập Lotte Mart Q7 <-> ĐH Tôn Đức Thắng:
+        Thay vì đi vòng 3.5km qua đại lộ Nguyễn Văn Linh, thuật toán chọn lộ trình vi né tránh (1.250m)
+        qua Nguyễn Thị Thập -> Đường Lê Văn Lương (Cầu Rạch Bàng) -> Đường Số 3 (Tân Quy) -> ĐH Tôn Đức Thắng
+        (độ vòng <= 50%, giảm rủi ro ngập > 90%).
+        """
+        pf = FloodAwarePathfinder(enable_edge_splitting=True)
+        for orig, dest in [
+            ((10.740447, 106.700887), (10.733051, 106.699864)),
+            ((10.733051, 106.699864), (10.740447, 106.700887)),
+        ]:
+            res = pf.compute_routes(
+                origin_coords=orig,
+                dest_coords=dest,
+                rain_level=RainLevel.MEDIUM,
+                vehicle_type=VehicleType.SCOOTER,
+            )
+            self.assertAlmostEqual(res.shortest_path.total_length_m, 850.0, places=0)
+            self.assertAlmostEqual(res.flood_aware_path.total_length_m, 1250.0, places=0)
+            self.assertLessEqual(res.distance_overhead_percent, 50.0)
+            self.assertGreater(res.risk_reduction_percent, 90.0)
+            steps_text = " ".join(res.flood_aware_path.turn_by_turn_steps)
+            self.assertIn("Đường Số 3", steps_text)
+            self.assertIn("Lê Văn Lương", steps_text)
+            self.assertIn("Nguyễn Thị Thập", steps_text)
+
+    def test_pin_endpoint_snapping_and_house_number_alley_geocoding(self):
+        """
+        Kiểm tra:
+        1. Điểm đầu và điểm cuối của PolyLine luôn nối khít vào chân ghim (origin_coords / dest_coords)
+           khi người dùng chọn vị trí lệch nhẹ khỏi nút giao.
+        2. Địa chỉ có số nhà (VD: '517 Lê Văn Lương') khớp đúng vào đầu Hẻm 517 Lê Văn Lương trong SQLite.
+        """
+        pf = FloodAwarePathfinder(enable_edge_splitting=True)
+        orig_pin = (10.740500, 106.700950)
+        dest_pin = (10.732980, 106.699920)
+        res = pf.compute_routes(
+            origin_coords=orig_pin,
+            dest_coords=dest_pin,
+            rain_level=RainLevel.HEAVY,
+            vehicle_type=VehicleType.SCOOTER,
+        )
+        self.assertEqual(res.flood_aware_path.coordinates[0], orig_pin)
+        self.assertEqual(res.flood_aware_path.coordinates[-1], dest_pin)
+        # Đoạn cuối tiến vào cổng TDTU đi từ phía Đông (lon > 106.7000) chứ không đè lên trục Nguyễn Hữu Thọ phía Bắc
+        east_approach_pt = res.flood_aware_path.coordinates[-4]
+        self.assertGreater(east_approach_pt[1], 106.7000)
+        self.assertLess(east_approach_pt[0], 10.7335)
+
 
 if __name__ == "__main__":
     unittest.main()

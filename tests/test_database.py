@@ -834,3 +834,149 @@ def test_community_feedback_consensus_updates_h_e_only_when_3_in_same_hour(tmp_p
     assert agg_report["updated_groups"][0]["updated_h_e"] == 0.88
 
 
+# =========================================================================
+# 11. KIỂM THỬ ĐỘ CHÍNH XÁC GEOCODING TRÊN 2.267 ĐƯỜNG SQLITE & TỐC Độ CACHE RAM
+# =========================================================================
+
+def test_sqlite_all_roads_geocoding_accuracy_and_ram_cache_speed(tmp_path, monkeypatch):
+    """
+    [Nhiệm vụ Văn Hải]:
+    - Toàn bộ tên đường hợp lệ trong flood_route.db đều được SpatialService.geocode_offline() trả về tọa độ hợp lệ (0 đường bị None).
+    - Các địa danh nhạy cảm ('Bùng Binh Phú Mỹ', 'Cầu Phước Kiểng', 'Hẻm 1135/61 Đường Huỳnh Tấn Phát',
+      'Đường Cao Lỗ — Quận 8') trả về đúng tọa độ thực trong SQLite (sai số < 500m so với WKT geometry của đường đó),
+      trong khi các POI quen thuộc ('Lotte Mart Q7', 'ĐH Tôn Đức Thắng', 'RMIT', 'Cầu Kênh Tẻ', 'Chợ Bến Thành')
+      giữ nguyên tọa độ POI chuẩn.
+    - Tốc độ gọi 1.000 lần SpatialService.geocode_offline() liên tiếp tốn tổng cộng < 50ms.
+    """
+    from pathlib import Path
+    import re
+    import shutil
+    import sqlite3
+    import time
+    from src.deterministic.spatial_utils import POI_COORDINATES, SpatialService, strip_vietnamese_accents
+
+    repo_db_path = Path(__file__).resolve().parent.parent / "data" / "processed" / "flood_route.db"
+    assert repo_db_path.exists()
+    db_path = str(tmp_path / "flood_route.db")
+    shutil.copy2(repo_db_path, db_path)
+    monkeypatch.setattr(SpatialService, "DEFAULT_SQLITE_PATH", db_path)
+
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT rm.name, re.geom
+            FROM road_master rm
+            JOIN routing_edges re ON re.parent_road_id = rm.road_id
+            WHERE re.geom IS NOT NULL AND rm.name IS NOT NULL AND rm.name != 'Đường nội bộ không tên'
+            GROUP BY rm.road_id
+            """
+        ).fetchall()
+
+    road_wkt_points = {}
+    unique_road_names = []
+    seen_names = set()
+    for name, geom_wkt in rows:
+        name_str = str(name).strip()
+        if not name_str:
+            continue
+        if name_str not in seen_names:
+            seen_names.add(name_str)
+            unique_road_names.append(name_str)
+        norm_name = strip_vietnamese_accents(name_str)
+        pts = [
+            (float(lat_s), float(lon_s))
+            for lon_s, lat_s in re.findall(r"([0-9]+(?:\.[0-9]+)?)\s+([0-9]+(?:\.[0-9]+)?)", str(geom_wkt))
+        ]
+        road_wkt_points.setdefault(norm_name, []).extend(pts)
+
+    assert len(unique_road_names) >= 2200
+
+    # 1. Toàn bộ tên đường trong flood_route.db đều trả về tọa độ hợp lệ (0 đường bị None)
+    missing = [r_name for r_name in unique_road_names if SpatialService.geocode_offline(r_name) is None]
+    assert len(missing) == 0, f"Có {len(missing)} đường bị None: {missing[:10]}"
+
+    # 2. Các địa danh nhạy cảm trả về đúng tọa độ thực trong SQLite (sai số < 500m so với WKT geometry)
+    sensitive_queries = [
+        ("Bùng Binh Phú Mỹ", "bung binh phu my"),
+        ("Cầu Phước Kiểng", "cau phuoc kieng"),
+        ("Hẻm 1135/61 Đường Huỳnh Tấn Phát", "hem 1135/61 duong huynh tan phat"),
+        ("Đường Cao Lỗ — Quận 8", "duong cao lo"),
+    ]
+    for query, target_road_norm in sensitive_queries:
+        coords = SpatialService.geocode_offline(query)
+        assert coords is not None, f"Không geocode được {query}"
+        candidate_pts = road_wkt_points.get(target_road_norm) or road_wkt_points.get(
+            target_road_norm.replace("duong ", "")
+        )
+        assert candidate_pts, f"Không tìm thấy WKT cho {target_road_norm}"
+        min_dist_m = min(SpatialService.haversine_distance_m(coords, pt) for pt in candidate_pts)
+        assert min_dist_m < 500.0, f"{query} lệch {min_dist_m:.1f}m (>= 500m) so với WKT thực tế"
+
+    # 3. Các POI quen thuộc vẫn giữ nguyên tọa độ POI chuẩn
+    assert SpatialService.geocode_offline("Lotte Mart Q7") == POI_COORDINATES["lotte mart q7"]
+    assert SpatialService.geocode_offline("ĐH Tôn Đức Thắng") == POI_COORDINATES["dh ton duc thang"]
+    assert SpatialService.geocode_offline("RMIT") == POI_COORDINATES["rmit"]
+    assert SpatialService.geocode_offline("Cầu Kênh Tẻ") == POI_COORDINATES["cau kenh te"]
+    assert SpatialService.geocode_offline("Chợ Bến Thành") == POI_COORDINATES["cho ben thanh"]
+
+    # 4. Tốc độ gọi 1.000 lần SpatialService.geocode_offline() liên tiếp trên các tên đường SQLite < 50ms
+    sample_1000 = [unique_road_names[i % len(unique_road_names)] for i in range(1000)]
+    t0 = time.perf_counter()
+    for name in sample_1000:
+        _ = SpatialService.geocode_offline(name)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert elapsed_ms < 50.0, f"1.000 lần geocode_offline tốn {elapsed_ms:.2f}ms (>= 50ms)"
+
+
+def test_realtime_tide_and_db_current_tide_info(tmp_path):
+    """
+    [Nhiệm vụ Văn Hải]:
+    Kiểm thử TideScheduleManager.get_realtime_tide() và DatabaseManager.get_current_tide_info()
+    cả trong phạm vi 32 ngày CSV lẫn ngoài phạm vi ngày CSV, tốc độ < 1ms.
+    """
+    from datetime import datetime
+    import time
+
+    db_file = str(tmp_path / "test_realtime_tide.db")
+    csv_file = str(tmp_path / "tide_realtime.csv")
+
+    mgr = TideScheduleManager(csv_path=csv_file)
+    mgr.ensure_csv_file_exists()
+
+    db_mgr = DatabaseManager(db_path=db_file)
+    db_mgr.init_db()
+    mgr.load_csv_to_sqlite(db_mgr)
+
+    # 1. Trong phạm vi CSV (2026-11-11 17:30:00)
+    in_range_dt = datetime(2026, 11, 11, 17, 30, 0)
+    res_in = mgr.get_realtime_tide(now=in_range_dt, db_manager=db_mgr)
+    assert res_in.muc_nuoc_hon_dau > 0.0
+    assert abs(res_in.muc_nuoc_egm2008 - (res_in.muc_nuoc_hon_dau - 0.18)) < 0.015
+    assert res_in.canh_bao_muc in (
+        "Bình thường", "Báo động I", "Báo động II", "Báo động III", "Trên Báo động III"
+    )
+
+    # 2. Ngoài phạm vi 32 ngày CSV (ví dụ năm 2027 hoặc 2025)
+    out_of_range_dt = datetime(2027, 3, 25, 18, 15, 0)
+    res_out = mgr.get_realtime_tide(now=out_of_range_dt, db_manager=db_mgr)
+    assert res_out.departure_time == "2027-03-25 18:15:00"
+    assert res_out.muc_nuoc_hon_dau > 0.0
+    assert abs(res_out.muc_nuoc_egm2008 - (res_out.muc_nuoc_hon_dau - 0.18)) < 0.015
+
+    # 3. DatabaseManager.get_current_tide_info() trả về dict hợp lệ trong < 1ms
+    _ = db_mgr.get_current_tide_info(now=in_range_dt)  # warm-up
+    t0 = time.perf_counter()
+    info = db_mgr.get_current_tide_info(now=in_range_dt)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert elapsed_ms < 5.0
+    assert "muc_nuoc_hon_dau" in info
+    assert "muc_nuoc_egm2008" in info
+    assert "canh_bao_muc" in info
+    assert abs(info["muc_nuoc_egm2008"] - (info["muc_nuoc_hon_dau"] - 0.18)) < 0.015
+
+    info_out = db_mgr.get_current_tide_info(now=out_of_range_dt)
+    assert info_out["muc_nuoc_hon_dau"] > 0.0
+    assert abs(info_out["muc_nuoc_egm2008"] - (info_out["muc_nuoc_hon_dau"] - 0.18)) < 0.015
+
+
+

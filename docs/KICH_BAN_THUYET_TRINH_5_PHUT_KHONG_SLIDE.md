@@ -1,3 +1,12 @@
+<<<<<<< HEAD
+ 
+
+# 🎤 KỊCH BẢN THUYẾT TRÌNH 5 PHÚT (KHÔNG CẦN SLIDE - DỄ HIỂU, ĐỦ SỐ LIỆU & VÍ DỤ THỰC TẾ)
+
+**Đồ án:** FloodAware — Trợ lý Tìm Đường Tránh Ngập Thông Minh tại Quận 7, Quận 8 & Nhà Bè
+**Mục tiêu bài nói:** Thuyết trình 5 phút lấy điểm cộng (+1.0 Bonu  Point) — Đầy đủ **4 Trụ cột Tư duy Tính toán** + **Thiết kế Tham số Tối ưu hóa ($\beta, \alpha$)** + **Số liệu & Ví dụ thực tế**.
+**Phong cách:** Nói chay tự nhiên (không phụ thuộc slide), lời văn đời thường, mạch lạc, mọi con số đều có ví dụ thực tế đi kèm để người nghe hình dung ngay trong đầu.
+=======
 
 # 🎤 KỊCH BẢN THUYẾT TRÌNH 5 PHÚT (MẠCH LẠC, ĐỦ INPUT/OUTPUT, 4 TRỤ CỘT & THAM SỐ TỐI ƯU)
 
@@ -11,6 +20,7 @@
 6. Thể hiện trọn vẹn **4 Trụ cột Tư duy Tính toán** theo chuỗi liên kết nhân quả: $\text{Hiện thực} \xrightarrow{\text{Abstraction}} G(V,E,W) \xrightarrow{\text{Pattern}} \text{Algorithm Design}$.
 7. Phân tích sâu **2 Tham số Tối ưu hóa**: Hệ số phạt ngập Pareto $\beta = 4.5$ và Hệ số làm mượt tin báo ngập EWMA $\alpha$ kế thừa trực tiếp từ gợi ý của Thầy về giao thức mạng TCP/IP (RFC 6298).
 8. Phong cách trình bày: Tự nhiên, mạch lạc, dễ nhớ, có ví dụ đời thường để cả lớp và Thầy hình dung ngay tức khắc.
+>>>>>>> 9439620faa42f97dd594542a8a35509a9606bb65
 
 ---
 
@@ -67,6 +77,11 @@ Bạn chỉ cần nhớ **5 cặp con số thực tế** này trong đầu là l
 > **2. Trụ cột thứ hai là Trừu tượng hóa (Abstraction):**
 > Học tập cách Thầy trừu tượng hóa mạng Internet triệu nút thành đồ thị $G(V, E)$, nhóm em đã:
 >
+<<<<<<< HEAD
+> **Tham số thứ hai là $\alpha$ (Alpha) — Hệ số cập nhật tin báo ngập từ người dân đi đường, lấy cảm hứng trực tiếp từ bài toán mạng Internet TCP/IP mà Thầy đã giảng:**
+> Trên thực tế, ngập lụt thay đổi theo từng phút nên hệ thống của nhóm cho phép người dân bấm nút hoặc nhắn tin báo ngập trực tiếp. Nhưng vấn đề là: Nếu có 1 người nhắn vào app *'Đường Huỳnh Tấn Phát ngập 40cm'*, mà mình tin ngay 100% ($\alpha = 1$), lỡ người đó báo nhầm hoặc chỉ là sóng nước do xe tải chạy qua thì bản đồ sẽ bị nhảy loạn xạ.
+> Do đó, giống hệt cách giao thức TCP/IP dùng hệ số $\alpha$ để làm mượt thời gian trễ mạng (Estimated RTT), nhóm mình đặt **$\alpha = 0.35$** kết hợp chốt chặn phải có **từ 3 người trở lên** cùng báo trong 60 phút mới cập nhật vào đồ thị: Hệ thống sẽ giữ lại **65%** mức nước nền từ trạm thủy văn và cộng thêm **35%** mức nước do người dân mới báo về. Nhờ con số $\alpha = 0.35$ này, bản đồ vừa kịp thời bẻ lái né điểm ngập mới chỉ trong trung bình **6,85 mili-giây**, vừa không bao giờ bị đánh lừa bởi 1 tin báo ảo đơn lẻ."
+=======
 > - Lược bỏ toàn bộ các chi tiết thừa như vỉa hè lát gạch gì, cây xanh hay hàng quán hai bên đường. Mạng lưới giao thông Nam Sài Gòn được trừu tượng hóa thành **Đồ thị có hướng $G = (V, E)$**, trong đó các ngã ba, ngã tư là tập đỉnh $V$, và các đoạn đường là tập cạnh $E$.
 > - Hàng chục loại xe máy trên thị trường được nén thành một con số duy nhất: **Khoảng sáng gầm xe và chiều cao cổ pô an toàn ($C_v$)**: xe tay ga như Vision, Lead là **15cm**; xe số như Wave là **25cm**; ô tô là **45cm**.
 > - Toàn bộ dữ liệu mưa, triều cường và địa hình được nén thành **Trọng số rủi ro ngập $R_e \in [0, 1]$** trên từng cạnh.
@@ -89,6 +104,7 @@ Bạn chỉ cần nhớ **5 cặp con số thực tế** này trong đầu là l
 > - *Một là **Dual-Dijkstra với trọng số phạt phi tuyến**:* Vì quy luật các đường ngắn nhất như Trần Xuân Soạn, Huỳnh Tấn Phát luôn chạy ven kênh trũng nhất, nhóm chạy 2 luồng Dijkstra song song để bẻ lái sang đường cao ráo.
 > - *Hai là **Edge Splitting (Cắt cạnh mỗi 50m – 100m bằng khoảng cách 2 cây cột điện)**:* Vì quy luật đường dài 1,5km chỉ ngập cục bộ ở một hố trũng 80m, việc cắt 8.620 đường thành 45.761 đoạn ngắn giúp định vị và phạt đúng 80m ngập mà không phạt oan cả con đường dài.
 > - *Ba là **Deontic Verification (Kiểm chứng ngưỡng đi vòng $\le 50\%$)**:* Phù hợp với quy luật tâm lý người đi đường chỉ chấp nhận đi vòng tối đa 50% cự ly."
+>>>>>>> 9439620faa42f97dd594542a8a35509a9606bb65
 
 ---
 
@@ -106,7 +122,122 @@ Bạn chỉ cần nhớ **5 cặp con số thực tế** này trong đầu là l
 > **2. Tham số thứ hai là $\alpha$ (Alpha) — Hệ số làm mượt tin báo ngập cộng đồng EWMA, kế thừa trực tiếp từ gợi ý của Thầy về giao thức mạng TCP/IP:**
 > Trong thực tế, nước ngập thay đổi từng phút nên hệ thống cho phép người dân gửi tin báo ngập về. Nhưng nếu một người vừa nhắn *'Đường Huỳnh Tấn Phát ngập 40cm'* mà hệ thống tin ngay 100% ($\alpha = 1.0$), lỡ đó là tin báo nhầm hoặc sóng nước do xe tải lớn tạt qua thì bản đồ sẽ bị nhảy loạn xạ.
 >
+<<<<<<< HEAD
+> - **Đầu tiên, nhóm thử lấy nguyên con số $\alpha = 0.125$ của giao thức TCP/IP:** *Trong mạng Internet, mỗi giây có hàng trăm gói tin gửi về nên $\alpha = 0.125$ hội tụ rất nhanh. Nhưng trên đường phố ngập nước, chỉ có vài người dân nhắn tin báo ngập. Khi thử $\alpha = 0.125$ trên một đoạn đường đang có mức nước nền 5cm mà người dân báo ngập sâu 40cm: sau người thứ nhất báo, máy tính mới nâng mức nước lên 9,3cm; sau người thứ hai báo cũng mới lên 13,2cm — tức là vẫn thấp hơn cổ pô xe tay ga 15cm nên thuật toán vẫn chưa chịu đổi đường! Đợi tới người thứ 4, thứ 5 mới đổi đường thì quá trễ.*
+> - **Tiếp theo, nhóm thử đẩy $\alpha$ lên cao từ $0.50$ trở lên:** *Lúc này chỉ cần **1 người duy nhất** bấm nhầm hoặc cố tình báo giả ngập 40cm là mức nước trên máy tính vọt ngay từ 5cm lên **22,5cm**, lập tức khóa oan con đường đó. Như vậy là mất khả năng chống nhiễu.*
+> - **Khi nhóm tinh chỉnh về đúng $\alpha = 0.35$:** *Con số này khớp hoàn hảo với ngưỡng gầm xe 15cm – 25cm và quy tắc đồng thuận 3 người của nhóm:*
+>   1. *Khi có **người thứ nhất** báo ngập 40cm: mức nước mới tính ra là **17,25cm** — vừa đủ để nhắc nhở xe tay ga gầm thấp 15cm cẩn thận, nhưng chưa khóa đường của xe số 25cm và chưa ghi đè vào Database (nên nếu là 1 người báo giả thì hệ thống không bị lừa).*
+>   2. *Khi có **người thứ 2 và người thứ 3** tiếp tục báo ngập 40cm: mức nước vượt mốc **25,2cm rồi 30,4cm**, lúc này hệ thống vừa khóa hẳn đoạn ngập cho toàn bộ xe máy, vừa đủ mốc **3 người đồng thuận** để cập nhật vào CSDL.*
+>
+> *Nhờ vậy, $\alpha = 0.35$ là con số duy nhất giúp hệ thống không bị lừa bởi 1 tin báo giả đơn lẻ, nhưng chỉ cần 2 đến 3 người dân báo thật là lập tức bẻ lái cứu xe ngay ạ!"
+> *
+>
+> Dưới đây là bản **phân tích chi tiết, mạch lạc và trực diện** toàn bộ các câu hỏi của bạn: **Input/Output là gì, Dữ liệu lấy từ đâu, Dạng như thế nào**, cùng **chuỗi liên kết logic từ Abstraction $\to$ Pattern Recognition $\to$ Algorithm**.
+>
+> Bạn có thể dùng tài liệu này làm **phao cứu sinh (cheat sheet)** khi thuyết trình hoặc trả lời câu hỏi vấn đáp của Thầy.
+>
+> ---
+>
+> # PHẦN 1: INPUT VÀ OUTPUT LÀ GÌ? (GHI RÕ RÀNG TỪNG CẤP ĐỘ)
+>
+> Hệ thống được chia làm **2 cấp độ**: Cấp độ Hệ thống (Người dùng nhìn thấy) và Cấp độ Thuật toán lõi (Toán học xử lý).
+>
+> ```
+> [ NGƯỜI DÙNG ] ──(Input câu hỏi)──► [ FLOODAWARE PIPELINE ] ──(Output 2 tuyến + Bản đồ)──► [ NGƯỜI DÙNG ]
+>                                             │
+>                                             ▼ (Giải mã tọa độ, gầm xe, mưa, triều)
+>                                     [ THUẬT TOÁN DIJKSTRA ]
+>                                     • Input:  Đồ thị G(V, E, W), Nút s, Nút t
+>                                     • Output: Dãy Node IDs, Tọa độ GPS, Chi phí
+> ```
+> ### 1.1. Cấp độ Toàn hệ thống (End-to-End System)
+>
+> * **INPUT (Đầu vào từ người dùng):**
+>
+>   1. **Câu hỏi tự nhiên (Chuỗi văn bản):** Ví dụ: *"Mưa to quá, mình đi xe Vision từ Lotte Mart Q7 về ĐH Tôn Đức Thắng thì đi ngả nào an toàn?"*
+>   2. **Hoặc chọn trực tiếp qua Form UI:**
+>      - **Điểm xuất phát (`origin`):** Tên địa danh hoặc tọa độ GPS (VD: `"Lotte Mart Quận 7"` $\to$ `10.7441, 106.7008`).
+>      - **Điểm đến (`destination`):** Tên địa danh (VD: `"ĐH Tôn Đức Thắng"` $\to$ `10.7327, 106.6992`).
+>      - **Phương tiện (`vehicle_type`):** `scooter` (xe tay ga, gầm 15cm), `motorbike` (xe số, gầm 25cm), `car` (ô tô, gầm 45cm).
+>      - **Mức mưa (`rain_level`):** `none` (0.0), `light` (0.5), `medium` (1.0), `heavy` (2.0).
+>      - **Mực nước triều (`tide_level`):** Tra cứu tự động theo giờ tại trạm Phú An (VD: `1.48m`).
+> * **OUTPUT (Đầu ra hệ thống trả về):**
+>
+>   1. **Hai tuyến đường song song (Dual-Path):**
+>      - **Tuyến ngắn nhất ($P_{\text{short}}$):** Chiều dài địa lý nhỏ nhất (VD: 850m), nhưng cảnh báo ngập sâu (120cm) và nguy cơ chết máy cao.
+>      - **Tuyến tránh ngập an toàn ($P_{\text{safe}}$):** Chiều dài đi vòng (VD: 3.63km), độ sâu nước an toàn ($< 15\text{cm}$), rủi ro ngập thấp.
+>   2. **Bộ chỉ số đánh đổi Pareto (KPI Trade-off):**
+>      - Cự ly đi vòng tăng thêm: $\Delta L = +2.78\text{km}$ ($+327\%$).
+>      - Rủi ro ngập giảm được: $\Delta R = 77.6\%$ (chỉ còn $19\%$ rủi ro).
+>   3. **Chỉ dẫn từng chặng (Turn-by-Turn GPS Navigation):** Dạng danh sách như Google Maps: *"Xuất phát từ Lotte Mart $\to$ Rẽ phải vào Nguyễn Thị Thập đi 1.2km $\to$ Rẽ trái vào Nguyễn Hữu Thọ $\to$ Đến ĐH Tôn Đức Thắng"*.
+>   4. **Trực quan hóa đa tầng:**
+>      - Bản đồ 3D PyDeck (thấy khối nhà đô thị và các vùng ngập màu cam/đỏ).
+>      - Bản đồ 2D Folium (vẽ đường đỏ nét đứt cho $P_{\text{short}}$, đường xanh nét liền cho $P_{\text{safe}}$).
+>      - Biểu đồ mặt cắt địa hình ORS (thấy các hố trũng lòng chảo).
+>   5. **Câu trả lời ngôn ngữ tự nhiên:** Được sinh bởi AI nhưng giữ nguyên 100% con số tính toán tất định kèm khuyến cáo an toàn.
+>
+> ---
+>
+> ### 1.2. Cấp độ Thuật toán lõi (Dijkstra Pathfinder)
+>
+> * **INPUT của thuật toán:**
+>   - **Đồ thị giao thông có hướng:** $G = (V, E)$.
+>   - **Nút xuất phát ($s$) và Nút đích ($t$):** Được xác định qua hàm tìm nút gần nhất `find_nearest_node(lat, lon)` trên đồ thị.
+>   - **Hàm trọng số cạnh $W(e)$:**
+>     - Tuyến ngắn nhất: $W_{\text{short}}(e) = L_e$
+>     - Tuyến an toàn: $W_{\text{safe}}(e) = L_e \cdot \Big[1 + \gamma_{\text{rain}} \cdot \min(4.0, \beta \cdot R_e) \cdot \text{VehicleFactor}(h_e, C_v)\Big]$
+> * **OUTPUT của thuật toán:**
+>   - Dãy chỉ số đỉnh đi qua: `node_ids = [245102, 245103, 245150, ...]`
+>   - Dãy tọa độ hình học bám khít lòng đường: `coordinates = [(10.7441, 106.7008), ...]`
+>   - Tổng chiều dài thực tế: `total_length_m = 3630.0`
+>   - Điểm rủi ro trung bình: `average_risk_score = 0.19`
+>   - Độ sâu trũng sâu nhất trên lộ trình: `max_sink_depth_m = 0.12`
+>
+> ---
+>
+> # PHẦN 2: DỮ LIỆU LẤY TỪ ĐÂU? DẠNG NHƯ THẾ NÀO? (DATA PROVENANCE & FORMAT)
+>
+> Dự án sử dụng **5 nguồn dữ liệu thực tế** được tổ chức chặt chẽ:
+>
+> ```
+> +───────────────────────────+────────────────────────────────────+─────────────────────────────────────────────+
+> | Loại dữ liệu              | Nguồn gốc lấy từ đâu? (Provenance) | Định dạng & Cấu trúc lưu trữ (Data Format)  |
+> +───────────────────────────+────────────────────────────────────+─────────────────────────────────────────────+
+> | 1. Mạng lưới đường xá     | Trích xuất từ OpenStreetMap (OSM)  | • File GraphML: road_graph_q7.graphml       |
+> |    (Road Network)         | bằng thư viện OSMnx trong Bounding | • SQLite DB: flood_route.db                 |
+> |                           | Box Quận 7, Quận 8, Nhà Bè.        | - Đỉnh V: (node_id, lat, lon)               |
+> |                           |                                    | - Cạnh E: (u, v, length_m, oneway, geometry)|
+> +───────────────────────────+────────────────────────────────────+─────────────────────────────────────────────+
+> | 2. Độ cao & Trũng ngập    | Mô hình số độ cao DEM (Digital     | • Trường dữ liệu gán trực tiếp vào cạnh E:  |
+> |    (Elevation & Sinks)    | Elevation Model / LiDAR) trắc địa  | - sink_depth_m: Float [0.0 -> 1.5] (mét)     |
+> |                           | TP.HCM (vùng hạ lưu sông Sài Gòn). | - risk_score: Float [0.0 -> 1.0] (chuẩn hóa)|
+> +───────────────────────────+────────────────────────────────────+─────────────────────────────────────────────+
+> | 3. Dự báo Thủy triều      | Đài Khí tượng Thủy văn Nam Bộ      | • File CSV: data/raw/tide_forecast_phu_an   |
+> |    (Tidal Forecast)       | (Trạm đo Phú An - Sông Sài Gòn).   | • Bảng SQLite: tide_schedule                |
+> |                           |                                    | - timestamp: YYYY-MM-DD HH:MM:SS            |
+> |                           |                                    | - water_level_m: Float (VD: 1.48m)          |
+> |                           |                                    | Tra cứu O(log N) nhị phân & nội suy tuyến tính|
+> +───────────────────────────+────────────────────────────────────+─────────────────────────────────────────────+
+> | 4. Lượng mưa & Thời tiết  | Người dùng cấu hình trên UI hoặc   | • Enum RainLevel (Pydantic Schema):         |
+> |    (Rain Level)           | API thời tiết Open-Meteo.          | - none:   gamma = 0.0                       |
+> |                           |                                    | - light:  gamma = 0.5                       |
+> |                           |                                    | - medium: gamma = 1.0                       |
+> |                           |                                    | - heavy:  gamma = 2.0                       |
+> +───────────────────────────+────────────────────────────────────+─────────────────────────────────────────────+
+> | 5. Báo ngập cộng đồng     | Người dùng gửi tin qua Khung Chat  | • JSON Object (Pydantic FloodReport):       |
+> |    (Crowdsourced Reports) | (is_community_report = true).      | - location_name: Chuỗi (VD: Huỳnh Tấn Phát) |
+> |                           |                                    | - status: "dry" | "shallow" | "deep"        |
+> |                           |                                    | - water_depth_cm: Float (VD: 40.0cm)        |
+> +───────────────────────────+────────────────────────────────────+─────────────────────────────────────────────+
+> ```
+> ---
+>
+> # PHẦN 3: LIÊN KẾT CHẶT CHẼ: ABSTRACTION $\rightarrow$ PATTERN RECOGNITION $\rightarrow$ ALGORITHM DESIGN
+>
+> Đây là mạch tư duy tính toán (Computational Thinking) cốt lõi để ăn trọn điểm:
+=======
 > Nhớ lại bài giảng của Thầy về cách giao thức **TCP/IP dùng công thức EWMA (RFC 6298)** để tính thời gian trễ khứ hồi ước lượng (Estimated RTT):
+>>>>>>> 9439620faa42f97dd594542a8a35509a9606bb65
 >
 > $$
 > \text{EstimatedRTT}_t = (1 - \alpha) \cdot \text{EstimatedRTT}_{t-1} + \alpha \cdot \text{SampleRTT}_t
