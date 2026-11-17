@@ -40,6 +40,7 @@ if __name__ == "__main__":
 import streamlit as st
 
 from src.ai.llm_provider import SUPPORTED_MODELS
+from src.ai.conversation_context import ChatContext, ChatKind, understand_chat_turn
 from src.database.demo_scenarios import (
     SCENARIO_1_DRY_WEATHER,
     SCENARIO_2_HEAVY_RAIN,
@@ -56,6 +57,7 @@ from src.ui.charts import (
     build_ors_elevation_chart,
 )
 from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
+from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 from src.ui.liquid_glass_theme import (
     inject_liquid_glass_css,
     render_chat_history,
@@ -94,14 +96,14 @@ def get_orchestrator(cache_version: str = "2026-11-10-floodaware-stage3-v5") -> 
     return FloodPipelineOrchestrator()
 
 
-def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
+def _init_session_state() -> None:
     """Khởi tạo trạng thái mặc định cho toàn bộ 4 tab."""
     if "active_page" not in st.session_state:
         st.session_state["active_page"] = "PAGE_MAP"
     if "origin_input" not in st.session_state:
-        st.session_state["origin_input"] = "Lotte Mart Quận 7"
+        st.session_state["origin_input"] = ""
     if "dest_input" not in st.session_state:
-        st.session_state["dest_input"] = "ĐH Tôn Đức Thắng"
+        st.session_state["dest_input"] = ""
     if "vehicle_select" not in st.session_state:
         st.session_state["vehicle_select"] = "scooter"
     if "rain_select" not in st.session_state:
@@ -129,37 +131,24 @@ def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
         st.session_state["camera_reset_counter"] = 0
 
     if "last_trace" not in st.session_state:
-        init_intent = ExtractedIntent(
-            origin="Lotte Mart Quận 7",
-            destination="ĐH Tôn Đức Thắng",
-            vehicle_type=VehicleType.SCOOTER,
-            confidence=1.0,
-            extraction_source="form_direct",
-        )
-        initial_trace = orchestrator.run(
-            raw_query="Đi từ Lotte Mart Quận 7 đến ĐH Tôn Đức Thắng",
-            override_rain_level=None,
-            override_vehicle_type=VehicleType.SCOOTER,
-            force_fallback=False,
-            known_intent=init_intent,
-            out_map_path=None,
-        )
-        st.session_state["last_trace"] = initial_trace
+        st.session_state["last_trace"] = None
 
     if "chat_messages" not in st.session_state:
         st.session_state["chat_messages"] = [
             ChatMessage(
                 role="assistant",
-                content=(
-                    "Xin chào bạn! Mình là **Flood-Aware Route Assistant** — Trợ lý AI Tìm đường Tránh ngập 3D "
-                    "khu vực **Quận 7, Quận 8 & Nhà Bè**.\n\n"
-                    "Bạn có thể hỏi về tình hình thời tiết, tìm lộ trình tránh ngập hoặc gửi báo cáo điểm ngập thực tế nhé!"
-                ),
+                content="Xin chào! Mình có thể tìm đường, xem mưa hoặc giúp bạn báo ngập ở Quận 7, Quận 8 và Nhà Bè.",
                 timestamp=datetime.now().strftime("%H:%M"),
-                badge="Lời chào • Mẫu cố định",
                 branch_code="WELCOME",
             )
         ]
+    if "chat_context" not in st.session_state:
+        st.session_state["chat_context"] = ChatContext()
+    if "chat_memory_request_id" not in st.session_state:
+        st.session_state["chat_memory_request_id"] = 0
+        st.session_state["chat_memory_command"] = "read"
+        st.session_state["chat_memory_route"] = None
+        st.session_state["chat_memory_loaded"] = False
 
 
 def _format_relative_time_vn(raw_ts: Optional[str]) -> str:
@@ -293,8 +282,6 @@ def _run_route_search_from_form(
 def _handle_user_chat_submit(
     user_text: str,
     orchestrator: FloodPipelineOrchestrator,
-    override_rain: Optional[RainLevel],
-    override_vehicle: Optional[VehicleType],
     force_offline: bool,
 ) -> None:
     """Xử lý tin nhắn người dùng gửi vào khung Trợ lý AI."""
@@ -311,24 +298,43 @@ def _handle_user_chat_submit(
     groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
     is_offline = force_offline or (active_model == "offline")
 
-    assistant_msg, new_trace = process_user_chat_turn(
-        raw_query=cleaned,
-        orchestrator=orchestrator,
-        override_rain=override_rain,
-        override_vehicle=override_vehicle,
-        force_fallback=is_offline,
-        model_choice=active_model,
-        groq_api_key=groq_k,
-    )
+    with st.spinner("Đang xử lý câu hỏi..."):
+        understood = understand_chat_turn(
+            cleaned,
+            st.session_state.get("chat_context", ChatContext()),
+            force_fallback=is_offline,
+            model_choice=active_model,
+            groq_api_key=groq_k,
+        )
+        assistant_msg, new_trace = process_user_chat_turn(
+            raw_query=cleaned,
+            orchestrator=orchestrator,
+            force_fallback=is_offline,
+            model_choice=active_model,
+            groq_api_key=groq_k,
+            understanding=understood,
+        )
+    st.session_state["chat_context"] = understood.context
+    if understood.source == "rule_based_fallback" and understood.kind not in (ChatKind.HELP, ChatKind.SOCIAL):
+        assistant_msg.content += "\nĐang dùng chế độ dự phòng."
     st.session_state["chat_messages"].append(assistant_msg)
     if new_trace is not None:
         st.session_state["last_trace"] = new_trace
+        if new_trace.decision.branch.value == "clarify":
+            from dataclasses import replace
+            st.session_state["chat_context"] = replace(understood.context, pending=True)
         if new_trace.intent.origin:
             st.session_state["origin_input"] = new_trace.intent.origin
             st.session_state.pop("ui_origin_field", None)
         if new_trace.intent.destination:
             st.session_state["dest_input"] = new_trace.intent.destination
             st.session_state.pop("ui_dest_field", None)
+        if understood.kind == ChatKind.ROUTE and new_trace.computation is not None:
+            saved = route_to_store(st.session_state["chat_context"])
+            if saved is not None:
+                st.session_state["chat_memory_request_id"] += 1
+                st.session_state["chat_memory_command"] = "save"
+                st.session_state["chat_memory_route"] = saved
 
 
 def _render_address_autocomplete_suggestions(
@@ -486,10 +492,6 @@ def _render_page_map(
                 key="ui_rain_segmented",
             )
             st.session_state["rain_select"] = selected_rain_key
-            current_rain_enum = rain_options[selected_rain_key][1] or (
-                getattr(st.session_state.get("last_trace"), "intent", None).rain_level
-                if st.session_state.get("last_trace") else RainLevel.MEDIUM
-            )
 
             # Thanh trượt "Chấp nhận đi vòng tối đa: X%"
             max_detour_val = st.slider(
@@ -539,7 +541,6 @@ def _render_page_map(
                         st.session_state["rain_select"] = "none"
                         st.session_state["rain_preset_pending"] = "none"
                         st.session_state["vehicle_select"] = "scooter"
-                        current_rain_enum = SCENARIO_1_DRY_WEATHER.rain_level
                         current_vehicle_enum = SCENARIO_1_DRY_WEATHER.vehicle_type
                         preset_tide_level = SCENARIO_1_DRY_WEATHER.tide_hon_dau_m
                         preset_dep_time = SCENARIO_1_DRY_WEATHER.departure_time
@@ -551,7 +552,6 @@ def _render_page_map(
                         st.session_state["rain_select"] = "heavy"
                         st.session_state["rain_preset_pending"] = "heavy"
                         st.session_state["vehicle_select"] = "scooter"
-                        current_rain_enum = SCENARIO_2_HEAVY_RAIN.rain_level
                         current_vehicle_enum = SCENARIO_2_HEAVY_RAIN.vehicle_type
                         preset_tide_level = SCENARIO_2_HEAVY_RAIN.tide_hon_dau_m
                         preset_dep_time = SCENARIO_2_HEAVY_RAIN.departure_time
@@ -563,7 +563,6 @@ def _render_page_map(
                         st.session_state["rain_select"] = "heavy"
                         st.session_state["rain_preset_pending"] = "heavy"
                         st.session_state["vehicle_select"] = "scooter"
-                        current_rain_enum = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.rain_level
                         current_vehicle_enum = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.vehicle_type
                         preset_tide_level = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.tide_hon_dau_m
                         preset_dep_time = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.departure_time
@@ -793,43 +792,34 @@ def _render_page_map(
 # =============================================================================
 def _render_page_ai_and_crowdsourcing(
     orchestrator: FloodPipelineOrchestrator,
-    current_rain_enum: RainLevel,
-    current_vehicle_enum: VehicleType,
 ) -> None:
     col_chat, col_crowd = st.columns([1.35, 1.05], gap="medium")
 
     with col_chat:
         with st.container(border=True):
+            snapshot = browser_route_memory(
+                st.session_state["chat_memory_request_id"],
+                st.session_state["chat_memory_command"],
+                st.session_state["chat_memory_route"],
+            )
+            if snapshot and snapshot.get("request_id") == st.session_state["chat_memory_request_id"]:
+                if not st.session_state["chat_memory_loaded"]:
+                    restored = parse_saved_route(snapshot.get("route"))
+                    if restored is not None and not route_to_store(st.session_state["chat_context"]):
+                        st.session_state["chat_context"] = restored
+                    st.session_state["chat_memory_loaded"] = True
+                if st.session_state["chat_memory_command"] != "read":
+                    st.session_state["chat_memory_command"] = "read"
+                    st.session_state["chat_memory_route"] = None
+                    st.session_state["chat_memory_request_id"] += 1
             active_m = st.session_state.get("ai_model_choice", "auto")
-            tag_display_map = {
-                "auto": "🔄 Auto-Cascade",
-                "qwen/qwen3.8-27b": "⚡ Groq Qwen 3.8",
-                "openai/gpt-oss-120b": "⚡ Groq GPT-OSS 120B",
-                "llama-3.3-70b-versatile": "⚡ Groq Llama 3.3",
-                "gemini-3.5-flash-lite": "✦ Gemini 3.5 Flash Lite",
-                "gemini-flash-lite-latest": "✦ Gemini Flash Lite",
-                "gemini-3.8-flash": "✦ Gemini 3.8 Flash",
-                "gemini-3.5-flash": "✦ Gemini 3.5 Flash",
-                "offline": "🛡️ Offline Fallback",
-            }
-            selected_model_txt = tag_display_map.get(active_m, active_m)
-            latest_assistant = next(
-                (message for message in reversed(st.session_state["chat_messages"])
-                 if message.role == "assistant"), None,
-            )
-            active_tag_txt = (
-                latest_assistant.badge if latest_assistant and latest_assistant.badge
-                else "Chưa có phản hồi"
-            )
-
             st.markdown(
-                f"""
+                """
                 <div class="ai-panel-header">
                     <div class="ai-title-left">
                         <span class="ai-icon-badge">💬</span>
                         <span>Trợ lý AI Hội thoại Đa Lượt</span>
                     </div>
-                    <span class="ai-model-tag" title="Đã chọn: {html.escape(selected_model_txt)}">{html.escape(active_tag_txt)}</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -850,38 +840,48 @@ def _render_page_ai_and_crowdsourcing(
                     st.rerun()
 
                 st.caption(
-                    "Người dùng không cần nhập API key. Nhóm cấu hình Groq/Gemini trên máy chủ; "
-                    "nếu chưa có, trợ lý dùng quy tắc và mẫu cố định."
+                    "AI được cấu hình trên máy chủ. Khi không kết nối được, trợ lý dùng chế độ dự phòng."
                 )
 
                 force_offline_val = st.checkbox(
-                    "Chế độ Offline Fallback (Sử dụng Regex + Template tốc độ 0ms)",
+                    "Dùng chế độ offline",
                     value=st.session_state.get("force_offline_mode", False),
                 )
                 st.session_state["force_offline_mode"] = force_offline_val
 
-            # Khung chat cao ≥ 70vh kèm chỉ báo 3 chấm nhấp nháy
+                remembered = route_to_store(st.session_state["chat_context"])
+                if remembered is not None:
+                    st.caption(
+                        f"Tuyến gần nhất trên trình duyệt này (tối đa 7 ngày): "
+                        f"{remembered['origin']} → {remembered['destination']}."
+                    )
+                if st.button("Xóa tuyến đã nhớ", key="clear_chat_route_memory"):
+                    st.session_state["chat_context"] = ChatContext()
+                    st.session_state["chat_memory_loaded"] = True
+                    st.session_state["chat_memory_request_id"] += 1
+                    st.session_state["chat_memory_command"] = "clear"
+                    st.session_state["chat_memory_route"] = None
+                    st.rerun()
+
+            # Khung chat cao ≥ 70vh.
             render_chat_history(
                 st.session_state["chat_messages"],
                 tall_mode=True,
-                show_typing_indicator=True,
+                show_typing_indicator=False,
             )
 
             # Gợi ý nhanh đồng bộ kích thước, không lệch dòng
             qa1, qa2, qa3 = st.columns(3, vertical_alignment="center")
             quick_chat_prompt: Optional[str] = None
             with qa1:
-                if st.button("👋 Hôm nay thế nào?", use_container_width=True):
-                    quick_chat_prompt = "Xin chào, hôm nay tình hình thời tiết và ngập ở Quận 7 thế nào?"
+                if st.button("🧭 Tìm đường", use_container_width=True):
+                    quick_chat_prompt = "Mình đi từ Cầu Kênh Tẻ đến RMIT, đường nào ít ngập?"
             with qa2:
-                if st.button("🛵 Vision đi Lotte ➔ TĐT", use_container_width=True):
-                    quick_chat_prompt = (
-                        "Mưa lớn ngập nặng rồi, mình đi xe tay ga Vision từ Lotte Mart Quận 7 "
-                        "về ĐH Tôn Đức Thắng thì đi ngả nào không bị chết máy?"
-                    )
+                if st.button("🌦️ Kiểm tra mưa", use_container_width=True):
+                    quick_chat_prompt = "Quận 7 hiện có mưa không?"
             with qa3:
-                if st.button("⚠️ Báo ngập Huỳnh Tấn Phát", use_container_width=True):
-                    quick_chat_prompt = "Báo ngập: đường Huỳnh Tấn Phát đang ngập sâu 45cm chết máy!"
+                if st.button("📍 Cách báo ngập", use_container_width=True):
+                    quick_chat_prompt = "Mình muốn báo một chỗ đang ngập, cần cung cấp gì?"
 
             chat_text = st.chat_input("Hỏi thời tiết Quận 7/8/Nhà Bè, tìm đường hoặc báo ngập...")
 
@@ -889,8 +889,6 @@ def _render_page_ai_and_crowdsourcing(
             _handle_user_chat_submit(
                 user_text=quick_chat_prompt or chat_text,
                 orchestrator=orchestrator,
-                override_rain=(None if st.session_state["rain_select"] == "auto" else current_rain_enum),
-                override_vehicle=current_vehicle_enum,
                 force_offline=st.session_state.get("force_offline_mode", False),
             )
             st.rerun()
@@ -1498,7 +1496,7 @@ def main() -> None:
 
     inject_liquid_glass_css()
     orchestrator = get_orchestrator()
-    _init_session_state(orchestrator)
+    _init_session_state()
 
     rain_options = {
         "auto": ("📡 Tự động", None),
@@ -1549,8 +1547,6 @@ def main() -> None:
     elif selected_page == "PAGE_AI_REPORT":
         _render_page_ai_and_crowdsourcing(
             orchestrator=orchestrator,
-            current_rain_enum=current_rain_enum,
-            current_vehicle_enum=current_vehicle_enum,
         )
     elif selected_page == "PAGE_HYDROLOGY":
         _render_page_hydrology_and_terrain(
