@@ -1,0 +1,138 @@
+"""Chat presentation keeps verified facts while removing internal labels."""
+
+from contextlib import nullcontext
+from datetime import datetime
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from src.ai.conversation_context import ChatContext, ChatKind, ChatTurnResult
+from src.ai.area_status import AREA_REFERENCES, render_area_status
+from src.database.open_meteo_rain import RainSnapshot
+from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch, RouteStatus, VehicleType
+from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
+from src.ui.liquid_glass_theme import render_chat_history
+
+
+def test_route_chat_warns_once_and_keeps_full_details() -> None:
+    """The short answer must preserve the route tradeoff and detailed original output."""
+    intent = ExtractedIntent(origin="Cầu Kênh Tẻ", destination="RMIT", vehicle_type=VehicleType.CAR)
+    computation = SimpleNamespace(
+        route_status=RouteStatus.REFERENCE_ONLY,
+        shortest_path=SimpleNamespace(total_length_m=850.0, average_risk_score=0.8),
+        flood_aware_path=SimpleNamespace(total_length_m=3500.0, average_risk_score=0.1),
+        distance_overhead_m=2650.0,
+    )
+    trace = SimpleNamespace(
+        intent=intent,
+        decision=SimpleNamespace(branch=RouteBranch.WARN),
+        computation=computation,
+        final_response=SimpleNamespace(natural_language_answer="Chi tiết đầy đủ đã kiểm chứng"),
+        rain_context={"source": "user"},
+    )
+    seen: list[dict[str, object]] = []
+    orchestrator = SimpleNamespace(run=lambda **kwargs: seen.append(kwargs) or trace)
+    understood = ChatTurnResult(ChatKind.ROUTE, ChatContext(), intent=intent, source="llm",
+                                explicit_rain=RainLevel.HEAVY)
+    message, result = process_user_chat_turn(
+        "Từ Cầu Kênh Tẻ đến RMIT đi ô tô, mưa to", orchestrator,
+        override_vehicle=VehicleType.SCOOTER, understanding=understood,
+    )
+    assert result is trace
+    assert seen[0]["known_intent"] is intent
+    assert seen[0]["override_vehicle_type"] is None
+    assert seen[0]["override_rain_level"] is RainLevel.HEAVY
+    assert message.content.count("Chỉ để tham khảo") == 1
+    assert "850 m" in message.content and "3500 m" in message.content
+    assert message.details == "Chi tiết đầy đủ đã kiểm chứng"
+    assert message.route_summary is None
+
+
+def test_help_prompt_does_not_touch_database_or_pipeline() -> None:
+    """Asking how to report is guidance, never a fabricated report."""
+    orchestrator = SimpleNamespace(run=lambda **_: pytest.fail("pipeline must not run"))
+    understood = ChatTurnResult(ChatKind.HELP, ChatContext(), source="rule_based_fallback")
+    message, trace = process_user_chat_turn(
+        "Mình muốn báo một chỗ đang ngập, cần cung cấp gì?", orchestrator,
+        understanding=understood,
+    )
+    assert trace is None and message.branch_code == "HELP"
+    assert "chỉ ghi báo cáo" in message.content.lower()
+
+
+def test_chat_html_hides_badge_and_keeps_expandable_details(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Internal metadata is not displayed as a bubble label or repeated risk pill."""
+    rendered: list[str] = []
+    monkeypatch.setattr("src.ui.liquid_glass_theme.st.markdown",
+                        lambda body, **kwargs: rendered.append(body))
+    render_chat_history([
+        ChatMessage(role="assistant", content="Tuyến chỉ để tham khảo.", timestamp="12:00",
+                    badge="WARN • Ý định: AI • Trả lời: mẫu cố định",
+                    route_summary="Cảnh báo lặp lại", details="Số liệu 850 m"),
+    ], show_typing_indicator=False)
+    markup = rendered[0]
+    assert "Ý định: AI" not in markup and "Mẫu cố định" not in markup
+    assert "Cảnh báo lặp lại" not in markup and "AI trực tuyến" not in markup
+    assert "<details" in markup and "Số liệu 850 m" in markup
+
+
+def test_app_chat_submit_does_not_use_form_vehicle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Chat integration passes semantic intent without the selected form vehicle."""
+    import app
+
+    state = {
+        "chat_messages": [], "chat_context": ChatContext(),
+        "ai_model_choice": "offline", "chat_memory_request_id": 0,
+    }
+    monkeypatch.setattr(app, "st", SimpleNamespace(session_state=state, spinner=lambda _: nullcontext()))
+    monkeypatch.setattr(app, "understand_chat_turn", lambda *args, **kwargs: ChatTurnResult(
+        ChatKind.HELP, ChatContext(), source="rule_based_fallback"))
+    received: list[dict[str, object]] = []
+
+    def fake_chat(**kwargs: object) -> tuple[ChatMessage, None]:
+        received.append(kwargs)
+        return ChatMessage(role="assistant", content="Hướng dẫn", timestamp="12:00"), None
+
+    monkeypatch.setattr(app, "process_user_chat_turn", fake_chat)
+    app._handle_user_chat_submit("Cách báo ngập?", SimpleNamespace(), True)
+    assert received[0].get("override_vehicle") is None
+    assert "understanding" in received[0]
+
+
+def test_initial_screen_has_no_computed_demo_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Restoring a browser route must not compute a route on page load."""
+    import app
+
+    state: dict[str, object] = {}
+    monkeypatch.setattr(app, "st", SimpleNamespace(session_state=state))
+    app._init_session_state()
+    assert state["last_trace"] is None
+    assert state["origin_input"] == state["dest_input"] == ""
+
+
+def test_compact_weather_uses_one_point_time_and_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The short weather answer has verified measurements without retrieval chatter."""
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    zone = ZoneInfo("Asia/Ho_Chi_Minh")
+    snapshot = RainSnapshot(
+        kind="current", mm_per_hour=1.2, rain_level=RainLevel.LIGHT,
+        latitude=10.740447, longitude=106.700887,
+        valid_at=datetime(2026, 11, 17, 11, 45, tzinfo=zone),
+        fetched_at=datetime(2026, 11, 17, 11, 57, tzinfo=zone),
+    )
+    service = SimpleNamespace(fetch=lambda *args, **kwargs: snapshot)
+    answer, _ = render_area_status(AREA_REFERENCES["quan 7"], offline=False,
+                                   rain_service=service, compact=True)
+    assert "1.2 mm/giờ" in answer and "11:45" in answer
+    assert "Nguồn: Open-Meteo" in answer
+    assert "chưa xác nhận ngập mặt đường" in answer
+    assert "truy xuất" not in answer
+
+
+def test_compact_weather_offline_is_clear_without_live_claim() -> None:
+    """Offline weather must not claim that the current rain is known."""
+    answer, _ = render_area_status(AREA_REFERENCES["quan 7"], offline=True, compact=True)
+    assert "Chưa có dữ liệu mưa hiện tại" in answer
+    assert "Chế độ dự phòng" in answer
+    assert "Nguồn: Open-Meteo" not in answer

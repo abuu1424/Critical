@@ -93,17 +93,14 @@ def fetch_rain_snapshot_resilient(
             "stale" in msg or "outside forecast" in msg
         ):
             raise
-        resp = requests.get(
-            API_URL,
-            params={
-                "latitude": latitude,
-                "longitude": longitude,
-                "current": "rain",
-                "timezone": "Asia/Ho_Chi_Minh",
-                "timeformat": "unixtime",
-            },
-            timeout=3.0,
-        )
+        params: dict[str, str | float] = {
+            "latitude": latitude,
+            "longitude": longitude,
+            "current": "rain",
+            "timezone": "Asia/Ho_Chi_Minh",
+            "timeformat": "unixtime",
+        }
+        resp = requests.get(API_URL, params=params, timeout=3.0)
         resp.raise_for_status()
         payload = resp.json()
         current_ts = ((payload or {}).get("current") or {}).get("time")
@@ -121,10 +118,17 @@ def render_area_status(
     user_query: Optional[str] = None,
     model_choice: str = "auto",
     groq_api_key: Optional[str] = None,
+    compact: bool = False,
 ) -> tuple[str, str]:
     """Fetch weather first, then let AI choose wording; facts always come from evidence."""
     flood_note = _NO_VERIFIED_FLOOD.format(area=reference.area)
     if offline or os.getenv("RAIN_LIVE_ENABLED", "1") != "1":
+        if compact:
+            return (
+                f"Chưa có dữ liệu mưa hiện tại tại {reference.point} ({reference.area}). "
+                "Chế độ dự phòng; tình trạng ngập đường chưa được xác minh.",
+                "AREA_STATUS • Offline",
+            )
         return (
             f"Chế độ offline: chưa có dữ liệu mưa hiện tại tại {reference.point} ({reference.area}). "
             + flood_note,
@@ -136,6 +140,12 @@ def render_area_status(
             service, reference.latitude, reference.longitude
         )
     except Exception:
+        if compact:
+            return (
+                f"Chưa lấy được dữ liệu mưa hiện tại tại {reference.point} ({reference.area}). "
+                "Tình trạng ngập đường chưa được xác minh.",
+                "AREA_STATUS • Nguồn mưa lỗi",
+            )
         return (
             f"Không lấy được ước tính mưa hiện tại tại {reference.point} ({reference.area}). "
             "Chưa có dữ liệu thời tiết hiện tại để trả lời câu hỏi này. " + flood_note,
@@ -181,6 +191,13 @@ def render_area_status(
         state_desc = "🌦️ Mưa vừa"
     else:
         state_desc = "🌧️ Mưa lớn"
+    if compact:
+        return (
+            f"{reference.area}: {state_desc} tại {reference.point}, "
+            f"{snapshot.mm_per_hour:.1f} mm/giờ lúc {when}. Nguồn: Open-Meteo. "
+            "Đây là ước tính tại một điểm, chưa xác nhận ngập mặt đường.",
+            "AREA_STATUS • Open-Meteo",
+        )
     return (
         intro + f"Open-Meteo ước tính mưa {snapshot.mm_per_hour:.1f} mm/giờ ({state_desc}) gần {reference.point} "
         f"({reference.area}) lúc {when}; truy xuất {fetched} (giờ Việt Nam). "

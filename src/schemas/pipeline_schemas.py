@@ -300,17 +300,40 @@ class RouteStatus(str, Enum):
     UNVERIFIED = "unverified"
 
 
+class RoutingStatus(str, Enum):
+    """Trang thai hieu chinh do dai cua tuyen duong."""
+
+    OPTIMAL_WITHIN_BOUND = "OPTIMAL_WITHIN_BOUND"
+    CALIBRATED_WITHIN_BOUND = "CALIBRATED_WITHIN_BOUND"
+    SAFETY_PRIORITIZED_OVER_BOUND = "SAFETY_PRIORITIZED_OVER_BOUND"
+
+
 class ComputationResult(BaseModel):
     """Ket qua tinh toan va so sanh 2 tuyen duong."""
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
     route_status: RouteStatus = RouteStatus.UNVERIFIED
+    routing_status: RoutingStatus | None = None
     shortest_path: PathSegmentProfile
     flood_aware_path: PathSegmentProfile
     distance_overhead_m: float
     distance_overhead_percent: float
     risk_reduction_percent: float
     data_provenance_summary: Dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def derive_routing_status(cls, data: Any) -> Any:
+        """Read a known calibration status from legacy provenance when omitted."""
+        if not isinstance(data, dict) or "routing_status" in data:
+            return data
+        provenance = data.get("data_provenance_summary")
+        if not isinstance(provenance, dict):
+            return data
+        calibration_status = provenance.get("calibration_status")
+        if not isinstance(calibration_status, str) or calibration_status not in RoutingStatus._value2member_map_:
+            return data
+        return {**data, "routing_status": calibration_status}
 
 
 class VerificationResult(BaseModel):

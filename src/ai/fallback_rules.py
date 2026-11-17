@@ -404,7 +404,7 @@ class StaticFallbackExtractor:
                     r"\s+\b(?:thì\s+đi|thì\s+chọn|đi\s+ngả\s+nào|đi\s+đường\s+nào|chọn\s+lộ\s+trình|lộ\s+trình\s+nào|"
                     r"tránh\s+đoạn|tránh\s+ngập|đỡ\s+ngập|không\s+bị\s+chết\s+máy|có\s+ngập\s+không|"
                     r"có\s+an\s+toàn\s+không|bằng\s+xe|trời\s+mưa|mưa\s+nhỏ|mưa\s+vừa|mưa\s+to|mưa\s+lớn|"
-                    r"khô\s+ráo|đi\s+(?:ô\s*tô|o\s*to|xe|bộ)|bây\s+giờ|giúp\s+mình|giúp\s+tôi|nhé|vậy|ạ)\b.*$",
+                    r"khô\s+ráo|đi\s+(?:ô\s*tô|o\s*to|xe|bộ|wave|vision|[47]\s+chỗ|lead|vespa|air\s*blade|sirius|winner|exciter|future)|bây\s+giờ|giúp\s+mình|giúp\s+tôi|nhé|vậy|ạ)\b.*$",
                     "",
                     raw_dest,
                     flags=re.IGNORECASE,
@@ -425,8 +425,16 @@ class StaticFallbackExtractor:
                     cleaned_origin,
                     flags=re.IGNORECASE,
                 ).strip()
-                if re.match(r"^(?:tôi|mình|em|anh|chị|bạn|cho\s+tôi|đi\s+xe|lái\s+xe|muốn\s+đi)\b", cleaned_origin, re.IGNORECASE):
+                if re.fullmatch(
+                    r"(?:đi|di|chỉ\s+đường|chi\s+duong|tìm\s+đường|tim\s+duong)",
+                    cleaned_origin,
+                    re.IGNORECASE,
+                ) or re.match(r"^(?:tôi|mình|em|anh|chị|bạn|cho\s+tôi|đi\s+xe|lái\s+xe|muốn\s+đi)\b", cleaned_origin, re.IGNORECASE):
                     cleaned_origin = ""
+
+                # Từ nghi vấn không phải địa điểm, kể cả khi khớp mẫu 'từ A đi B'.
+                if cleaned_dest.lower() in {"đâu", "đâu vậy", "đâu nhỉ", "nào", "đường nào"}:
+                    cleaned_dest = ""
 
                 if cleaned_origin and len(cleaned_origin) >= 2:
                     origin = cleaned_origin

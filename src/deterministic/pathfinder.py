@@ -65,6 +65,7 @@ class RoutingEngineConfig:
     road_camber_delta_h_m: float = DEFAULT_ROAD_CAMBER_DELTA_H_M
 
 
+# // Pattern A3: Tide + Rain — Kết hợp lượng mưa, đỉnh triều (> 1.35m) và độ dốc ngang mặt đường
 def compute_comprehensive_flood_risk(
     sink_depth_m: float,
     topographic_risk_score: float,
@@ -193,6 +194,7 @@ def compute_comprehensive_flood_risk(
     }
 
 
+# // Pattern A1: Shortest-path trap — Hàm cộng chi phí phạt rủi ro ngập beta * R(s)
 def compute_flood_penalty_weight(
     length_m: float,
     risk_score: float,
@@ -201,7 +203,8 @@ def compute_flood_penalty_weight(
     vehicle_factor: float = 1.0,
 ) -> float:
     """
-    [Nhiệm vụ Thứ Sáu] Hàm tính trọng số phạt ngập cho một đoạn đường e:
+    [Nhiệm vụ Thứ Sáu | Pattern A1: Shortest-path trap]
+    Hàm tính trọng số phạt ngập cho một đoạn đường e:
         W_e = L_e * (1 + gamma_rain * min(4.0, beta * R_e) * vehicle_factor)
     Ở điều kiện chuẩn (gamma_rain = 1.0, vehicle_factor = 1.0):
         W_e = L_e * (1 + min(4.0, beta * R_e))
@@ -228,9 +231,13 @@ class FloodAwarePathfinder:
         RainLevel.HEAVY: 2.0,
     }
 
+    # // Pattern A1: Shortest-path trap — Hệ số phạt rủi ro ngập tối ưu Pareto beta = 4.5
     DEFAULT_BETA_PENALTY: float = 4.5
+    # // Pattern B1: Detour tolerance — Ngưỡng khống chế độ đi vòng tối đa <= 50% (0.50)
     MAX_DETOUR_OVERHEAD_RATIO: float = 0.50
     TARGET_ROUTING_SLA_MS: float = 50.0
+    # Lưới 7x4 = 28 tổ hợp (trừ 1 tổ hợp gốc (4.5, 1.0) còn đúng 27 lần chạy thử lại Recalibration)
+    MAX_RECALIBRATION_TRIALS: int = 27
     BETA_CALIBRATION_CANDIDATES: Tuple[float, ...] = (4.5, 3.5, 2.5, 1.8, 1.2, 0.8, 0.5)
     GAMMA_SCALE_CANDIDATES: Tuple[float, ...] = (1.0, 0.75, 0.5, 0.3)
 
@@ -284,6 +291,7 @@ class FloodAwarePathfinder:
             raise FileNotFoundError(f"Không tìm thấy file đồ thị: {graph_path}")
 
         if enable_edge_splitting:
+            # // Pattern A2: Local sink — Thuật toán cắt cạnh 50-100m trong edge_splitter.py
             splitter = EdgeSplitter(max_length_m=100.0, target_sub_length_m=75.0)
             self.graph = splitter.subdivide_graph(self.graph)
 
@@ -584,6 +592,7 @@ class FloodAwarePathfinder:
 
         return str(nearest_node)
 
+    # // Pattern B2: Noisy reports — Hàm làm mượt EWMA alpha = 0.35 lọc nhiễu báo cáo cộng đồng
     def apply_community_feedback_to_graph(
         self,
         location_or_road_name: str,
@@ -592,8 +601,9 @@ class FloodAwarePathfinder:
         alpha_ewma: float = 0.35,
     ) -> int:
         """
+        [Pattern B2: Noisy reports]
         Cập nhật trực tiếp phản hồi cộng đồng vào đồ thị trong bộ nhớ theo công thức làm mượt EWMA:
-            h_new(e) = (1 - alpha) * h_old(e) + alpha * h_reported
+            h_new(e) = (1 - alpha) * h_old(e) + alpha * h_reported   (với alpha = 0.35)
         Trả về số phân đoạn đường đã được cập nhật trọng số rủi ro.
         """
         target_norm = strip_vietnamese_accents(location_or_road_name or "")
@@ -629,6 +639,7 @@ class FloodAwarePathfinder:
 
         return updated_count
 
+    # // Pattern A3: Tide + Rain — Hàm tính độ sâu ngập kết hợp đỉnh triều > 1.35m và lượng mưa
     def estimate_edge_water_depth_m(
         self,
         edge_data: dict,
@@ -636,9 +647,10 @@ class FloodAwarePathfinder:
         tide_level: Optional[float] = None,
     ) -> float:
         """
-        [Nhiệm vụ Thứ Hai - Tuần 2] Ước lượng độ sâu cột nước ngập thực tế (mét) trên đoạn đường:
+        [Nhiệm vụ Thứ Hai - Tuần 2 | Pattern A3: Tide + Rain]
+        Ước lượng độ sâu cột nước ngập thực tế (mét) trên đoạn đường:
         - Nếu cạnh có sẵn số đo 'water_depth_m' thực tế thì ưu tiên sử dụng.
-        - Ngược lại, tính từ độ trũng lòng chảo (sink_depth_m), hệ số mưa (gamma) và triều cường (tide_level).
+        - Ngược lại, tính từ độ trũng lòng chảo (sink_depth_m), hệ số mưa (gamma) và đỉnh triều (> 1.35m).
         """
         gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
         if gamma <= 0.0 and (tide_level is None or tide_level < 1.40) and "water_depth_m" not in edge_data:
@@ -677,30 +689,44 @@ class FloodAwarePathfinder:
         """
         [Nhiệm vụ Thứ Hai - Tuần 2] Tạo đồ thị con (Read-only Subgraph View, O(1) bộ nhớ)
         đã tỉa bỏ toàn bộ các đoạn đường có mực nước vượt ngưỡng phương tiện.
+        Sử dụng bộ nhớ đệm passable_cache theo truy vấn để khi vòng lặp Recalibration
+        chạy 27 lần liên tiếp, mỗi cạnh chỉ cần kiểm tra ngưỡng ngập đúng 1 lần duy nhất.
         """
         is_multi = self.graph.is_multigraph()
+        passable_cache: Dict[Any, bool] = {}
 
         if is_multi:
             def filter_multi_edge(u, v, key):
-                edge_data = self.graph[u][v][key]
-                return self.is_edge_passable_for_vehicle(
-                    edge_data=edge_data,
-                    rain_level=rain_level,
-                    vehicle_type=vehicle_type,
-                    tide_level=tide_level,
-                )
+                cache_key = (u, v, key)
+                res = passable_cache.get(cache_key)
+                if res is None:
+                    edge_data = self.graph[u][v][key]
+                    res = self.is_edge_passable_for_vehicle(
+                        edge_data=edge_data,
+                        rain_level=rain_level,
+                        vehicle_type=vehicle_type,
+                        tide_level=tide_level,
+                    )
+                    passable_cache[cache_key] = res
+                return res
             return nx.subgraph_view(self.graph, filter_edge=filter_multi_edge)
         else:
             def filter_single_edge(u, v):
-                edge_data = self.graph[u][v]
-                return self.is_edge_passable_for_vehicle(
-                    edge_data=edge_data,
-                    rain_level=rain_level,
-                    vehicle_type=vehicle_type,
-                    tide_level=tide_level,
-                )
+                cache_key = (u, v)
+                res = passable_cache.get(cache_key)
+                if res is None:
+                    edge_data = self.graph[u][v]
+                    res = self.is_edge_passable_for_vehicle(
+                        edge_data=edge_data,
+                        rain_level=rain_level,
+                        vehicle_type=vehicle_type,
+                        tide_level=tide_level,
+                    )
+                    passable_cache[cache_key] = res
+                return res
             return nx.subgraph_view(self.graph, filter_edge=filter_single_edge)
 
+    # // Pattern A1: Shortest-path trap — Phạt rủi ro beta * R(s) để tránh bẫy đường ngắn nhất bị ngập
     def _compute_edge_weight(
         self,
         edge_data: dict,
@@ -711,6 +737,7 @@ class FloodAwarePathfinder:
         gamma_scale: float = 1.0,
     ) -> float:
         """
+        [Pattern A1: Shortest-path trap]
         Công thức tính trọng số cạnh vật lý đa biến:
           W_safe(e) = L_e * (1 + gamma_rain * min(4.0, beta * R_e) * vehicle_factor)
         Trong đó penalty kết hợp:
@@ -775,6 +802,7 @@ class FloodAwarePathfinder:
         avg_risk = weighted_risk / total_len if total_len > 0 else 0.0
         return (total_len, avg_risk)
 
+    # // Pattern B1: Detour tolerance — Ngưỡng khống chế độ đi vòng <= 50% & Vòng lặp Recalibration 27 cặp (beta, gamma)
     def calibrate_beta_and_gamma(
         self,
         start_node: str,
@@ -788,9 +816,16 @@ class FloodAwarePathfinder:
         max_detour_ratio: float = MAX_DETOUR_OVERHEAD_RATIO,
     ) -> Tuple[List[str], float, float, str]:
         """
-        [Nhiệm vụ Thứ Tư - Tuần 2] Tinh chỉnh tham số phạt beta và hệ số mưa gamma_rain
-        để lộ trình an toàn P_safe giảm thiểu rủi ro ngập nhưng không bị vòng quá 30% - 50%
-        độ dài so với lộ trình ngắn nhất P_short (tức L(P_safe) <= (1 + max_detour_ratio) * L(P_short)).
+        [Nhiệm vụ Thứ Tư - Tuần 2 | Pattern B1: Detour tolerance]
+        Tinh chỉnh tham số phạt beta (từ 4.5 về 0.5) và hệ số mưa gamma_rain (từ 1.0 về 0.3)
+        qua tối đa 27 cặp ứng viên Recalibration (7x4 - 1 = 27) để lộ trình an toàn P_safe
+        giảm thiểu rủi ro ngập nhưng không bị vòng quá ngưỡng 50% so với P_short
+        (tức L(P_safe) <= (1 + max_detour_ratio) * L(P_short)).
+
+        Chuẩn hóa 3 trạng thái đầu ra (Slide 33):
+          1. OPTIMAL_WITHIN_BOUND:         Detour <= 50% ngay ở bộ tham số gốc (beta=4.5, gamma=1.0).
+          2. CALIBRATED_WITHIN_BOUND:      Tìm được nghiệm Pareto mới có Detour <= 50% sau khi quét 27 cặp (beta, gamma).
+          3. SAFETY_PRIORITIZED_OVER_BOUND: Mọi đường tránh ngập đều > 50% -> Ưu tiên giữ tuyến an toàn nhất (Safety First).
 
         Trả về: (best_node_ids, applied_beta, applied_gamma_rain, calibration_status)
         """
@@ -799,31 +834,65 @@ class FloodAwarePathfinder:
         if tide_level and tide_level >= 1.40:
             base_gamma = max(base_gamma, 0.5)
 
+        # Tiền tính toán hệ số tĩnh của từng cạnh (L_e, R_e, static_factor) một lần duy nhất
+        # để toàn bộ 27 lần quét (beta, gamma) của Dijkstra 2-pass chạy trong < 5ms.
+        is_multi = self.graph.is_multigraph()
+        safe_clearance_m = max(0.10, vehicle_type.safe_clearance_m)
+        edge_fast_factors: Dict[Tuple[Any, Any], Tuple[float, float, float]] = {}
+
+        def _extract_edge_static_tuple(attr: dict) -> Tuple[float, float, float]:
+            length_val = float(attr.get("length_m", attr.get("length", 100.0)))
+            risk_val = float(attr.get("risk_score", 0.0))
+            if risk_val <= 0.0 or (
+                base_gamma <= 0.0 and (tide_level is None or tide_level < 1.40) and "water_depth_m" not in attr
+            ):
+                return (length_val, 0.0, 0.0)
+            est_depth_m = self.estimate_edge_water_depth_m(
+                edge_data=attr,
+                rain_level=rain_level,
+                tide_level=tide_level,
+            )
+            depth_ratio = est_depth_m / safe_clearance_m
+            if est_depth_m > safe_clearance_m:
+                over_ratio = depth_ratio - 1.0
+                v_factor = 1.0 + min(2.0, over_ratio * 0.5)
+                c_scale = 1.0
+            else:
+                v_factor = 1.0
+                if safe_clearance_m > 0.15:
+                    c_scale = min(1.0, (0.15 / safe_clearance_m) * (0.4 + 0.6 * depth_ratio))
+                else:
+                    c_scale = 1.0
+            static_mult = max(0.0, base_gamma * c_scale) * max(1.0, v_factor)
+            return (length_val, risk_val, static_mult)
+
         def make_weight_fn(beta_val: float, g_scale: float):
+            b_float = float(beta_val)
+            g_float = max(0.0, float(g_scale))
+
             def weight_fn(u, v, d):
-                if self.graph.is_multigraph() and d and isinstance(next(iter(d.values())), dict):
-                    return min(
-                        self._compute_edge_weight(
-                            edge_data=attr,
-                            rain_level=rain_level,
-                            vehicle_type=vehicle_type,
-                            tide_level=tide_level,
-                            beta=beta_val,
-                            gamma_scale=g_scale,
+                key_uv = (u, v)
+                cached = edge_fast_factors.get(key_uv)
+                if cached is None:
+                    if is_multi and d and isinstance(next(iter(d.values())), dict):
+                        # Chọn cạnh song song có chi phí cơ sở nhỏ nhất
+                        best_tuple = min(
+                            (_extract_edge_static_tuple(attr) for attr in d.values()),
+                            key=lambda t: t[0] * (1.0 + t[2] * min(4.0, b_float * t[1])),
                         )
-                        for attr in d.values()
-                    )
-                return self._compute_edge_weight(
-                    edge_data=d,
-                    rain_level=rain_level,
-                    vehicle_type=vehicle_type,
-                    tide_level=tide_level,
-                    beta=beta_val,
-                    gamma_scale=g_scale,
-                )
+                        edge_fast_factors[key_uv] = best_tuple
+                        cached = best_tuple
+                    else:
+                        cached = _extract_edge_static_tuple(d)
+                        edge_fast_factors[key_uv] = cached
+                l_e, r_e, static_mult = cached
+                if r_e <= 0.0 or g_float <= 0.0 or static_mult <= 0.0:
+                    return l_e
+                return l_e * (1.0 + g_float * static_mult * min(4.0, b_float * r_e))
+
             return weight_fn
 
-        # Bước 1: Tìm đường với bộ tham số mặc định (initial_beta, gamma_scale=1.0)
+        # Bước 1 (Pass 2 Initial): Tìm đường với bộ tham số chuẩn (initial_beta=4.5, gamma_scale=1.0)
         initial_path = nx.shortest_path(
             search_graph,
             source=start_node,
@@ -839,17 +908,22 @@ class FloodAwarePathfinder:
         if init_detour_ratio <= max_detour_ratio + 1e-6:
             return (initial_path, round(initial_beta, 2), round(base_gamma, 2), "OPTIMAL_WITHIN_BOUND")
 
-        # Bước 2: Nếu đường vòng > max_detour_ratio (50%), quét lưới giảm dần (beta, gamma_scale)
-        # để tìm tuyến trung gian có rủi ro thấp hơn P_short nhưng độ vòng <= max_detour_ratio (30% - 50%).
+        # Bước 2 (Recalibrate - Tối đa 27 lần chạy):
+        # Nếu Detour > 50%, tự động quét lưới giảm dần (beta từ 4.5 -> 0.5, gamma_scale từ 1.0 -> 0.3)
+        # để tìm tuyến trung gian có rủi ro thấp nhất thỏa mãn Detour <= max_detour_ratio (50%).
         best_bounded_path: Optional[List[str]] = None
         best_bounded_risk: float = float("inf")
         best_bounded_beta: float = initial_beta
         best_bounded_gamma: float = base_gamma
+        trials_run = 0
 
         for g_scale in self.GAMMA_SCALE_CANDIDATES:
             for beta_cand in self.BETA_CALIBRATION_CANDIDATES:
-                if beta_cand == initial_beta and g_scale == 1.0:
+                if abs(beta_cand - initial_beta) < 1e-9 and abs(g_scale - 1.0) < 1e-9:
                     continue
+                if trials_run >= self.MAX_RECALIBRATION_TRIALS:
+                    break
+                trials_run += 1
                 cand_path = nx.shortest_path(
                     search_graph,
                     source=start_node,
@@ -874,8 +948,8 @@ class FloodAwarePathfinder:
                 "CALIBRATED_WITHIN_BOUND",
             )
 
-        # Bước 3: Nếu mọi đường tránh ngập đều bắt buộc dài hơn 50% (ví dụ đường ngắn hơn đã bị tỉa vì ngập sâu),
-        # ưu tiên giữ tuyến an toàn nhất và báo trạng thái SAFETY_PRIORITIZED_OVER_BOUND.
+        # Bước 3 (Safety First): Nếu đã quét hết 27 cặp tham số mà vẫn > 50%
+        # (do đường ngắn hơn đã bị tỉa vì ngập quá gầm xe), ưu tiên giữ tuyến an toàn nhất.
         return (
             initial_path,
             round(initial_beta, 2),

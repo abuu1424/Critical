@@ -275,24 +275,19 @@ def render_chat_history(
                 f"</div>"
             )
         else:
-            summary_html = (
-                f'<div class="chat-route-pill">{html.escape(msg.route_summary)}</div>'
-                if msg.route_summary
-                else ""
-            )
-            badge_html = (
-                f'<span class="chat-badge-pill">{html.escape(msg.badge)}</span>'
-                if msg.badge
-                else ""
+            details_html = (
+                '<details class="chat-route-details"><summary>Xem số liệu và chỉ dẫn chi tiết</summary>'
+                f'<div>{html.escape(msg.details).replace(chr(10), "<br>")}</div></details>'
+                if msg.details else ""
             )
             bubbles_html.append(
                 f'<div class="chat-row assistant">'
                 f'<div class="chat-bubble assistant">'
                 f'<div class="chat-meta">'
-                f'<span>🤖 FloodAware AI</span>{badge_html}<span>{msg.timestamp}</span>'
+                f'<span>🤖 FloodAware AI</span><span>{msg.timestamp}</span>'
                 f"</div>"
                 f"<div>{safe_text}</div>"
-                f"{summary_html}"
+                f"{details_html}"
                 f"</div>"
                 f"</div>"
             )
