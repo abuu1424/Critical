@@ -1,7 +1,9 @@
+ 
+
 # 🎤 KỊCH BẢN THUYẾT TRÌNH 5 PHÚT (KHÔNG CẦN SLIDE - DỄ HIỂU, ĐỦ SỐ LIỆU & VÍ DỤ THỰC TẾ)
 
 **Đồ án:** FloodAware — Trợ lý Tìm Đường Tránh Ngập Thông Minh tại Quận 7, Quận 8 & Nhà Bè
-**Mục tiêu bài nói:** Thuyết trình 5 phút lấy điểm cộng (+1.0 Bonus Point) — Đầy đủ **4 Trụ cột Tư duy Tính toán** + **Thiết kế Tham số Tối ưu hóa ($\beta, \alpha$)** + **Số liệu & Ví dụ thực tế**.
+**Mục tiêu bài nói:** Thuyết trình 5 phút lấy điểm cộng (+1.0 Bonu  Point) — Đầy đủ **4 Trụ cột Tư duy Tính toán** + **Thiết kế Tham số Tối ưu hóa ($\beta, \alpha$)** + **Số liệu & Ví dụ thực tế**.
 **Phong cách:** Nói chay tự nhiên (không phụ thuộc slide), lời văn đời thường, mạch lạc, mọi con số đều có ví dụ thực tế đi kèm để người nghe hình dung ngay trong đầu.
 
 ---
@@ -73,7 +75,6 @@ Bạn chỉ cần nhớ **5 cặp con số thực tế** này là làm chủ ho�
 > - **Khi đặt $\beta = 0$ (tức là không phạt trọng số rủi ro ngập):** Với kịch bản chưa bị cắt cứng, thuật toán chọn ngay con đường thẳng ngắn nhất chỉ có **850 mét** (đi mất 3 phút). Nhưng con đường này đi xuyên qua rốn ngập sâu **120cm** (ngập ngang thắt lưng), đi vào là xe chết máy chắc chắn 100%.
 > - **Ngược lại, khi đẩy $\beta$ lên quá cao, ví dụ $\beta \ge 10$ (quá sợ ngập):** Hễ thấy mặt đường có vũng nước nông 2–3cm là thuật toán cũng né, dẫn đến việc kéo dài đường đi vòng một cách lãng phí mà độ an toàn không tăng thêm nữa.
 > - **Vậy làm sao nhóm tìm ra con số $\beta$ tốt nhất?** Nhóm mình đã viết chương trình kiểm thử tự động (`evaluation/parameter_study.py`) chạy trên **100 kịch bản điểm đi – điểm đến** khắp Quận 7, Quận 8 và Nhà Bè, quét giá trị $\beta$ tăng dần từ 0 đến 10 (mỗi bước 0,5), với điều kiện bắt buộc là: *Nước không được chạm ống pô xe và quãng đường đi vòng trung bình không được vượt quá 50% sức chịu đựng của người đi đường*. Kết quả thực nghiệm chỉ ra **điểm cân bằng tốt nhất bắt đầu từ $\beta = 4.5$**: mức giảm rủi ro trung bình toàn mạng lưới đạt đỉnh **40,8%** và độ đi vòng trung bình là **48,5%** (nằm dưới trần 50%). Riêng trên tuyến mẫu từ Lotte Quận 7 về trường Tôn Đức Thắng, tại $\beta = 4.5$, lộ trình rẽ qua trục đường cao Nguyễn Thị Thập – Nguyễn Văn Linh dài **3,63km**, giúp **giảm tới 85,9% rủi ro ngập**, mực nước suốt đường đi dưới 10cm, xe tay ga đi qua an toàn tuyệt đối.
->
 >
 > **Tham số thứ hai là $\alpha$ (Alpha) — Hệ số cập nhật tin báo ngập từ người dân đi đường, lấy cảm hứng trực tiếp từ bài toán mạng Internet TCP/IP mà Thầy đã giảng:**
 > Trên thực tế, ngập lụt thay đổi theo từng phút nên hệ thống của nhóm cho phép người dân bấm nút hoặc nhắn tin báo ngập trực tiếp. Nhưng vấn đề là: Nếu có 1 người nhắn vào app *'Đường Huỳnh Tấn Phát ngập 40cm'*, mà mình tin ngay 100% ($\alpha = 1$), lỡ người đó báo nhầm hoặc chỉ là sóng nước do xe tải chạy qua thì bản đồ sẽ bị nhảy loạn xạ.
@@ -156,7 +157,6 @@ Nhóm thử 3 mức $\alpha$ để xem sau mấy người báo thì mức nướ
 >
 > *Nhờ vậy, $\alpha = 0.35$ là con số duy nhất giúp hệ thống không bị lừa bởi 1 tin báo giả đơn lẻ, nhưng chỉ cần 2 đến 3 người dân báo thật là lập tức bẻ lái cứu xe ngay ạ!"
 > *
->
 >
 > Dưới đây là bản **phân tích chi tiết, mạch lạc và trực diện** toàn bộ các câu hỏi của bạn: **Input/Output là gì, Dữ liệu lấy từ đâu, Dạng như thế nào**, cùng **chuỗi liên kết logic từ Abstraction $\to$ Pattern Recognition $\to$ Algorithm**.
 >
