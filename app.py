@@ -7,7 +7,7 @@ Giai đoạn 3 — Thiết kế tối ưu chi tiết cho từng Tab:
 - Tab 1 (`PAGE_MAP`)          : Cột trái ~380px gồm 3 khối rõ ràng (Ô nhập gộp có đường nối dọc + Segmented chips Phương tiện/Thời tiết + CTA lớn & Kết quả so sánh ngay bên dưới), Bản đồ cao sát màn hình có nút Toàn màn hình & chú giải góc bản đồ, Timeline từng chặng + Mở Google Maps / Sao chép link.
 - Tab 2 (`PAGE_AI_REPORT`)    : Khung chat ≥70vh kèm chỉ báo 3 chấm nhấp nháy, Gợi ý nhanh đồng bộ, Thẻ chọn mức ngập có viền sáng & Timeline Nhật ký báo cáo cộng đồng sửa triệt để lỗi hiển thị tên tuyến + thời gian tương đối ("x phút trước").
 - Tab 3 (`PAGE_HYDROLOGY`)    : 4 Stat-card có tooltip (i) giải thích γ, C_v; Lưới 2 cột các Card biểu đồ với tiêu đề HTML 15px tách rời (0% chồng chữ), Dải sai số dự báo triều ±0.06m và nút Đặt lại góc nhìn 3D.
-- Tab 4 (`PAGE_VERIFICATION`) : Stepper 7 bước có đường nối & bấm chọn từng bước xem Input/Output/Thời gian; Đồ thị quét β và EWMA α chuẩn hóa; Giải thích tiêu chí đi vòng ≤ 50% và 4 Stat-card dữ liệu đếm số.
+- Tab 4 (,`PAGE_VERIFICATION`) : Stepper 7 bước có đường nối & bấm chọn từng bước xem Input/Output/Thời gian; Đồ thị quét β và EWMA α chuẩn hóa; Giải thích tiêu chí đi vòng ≤ 50% và 4 Stat-card dữ liệu đếm số.
 """
 
 import html
@@ -58,6 +58,8 @@ from src.ui.charts import (
 )
 from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
+from src.ui.route_depth import path_max_water_depth_cm
+from src.ui.vn_time import now_vn, tide_now
 from src.ui.liquid_glass_theme import (
     inject_liquid_glass_css,
     render_chat_history,
@@ -138,7 +140,7 @@ def _init_session_state() -> None:
             ChatMessage(
                 role="assistant",
                 content="Xin chào! Mình có thể tìm đường, xem mưa hoặc giúp bạn báo ngập ở Quận 7, Quận 8 và Nhà Bè.",
-                timestamp=datetime.now().strftime("%H:%M"),
+                timestamp=now_vn().strftime("%H:%M"),
                 branch_code="WELCOME",
             )
         ]
@@ -240,7 +242,7 @@ def _run_route_search_from_form(
     tide_suffix = f" (kèm triều cường Phú An {tide_level:.2f}m)" if (tide_level and tide_level >= 1.50) else ""
     rain_prefix = f"{rain_vn}{tide_suffix}, " if rain_level is not None else ""
     synthesized_query = f"{rain_prefix}mình đi {veh_vn} từ {orig_clean} đến {dest_clean} thì đi đường nào an toàn?"
-    now_str = datetime.now().strftime("%H:%M")
+    now_str = now_vn().strftime("%H:%M")
 
     form_intent = ExtractedIntent(
         origin=orig_clean,
@@ -289,7 +291,7 @@ def _handle_user_chat_submit(
     if len(cleaned) < 2:
         return
 
-    now_str = datetime.now().strftime("%H:%M")
+    now_str = now_vn().strftime("%H:%M")
     st.session_state["chat_messages"].append(
         ChatMessage(role="user", content=cleaned, timestamp=now_str)
     )
@@ -369,7 +371,7 @@ def _render_address_autocomplete_suggestions(
             btn_label,
             key=f"ac_btn_{prefix_id}_{idx}_{sug.display_text}",
             help=f"{sug.primary_label} — {sug.secondary_label} (GPS: {sug.lat:.5f}, {sug.lon:.5f})",
-            use_container_width=True,
+            width="stretch",
         ):
             st.session_state[state_key] = sug.display_text
             st.session_state.pop(widget_key, None)
@@ -425,7 +427,7 @@ def _render_page_map(
                 )
                 st.session_state["origin_input"] = origin_val
             with orig_clr_col:
-                if st.button("✕", key="btn_clear_orig", help="Xóa điểm đi", use_container_width=True):
+                if st.button("✕", key="btn_clear_orig", help="Xóa điểm đi", width="stretch"):
                     st.session_state["origin_input"] = ""
                     st.session_state.pop("ui_origin_field", None)
                     st.rerun()
@@ -447,7 +449,7 @@ def _render_page_map(
                 )
                 st.session_state["dest_input"] = dest_val
             with swap_col:
-                if st.button("⇅", key="btn_swap_route", help="Đổi chiều Điểm đi và Điểm đến", use_container_width=True):
+                if st.button("⇅", key="btn_swap_route", help="Đổi chiều Điểm đi và Điểm đến", width="stretch"):
                     st.session_state["origin_input"], st.session_state["dest_input"] = (
                         st.session_state["dest_input"],
                         st.session_state["origin_input"],
@@ -456,7 +458,7 @@ def _render_page_map(
                     st.session_state.pop("ui_dest_field", None)
                     st.rerun()
             with dest_clr_col:
-                if st.button("✕", key="btn_clear_dest", help="Xóa điểm đến", use_container_width=True):
+                if st.button("✕", key="btn_clear_dest", help="Xóa điểm đến", width="stretch"):
                     st.session_state["dest_input"] = ""
                     st.session_state.pop("ui_dest_field", None)
                     st.rerun()
@@ -511,7 +513,7 @@ def _render_page_map(
             search_clicked = cta_status_slot.button(
                 "🔍 Tìm đường an toàn",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
                 disabled=is_invalid_input,
                 key="btn_main_route_cta",
             )
@@ -523,19 +525,19 @@ def _render_page_map(
             with st.expander("⚡ Thử nhanh (Lộ trình mẫu & Danh bạ 2.256 đường)", expanded=False):
                 p_col1, p_col2 = st.columns(2)
                 with p_col1:
-                    if st.button("Lotte Q7 ➔ ĐH TĐT", use_container_width=True):
+                    if st.button("Lotte Q7 ➔ ĐH TĐT", width="stretch"):
                         st.session_state["origin_input"] = "Lotte Mart Quận 7"
                         st.session_state["dest_input"] = "ĐH Tôn Đức Thắng"
                         preset_triggered = True
                 with p_col2:
-                    if st.button("Cầu Kênh Tẻ ➔ RMIT", use_container_width=True):
+                    if st.button("Cầu Kênh Tẻ ➔ RMIT", width="stretch"):
                         st.session_state["origin_input"] = "Cầu Kênh Tẻ"
                         st.session_state["dest_input"] = "ĐH RMIT"
                         preset_triggered = True
 
                 sc_col1, sc_col2, sc_col3 = st.columns(3)
                 with sc_col1:
-                    if st.button("☀️ Khô ráo", help=SCENARIO_1_DRY_WEATHER.description, use_container_width=True):
+                    if st.button("☀️ Khô ráo", help=SCENARIO_1_DRY_WEATHER.description, width="stretch"):
                         st.session_state["origin_input"] = SCENARIO_1_DRY_WEATHER.origin
                         st.session_state["dest_input"] = SCENARIO_1_DRY_WEATHER.destination
                         st.session_state["rain_select"] = "none"
@@ -546,7 +548,7 @@ def _render_page_map(
                         preset_dep_time = SCENARIO_1_DRY_WEATHER.departure_time
                         preset_triggered = True
                 with sc_col2:
-                    if st.button("🌧️ Mưa lớn", help=SCENARIO_2_HEAVY_RAIN.description, use_container_width=True):
+                    if st.button("🌧️ Mưa lớn", help=SCENARIO_2_HEAVY_RAIN.description, width="stretch"):
                         st.session_state["origin_input"] = SCENARIO_2_HEAVY_RAIN.origin
                         st.session_state["dest_input"] = SCENARIO_2_HEAVY_RAIN.destination
                         st.session_state["rain_select"] = "heavy"
@@ -557,7 +559,7 @@ def _render_page_map(
                         preset_dep_time = SCENARIO_2_HEAVY_RAIN.departure_time
                         preset_triggered = True
                 with sc_col3:
-                    if st.button("🌊 Mưa+Triều", help=SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.description, use_container_width=True):
+                    if st.button("🌊 Mưa+Triều", help=SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.description, width="stretch"):
                         st.session_state["origin_input"] = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.origin
                         st.session_state["dest_input"] = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.destination
                         st.session_state["rain_select"] = "heavy"
@@ -582,12 +584,12 @@ def _render_page_map(
                 clean_picked = picked_entry.split(" (")[0].split(" — ")[0].strip()
                 d_col1, d_col2 = st.columns(2)
                 with d_col1:
-                    if st.button("🟢 Đặt Điểm đi", use_container_width=True, key="btn_dir_set_orig"):
+                    if st.button("🟢 Đặt Điểm đi", width="stretch", key="btn_dir_set_orig"):
                         st.session_state["origin_input"] = clean_picked
                         st.session_state.pop("ui_origin_field", None)
                         st.rerun()
                 with d_col2:
-                    if st.button("🔴 Đặt Điểm đến", use_container_width=True, key="btn_dir_set_dest"):
+                    if st.button("🔴 Đặt Điểm đến", width="stretch", key="btn_dir_set_dest"):
                         st.session_state["dest_input"] = clean_picked
                         st.session_state.pop("ui_dest_field", None)
                         st.rerun()
@@ -605,6 +607,13 @@ def _render_page_map(
                     """,
                     unsafe_allow_html=True,
                 )
+                if preset_tide_level is None and not preset_dep_time:
+                    # Tìm đường thường (không phải kịch bản mẫu): tính mực triều lúc này (giờ Việt Nam).
+                    # Trước đây truyền None nên pipeline bỏ qua triều, kể cả lúc triều cường.
+                    tide_row = tide_now(orchestrator.db_manager)
+                    if tide_row is not None:
+                        preset_tide_level = float(tide_row["muc_nuoc_hon_dau"])
+                        preset_dep_time = now_vn().strftime("%Y-%m-%d %H:%M")
                 _run_route_search_from_form(
                     orchestrator=orchestrator,
                     origin_text=st.session_state["origin_input"],
@@ -619,12 +628,29 @@ def _render_page_map(
 
             # KẾT QUẢ HIỆN NGAY DƯỚI CTA (Bảng so sánh gọn Ngắn nhất vs An toàn)
             active_computation = trace.computation if trace else None
+            short_water_cm = safe_water_cm = None
+            if active_computation is not None and trace is not None:
+                intent_obj = getattr(trace, "intent", None)
+                rain_used = getattr(intent_obj, "rain_level", None)
+                tide_used = getattr(intent_obj, "tide_level", None)
+                short_water_cm = path_max_water_depth_cm(
+                    orchestrator.pathfinder, active_computation.shortest_path, rain_used, tide_used
+                )
+                safe_water_cm = path_max_water_depth_cm(
+                    orchestrator.pathfinder, active_computation.flood_aware_path, rain_used, tide_used
+                )
             render_route_results_cards(
                 computation=active_computation,
                 active_vehicle=current_vehicle_enum,
                 selected_route=st.session_state.get("selected_route_highlight", "both"),
                 max_detour_pct=max_detour_val,
+                short_water_cm=short_water_cm,
+                safe_water_cm=safe_water_cm,
             )
+            if trace is not None and active_computation is None and getattr(trace, "final_response", None):
+                msg_txt = getattr(trace.final_response, "natural_language_answer", "")
+                if msg_txt:
+                    st.warning(f"ℹ️ {msg_txt}")
             if trace is not None and getattr(trace, "rain_context", None):
                 rain_info = trace.rain_context
                 if rain_info.get("source") == "Open-Meteo":
@@ -686,7 +712,7 @@ def _render_page_map(
                     show_routes = st.checkbox("Đường", value=True, help="Hiển thị Tuyến an toàn & Tuyến ngắn nhất")
             with ctrl_right:
                 fs_label = "🗗 Thu gọn" if is_full else "⛶ Toàn màn hình"
-                if st.button(fs_label, key="btn_toggle_map_fs", use_container_width=True):
+                if st.button(fs_label, key="btn_toggle_map_fs", width="stretch"):
                     st.session_state["map_fullscreen"] = not is_full
                     st.rerun()
 
@@ -729,7 +755,7 @@ def _render_page_map(
                     st.markdown('<div class="chart-card-title">⛰️ Mặt cắt Địa hình & Độ sâu Ngập dọc Tuyến (Mốc Hòn Dấu)</div>', unsafe_allow_html=True)
                     st.plotly_chart(
                         build_ors_elevation_chart(c, vehicle_type=current_vehicle_enum),
-                        use_container_width=True,
+                        width="stretch",
                         config={"displayModeBar": False},
                     )
                 else:
@@ -765,9 +791,9 @@ def _render_page_map(
                         unsafe_allow_html=True,
                     )
                 with head_r1:
-                    st.link_button("🗺️ Mở trong Google Maps", url=gmaps_url, use_container_width=True)
+                    st.link_button("🗺️ Mở trong Google Maps", url=gmaps_url, width="stretch")
                 with head_r2:
-                    if st.button("🔗 Sao chép link", key="btn_copy_gmaps_link", use_container_width=True):
+                    if st.button("🔗 Sao chép link", key="btn_copy_gmaps_link", width="stretch"):
                         st.toast(f"Đã tạo link lộ trình: {gmaps_url}", icon="🔗")
                         st.code(gmaps_url, language=None)
 
@@ -874,13 +900,13 @@ def _render_page_ai_and_crowdsourcing(
             qa1, qa2, qa3 = st.columns(3, vertical_alignment="center")
             quick_chat_prompt: Optional[str] = None
             with qa1:
-                if st.button("🧭 Tìm đường", use_container_width=True):
+                if st.button("🧭 Tìm đường", width="stretch"):
                     quick_chat_prompt = "Mình đi từ Cầu Kênh Tẻ đến RMIT, đường nào ít ngập?"
             with qa2:
-                if st.button("🌦️ Kiểm tra mưa", use_container_width=True):
+                if st.button("🌦️ Kiểm tra mưa", width="stretch"):
                     quick_chat_prompt = "Quận 7 hiện có mưa không?"
             with qa3:
-                if st.button("📍 Cách báo ngập", use_container_width=True):
+                if st.button("📍 Cách báo ngập", width="stretch"):
                     quick_chat_prompt = "Mình muốn báo một chỗ đang ngập, cần cung cấp gì?"
 
             chat_text = st.chat_input("Hỏi thời tiết Quận 7/8/Nhà Bè, tìm đường hoặc báo ngập...")
@@ -932,12 +958,12 @@ def _render_page_ai_and_crowdsourcing(
                     <div class="{cls1}">
                         <div style="font-size:18px;">🟦</div>
                         <div style="font-weight:700; font-size:13px; color:var(--heading);">Khô ráo</div>
-                        <div style="font-size:12px; color:var(--muted-text);">0 cm (An toàn)</div>
+                        <div style="font-size:12px; color:var(--muted-text-on-page);">0 cm (An toàn)</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
-                if st.button("Chọn Khô ráo", key="btn_pick_dry", use_container_width=True):
+                if st.button("Chọn Khô ráo", key="btn_pick_dry", width="stretch"):
                     st.session_state["selected_report_status"] = "dry"
                     st.rerun()
             with rc2:
@@ -947,12 +973,12 @@ def _render_page_ai_and_crowdsourcing(
                     <div class="{cls2}">
                         <div style="font-size:18px;">🟨</div>
                         <div style="font-weight:700; font-size:13px; color:var(--heading);">Ngập nhẹ</div>
-                        <div style="font-size:12px; color:var(--muted-text);">~20 cm (Đi chậm)</div>
+                        <div style="font-size:12px; color:var(--muted-text-on-page);">~20 cm (Đi chậm)</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
-                if st.button("Chọn Ngập nhẹ", key="btn_pick_shallow", use_container_width=True):
+                if st.button("Chọn Ngập nhẹ", key="btn_pick_shallow", width="stretch"):
                     st.session_state["selected_report_status"] = "shallow"
                     st.rerun()
             with rc3:
@@ -962,12 +988,12 @@ def _render_page_ai_and_crowdsourcing(
                     <div class="{cls3}">
                         <div style="font-size:18px;">🟥</div>
                         <div style="font-weight:700; font-size:13px; color:var(--heading);">Ngập sâu</div>
-                        <div style="font-size:12px; color:var(--muted-text);">&gt; 50 cm (Nguy hiểm)</div>
+                        <div style="font-size:12px; color:var(--muted-text-on-page);">&gt; 50 cm (Nguy hiểm)</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
-                if st.button("Chọn Ngập sâu", key="btn_pick_deep", use_container_width=True):
+                if st.button("Chọn Ngập sâu", key="btn_pick_deep", width="stretch"):
                     st.session_state["selected_report_status"] = "deep"
                     st.rerun()
 
@@ -978,7 +1004,7 @@ def _render_page_ai_and_crowdsourcing(
             if st.button(
                 f"📤 Gửi báo cáo: {label_map[sel_status]} tại {fb_target_road}",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
                 key="btn_submit_flood_report",
             ):
                 res_fb = orchestrator.record_community_feedback(
@@ -1078,23 +1104,26 @@ def _render_page_hydrology_and_terrain(
         tide_val = getattr(trace.intent, "tide_level", None) if trace else None
         tide_warn_str = "Mực nước lịch triều theo giờ hiện tại"
         if tide_val is None:
-            try:
-                now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                t_row = get_orchestrator().db_manager.get_tide_by_departure_time_ologn(now_ts)
-                if t_row and t_row.get("muc_nuoc_hon_dau") is not None:
-                    tide_val = float(t_row["muc_nuoc_hon_dau"])
-                    tide_warn_str = f"Cấp: {t_row.get('canh_bao_muc', 'Bình thường')} (Geoid: {float(t_row.get('muc_nuoc_egm2008', tide_val - 0.18)):.2f}m)"
-            except Exception:
-                tide_val = 1.32
+            # Giờ Việt Nam; không dùng số của ngày khác khi bảng triều không có giờ này (trước đây hiện 1,32 m).
+            t_row = tide_now(get_orchestrator().db_manager)
+            if t_row is not None:
+                tide_val = float(t_row["muc_nuoc_hon_dau"])
+                tide_warn_str = f"Cấp: {t_row.get('canh_bao_muc', 'Bình thường')} (Geoid: {float(t_row.get('muc_nuoc_egm2008', tide_val - 0.18)):.2f}m)"
+            else:
+                tide_warn_str = "Bảng triều chưa có số liệu cho giờ này"
         else:
-            tide_warn_str = f"Kịch bản triều cường ({tide_val:.2f}m Hòn Dấu)"
-        tide_val = float(tide_val if tide_val is not None else 1.32)
+            tide_warn_str = f"Mực triều đã dùng để tìm đường ({tide_val:.2f}m Hòn Dấu)"
+        tide_value_html = (
+            f'<span class="count-up-num" data-target="{tide_val:.2f}" data-decimals="2" data-suffix=" m">{tide_val:.2f} m</span>'
+            if tide_val is not None
+            else "—"
+        )
         st.markdown(
             f"""
             <div class="stat-card stagger-1">
                 <div class="stat-card-label">🌊 Phú An • Mực nước Thủy triều</div>
                 <div class="stat-card-value" style="color:var(--primary);">
-                    <span class="count-up-num" data-target="{tide_val:.2f}" data-decimals="2" data-suffix=" m">{tide_val:.2f} m</span>
+                    {tide_value_html}
                 </div>
                 <div class="stat-card-sub">🟦 {html.escape(tide_warn_str)}</div>
             </div>
@@ -1109,7 +1138,7 @@ def _render_page_hydrology_and_terrain(
                     🌧️ Hệ số Vũ lượng Mưa (γ)
                     <span class="info-tooltip-icon" title="Hệ số γ (Gamma) đo mức độ mưa khuếch đại ngập: γ=0 (Không mưa), γ=1 (Mưa vừa), γ=2 (Mưa rất to làm nước dâng nhanh gấp đôi).">i</span>
                 </div>
-                <div class="stat-card-value" style="color:var(--risk-mid);">
+                <div class="stat-card-value" style="color:#C2410C;">
                     γ = <span class="count-up-num" data-target="{gamma_str}" data-decimals="1">{gamma_str}</span>
                 </div>
                 <div class="stat-card-sub">{rain_desc}</div>
@@ -1165,7 +1194,7 @@ def _render_page_hydrology_and_terrain(
             )
             st.plotly_chart(
                 build_flood_hub_forecast_chart(current_rain_enum),
-                use_container_width=True,
+                width="stretch",
                 config={"displayModeBar": False},
             )
     with r1_col2:
@@ -1188,7 +1217,7 @@ def _render_page_hydrology_and_terrain(
                 )
                 st.plotly_chart(
                     build_ors_elevation_chart(c, vehicle_type=current_vehicle_enum),
-                    use_container_width=True,
+                    width="stretch",
                     config={"displayModeBar": False},
                 )
         with r2_col2:
@@ -1200,7 +1229,7 @@ def _render_page_hydrology_and_terrain(
                         unsafe_allow_html=True,
                     )
                 with hdr_r:
-                    if st.button("🔄 Đặt lại góc nhìn", key="btn_reset_3d_cam", use_container_width=True):
+                    if st.button("🔄 Đặt lại góc nhìn", key="btn_reset_3d_cam", width="stretch"):
                         st.session_state["camera_reset_counter"] = st.session_state.get("camera_reset_counter", 0) + 1
                         st.rerun()
 
@@ -1214,7 +1243,7 @@ def _render_page_hydrology_and_terrain(
                 )
                 st.plotly_chart(
                     fig3d,
-                    use_container_width=True,
+                    width="stretch",
                     config={"displayModeBar": False},
                     key=f"dem3d_chart_{st.session_state.get('camera_reset_counter', 0)}",
                 )
@@ -1390,7 +1419,7 @@ def _render_page_verification_and_parameters(orchestrator: FloodPipelineOrchestr
             if beta_rows:
                 st.plotly_chart(
                     build_beta_pareto_sweep_chart(beta_rows),
-                    use_container_width=True,
+                    width="stretch",
                     config={"displayModeBar": False},
                 )
             st.markdown(
@@ -1416,7 +1445,7 @@ def _render_page_verification_and_parameters(orchestrator: FloodPipelineOrchestr
             if alpha_rows:
                 st.plotly_chart(
                     build_alpha_ewma_sensitivity_chart(alpha_rows),
-                    use_container_width=True,
+                    width="stretch",
                     config={"displayModeBar": False},
                 )
             st.markdown(

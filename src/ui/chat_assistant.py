@@ -9,9 +9,9 @@ Hỗ trợ Multi-Model AI (Gemini Flash Lite, Groq Llama 3.3 70B, Auto-Cascade):
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Dict, Optional, Tuple
 
+from src.ui.vn_time import now_vn
 from src.ai.area_status import (
     AREA_REFERENCES,
     ChatIntent,
@@ -176,7 +176,7 @@ def process_user_chat_turn(
     - Nếu là câu chào hỏi / hỏi thăm tình hình ("xin chào", "hôm nay ntn") -> Trả lời hội thoại thân thiện, giữ nguyên bản đồ hiện tại.
     - Nếu là câu hỏi tìm đường / báo ngập -> Chạy Pipeline 7 bước và trả về cả ChatMessage lẫn PipelineExecutionTrace.
     """
-    now_str = datetime.now().strftime("%H:%M")
+    now_str = now_vn().strftime("%H:%M")  # giờ Việt Nam, không theo giờ máy chủ (UTC trên Streamlit Cloud)
     eff_rain = override_rain or RainLevel.MEDIUM
     eff_vehicle = override_vehicle or VehicleType.SCOOTER
 
