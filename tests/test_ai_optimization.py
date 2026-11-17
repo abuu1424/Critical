@@ -93,6 +93,20 @@ def test_404_changes_model_once(monkeypatch):
     assert result.is_fallback is False
 
 
+def test_one_attempt_mode_does_not_retry_provider(monkeypatch):
+    """Chat can own the two-model budget without nested provider retries."""
+    calls = []
+    def groq(**kwargs):
+        calls.append(kwargs["model"])
+        raise llm_provider.ProviderHTTPError(404)
+    monkeypatch.setattr(llm_provider, "call_groq_rest", groq)
+    result = llm_provider.execute_llm_request(
+        "route", groq_api_key="test-groq", max_attempts=1,
+    )
+    assert calls == ["qwen/qwen3.8-27b"]
+    assert result.is_fallback
+
+
 def test_429_switches_provider_once_and_keeps_errors_private(monkeypatch, caplog):
     key = "gsk_test-secret-do-not-log"
     seen = []

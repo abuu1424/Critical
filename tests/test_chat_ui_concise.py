@@ -136,3 +136,38 @@ def test_compact_weather_offline_is_clear_without_live_claim() -> None:
     assert "Chưa có dữ liệu mưa hiện tại" in answer
     assert "Chế độ dự phòng" in answer
     assert "Nguồn: Open-Meteo" not in answer
+
+
+def test_route_with_weather_question_answers_both_and_discloses_correction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One chat bubble includes route, point weather, and the corrected name."""
+    intent = ExtractedIntent(origin="RMIT", destination="SECC")
+    trace = SimpleNamespace(
+        intent=intent, decision=SimpleNamespace(branch=RouteBranch.WARN),
+        computation=SimpleNamespace(
+            route_status=RouteStatus.REFERENCE_ONLY,
+            shortest_path=SimpleNamespace(total_length_m=850.0, average_risk_score=0.8),
+            flood_aware_path=SimpleNamespace(total_length_m=1100.0, average_risk_score=0.4),
+            distance_overhead_m=250.0,
+        ),
+        final_response=SimpleNamespace(natural_language_answer="Chi tiết tuyến"),
+        rain_context={"source": "default"},
+    )
+    orchestrator = SimpleNamespace(run=lambda **_: trace, rain_service=object())
+    monkeypatch.setattr("src.ui.chat_assistant.render_area_status", lambda *a, **k: (
+        "Quận 7: mưa nhỏ lúc 12:00. Nguồn: Open-Meteo. Chưa xác nhận ngập mặt đường.",
+        "AREA_STATUS • Open-Meteo",
+    ))
+    understood = ChatTurnResult(
+        ChatKind.ROUTE, ChatContext(), intent=intent, source="llm",
+        secondary_weather_area="quan 7", corrections=(("RMTI", "RMIT"),),
+    )
+    message, result = process_user_chat_turn(
+        "Từ RMTI đến SECC, Quận 7 có mưa không?", orchestrator,
+        understanding=understood,
+    )
+    assert result is trace
+    assert "850 m" in message.content and "Nguồn: Open-Meteo" in message.content
+    assert "RMTI" in message.content and "RMIT" in message.content
+    assert message.content.count("Chỉ để tham khảo") == 1
