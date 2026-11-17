@@ -16,6 +16,8 @@ import streamlit as st
 from src.ui.chat_assistant import ChatMessage
 from src.orchestrator.pipeline_orchestrator import PipelineExecutionTrace
 from src.schemas.pipeline_schemas import ComputationResult, RainLevel, VehicleType
+from src.ui.embed import embed_hidden_script
+from src.ui.route_depth import depth_badge
 
 _THEME_CSS_PATH = Path(__file__).resolve().parents[2] / "assets" / "theme.css"
 
@@ -38,9 +40,7 @@ def inject_liquid_glass_css() -> None:
 
     # Bộ đếm số 0 -> giá trị thực trong 600ms (60fps requestAnimationFrame, tự tắt khi prefers-reduced-motion)
     try:
-        import streamlit.components.v1 as st_components
-
-        st_components.html(
+        embed_hidden_script(
             """
             <script>
             (function() {
@@ -91,9 +91,26 @@ def inject_liquid_glass_css() -> None:
                     setTimeout(animateCounters, 120);
                 } catch (e) {}
             })();
+            (function() {
+                // Khung chat cuộn được: cho phép dùng bàn phím (Tab rồi phím mũi tên) và đọc như một "log"
+                // (lỗi scrollable-region-focusable của axe-core).
+                try {
+                    const doc = window.parent.document;
+                    function a11y() {
+                        doc.querySelectorAll('.chat-viewport-tall, .chat-viewport').forEach((el) => {
+                            if (!el.hasAttribute('tabindex')) {
+                                el.setAttribute('tabindex', '0');
+                                el.setAttribute('role', 'log');
+                                el.setAttribute('aria-label', 'Lịch sử trò chuyện');
+                            }
+                        });
+                    }
+                    a11y();
+                    setInterval(a11y, 800);
+                } catch (e) {}
+            })();
             </script>
-            """,
-            height=0,
+            """
         )
     except Exception:
         pass
@@ -114,7 +131,7 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
     w_icon, w_text = rain_badge_map.get(active_rain, ("🌧️", "Mưa lớn"))
 
     header_html = (
-        f'<div class="fa-header" role="banner" aria-label="Thanh đầu trang FloodAware" style="background:#FFFFFF; border:1px solid #E2E8F0; color:#0F172A;">'
+        f'<div class="fa-header" role="region" aria-label="Thanh đầu trang FloodAware" style="background:#FFFFFF; border:1px solid #E2E8F0; color:#0F172A;">'
         f'<div class="fa-brand-group">'
         f'<div class="fa-logo-box" aria-hidden="true">🌊</div>'
         f'<span class="fa-brand-name" style="color:#0F766E; font-weight:800;">FloodAware</span>'
@@ -152,6 +169,8 @@ def render_route_results_cards(
     active_vehicle: VehicleType = VehicleType.SCOOTER,
     selected_route: str = "safe",
     max_detour_pct: int = 50,
+    short_water_cm: Optional[float] = None,
+    safe_water_cm: Optional[float] = None,
 ) -> None:
     """
     Hiển thị KẾT QUẢ GỢI Ý TUYẾN ĐƯỜNG dạng bảng/khối so sánh gọn 2 cột (Ngắn nhất vs An toàn):
@@ -179,9 +198,15 @@ def render_route_results_cards(
 
     short_risk = c.shortest_path.average_risk_score * 100.0
     safe_risk = c.flood_aware_path.average_risk_score * 100.0
-    max_sink_cm = max(15.0, c.shortest_path.max_sink_depth_m * 100.0)
-    safe_sink_cm = min(9.0, c.flood_aware_path.max_sink_depth_m * 100.0)
     clearance_cm = active_vehicle.safe_clearance_m * 100.0
+    # Độ sâu nước theo mô hình của lõi tất định (src/ui/route_depth.py), không phải độ trũng mặt đường.
+    short_level, short_badge = depth_badge(short_water_cm, clearance_cm, c.shortest_path.max_sink_depth_m * 100.0)
+    safe_level, safe_badge = depth_badge(safe_water_cm, clearance_cm, c.flood_aware_path.max_sink_depth_m * 100.0)
+    badge_style = {
+        "high": "background:#FEE2E2; color:#B91C1C; border:1px solid #FCA5A5;",
+        "mid": "background:#FEF3C7; color:#92400E; border:1px solid #FCD34D;",
+        "safe": "background:#DCFCE7; color:#15803D; border:1px solid #86EFAC;",
+    }
 
     detour_str = _format_distance(c.distance_overhead_m)
     actual_detour_pct = (
@@ -205,13 +230,13 @@ def render_route_results_cards(
         f'<div class="route-compact-box shortest stagger-1" style="background:#FFFDFD; border:1.5px solid #FCA5A5; border-radius:10px; padding:10px 14px; color:#0F172A;">'
         f'<div class="route-card-top">'
         f'<span class="route-card-label" style="color:#DC2626; font-weight:700;">🔴 Ngắn nhất</span>'
-        f'<span class="route-time-meta" style="color:#64748B;">~{short_min} phút</span>'
+        f'<span class="route-time-meta" style="color:#56687A;">~{short_min} phút</span>'
         f'</div>'
         f'<div class="route-distance-big" style="color:#0F172A; font-weight:800;">'
         f'<span class="count-up-num" data-target="{short_target}" data-decimals="{2 if short_is_km else 0}" data-comma-dec="{1 if short_is_km else 0}" data-suffix="{" km" if short_is_km else " m"}" style="color:#0F172A;">{_format_distance(short_len)}</span>'
         f'</div>'
         f'<div style="margin-bottom:6px;">'
-        f'<span class="badge-risk-high" style="background:#FEE2E2; color:#DC2626; border:1px solid #FCA5A5;">⚠️ Ngập <span class="count-up-num" data-target="{max_sink_cm:.0f}" data-decimals="0" data-prefix="~" data-suffix=" cm">~{max_sink_cm:.0f} cm</span></span>'
+        f'<span class="badge-risk-{short_level}" style="{badge_style[short_level]}">{html.escape(short_badge)}</span>'
         f'</div>'
         f'<div class="route-meta-detail" style="color:#334155;">'
         f'• Rủi ro: <b style="color:#0F172A;">{short_risk:.0f}%</b><br>'
@@ -220,14 +245,14 @@ def render_route_results_cards(
         f'</div>'
         f'<div class="route-compact-box safe stagger-2" style="background:#F0FDF4; border:1.5px solid #86EFAC; border-radius:10px; padding:10px 14px; color:#0F172A;">'
         f'<div class="route-card-top">'
-        f'<span class="route-card-label" style="color:#059669; font-weight:700;">🟢 An toàn <span class="route-recommend-badge">★ Khuyến nghị</span></span>'
-        f'<span class="route-time-meta" style="color:#64748B;">~{safe_min} phút</span>'
+        f'<span class="route-card-label" style="color:#047857; font-weight:700;">🟢 An toàn <span class="route-recommend-badge">★ Khuyến nghị</span></span>'
+        f'<span class="route-time-meta" style="color:#56687A;">~{safe_min} phút</span>'
         f'</div>'
         f'<div class="route-distance-big" style="color:#0F172A; font-weight:800;">'
         f'<span class="count-up-num" data-target="{safe_target}" data-decimals="{2 if safe_is_km else 0}" data-comma-dec="{1 if safe_is_km else 0}" data-suffix="{" km" if safe_is_km else " m"}" style="color:#0F172A;">{_format_distance(safe_len)}</span>'
         f'</div>'
         f'<div style="margin-bottom:6px;">'
-        f'<span class="badge-risk-safe" style="background:#DCFCE7; color:#15803D; border:1px solid #86EFAC;">🛡️ Ngập &lt; {max(5.0, safe_sink_cm):.0f} cm</span>'
+        f'<span class="badge-risk-{safe_level}" style="{badge_style[safe_level]}">{html.escape(safe_badge)}</span>'
         f'</div>'
         f'<div class="route-meta-detail" style="color:#334155;">'
         f'• Rủi ro: <b style="color:#0F172A;">{safe_risk:.0f}%</b> (Giảm <b style="color:#0F172A;">{c.risk_reduction_percent:.1f}%</b>)<br>'

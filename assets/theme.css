@@ -50,6 +50,7 @@
     --heading: #0F172A;
     --body-text: #334155;
     --muted-text: #64748B;
+    --muted-text-on-page: #56687A; /* chữ phụ trên nền trang #F4F7FA: 5,3:1 (#64748B chỉ 4,4:1, dưới WCAG AA) */
     --border-color: #E2E8F0;
 
     /* 4. Bo góc chuẩn (Border Radius) */
@@ -93,6 +94,7 @@
         --heading: #0F172A;
         --body-text: #334155;
         --muted-text: #64748B;
+        --muted-text-on-page: #56687A;
         --border-color: #E2E8F0;
         --primary: #0F766E;
         --primary-light: #F0FDFA;
@@ -687,7 +689,7 @@ div.element-container:has(.fa-header) {
 
 .saas-section-subtitle {
     font-size: 12.5px;
-    color: var(--muted-text);
+    color: var(--muted-text-on-page);
     margin-bottom: var(--space-3);
 }
 
@@ -1709,7 +1711,7 @@ div[role="radiogroup"]>label:has(input:checked)::after {
 }
 
 .route-time-meta {
-    color: #64748B !important;
+    color: var(--muted-text) !important;
     font-size: 12.5px !important;
     font-weight: 600 !important;
 }
