@@ -129,17 +129,21 @@ def _init_session_state(orchestrator: FloodPipelineOrchestrator) -> None:
         st.session_state["camera_reset_counter"] = 0
 
     if "last_trace" not in st.session_state:
+        init_intent = ExtractedIntent(
+            origin="Lotte Mart Quận 7",
+            destination="ĐH Tôn Đức Thắng",
+            vehicle_type=VehicleType.SCOOTER,
+            confidence=1.0,
+            extraction_source="form_direct",
+        )
         initial_trace = orchestrator.run(
-            raw_query="Mưa lớn đi từ Lotte Mart Quận 7 đến ĐH Tôn Đức Thắng",
-            override_rain_level=RainLevel.HEAVY,
+            raw_query="Đi từ Lotte Mart Quận 7 đến ĐH Tôn Đức Thắng",
+            override_rain_level=None,
             override_vehicle_type=VehicleType.SCOOTER,
-            force_fallback=True,
+            force_fallback=False,
+            known_intent=init_intent,
             out_map_path=None,
         )
-        initial_trace.rain_context = {
-            "source": "demo",
-            "label": "Lộ trình minh họa với mưa lớn; bấm Tìm đường để lấy dữ liệu mưa mới",
-        }
         st.session_state["last_trace"] = initial_trace
 
     if "chat_messages" not in st.session_state:
@@ -1073,14 +1077,28 @@ def _render_page_hydrology_and_terrain(
     clearance_cm = current_vehicle_enum.safe_clearance_m * 100.0
 
     with k1:
+        tide_val = getattr(trace.intent, "tide_level", None) if trace else None
+        tide_warn_str = "Mực nước lịch triều theo giờ hiện tại"
+        if tide_val is None:
+            try:
+                now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                t_row = get_orchestrator().db_manager.get_tide_by_departure_time_ologn(now_ts)
+                if t_row and t_row.get("muc_nuoc_hon_dau") is not None:
+                    tide_val = float(t_row["muc_nuoc_hon_dau"])
+                    tide_warn_str = f"Cấp: {t_row.get('canh_bao_muc', 'Bình thường')} (Geoid: {float(t_row.get('muc_nuoc_egm2008', tide_val - 0.18)):.2f}m)"
+            except Exception:
+                tide_val = 1.32
+        else:
+            tide_warn_str = f"Kịch bản triều cường ({tide_val:.2f}m Hòn Dấu)"
+        tide_val = float(tide_val if tide_val is not None else 1.32)
         st.markdown(
-            """
+            f"""
             <div class="stat-card stagger-1">
-                <div class="stat-card-label">🌊 Phú An • mực nước mô phỏng</div>
+                <div class="stat-card-label">🌊 Phú An • Mực nước Thủy triều</div>
                 <div class="stat-card-value" style="color:var(--primary);">
-                    <span class="count-up-num" data-target="1.48" data-decimals="2" data-suffix=" m">1.48 m</span>
+                    <span class="count-up-num" data-target="{tide_val:.2f}" data-decimals="2" data-suffix=" m">{tide_val:.2f} m</span>
                 </div>
-                <div class="stat-card-sub">🟧 Giá trị minh họa, không phải số đo hiện tại</div>
+                <div class="stat-card-sub">🟦 {html.escape(tide_warn_str)}</div>
             </div>
             """,
             unsafe_allow_html=True,

@@ -59,6 +59,19 @@ LEGACY_GROQ_MODELS = {
     "llama-3.1-8b-instant": "openai/gpt-oss-20b",
 }
 
+# Ánh xạ tự động sang endpoint model thực tế trên Google / Groq khi mã hiển thị trả về 404
+_LIVE_GEMINI_FALLBACK_MODELS: Dict[str, List[str]] = {
+    "gemini-3.5-flash-lite": ["gemini-2.5-flash-lite", "gemini-2.0-flash"],
+    "gemini-flash-lite-latest": ["gemini-2.5-flash-lite", "gemini-2.0-flash"],
+    "gemini-3.8-flash": ["gemini-2.5-flash", "gemini-2.0-flash"],
+    "gemini-3.5-flash": ["gemini-2.5-flash", "gemini-2.0-flash"],
+}
+_LIVE_GROQ_FALLBACK_MODELS: Dict[str, List[str]] = {
+    "qwen/qwen3.8-27b": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
+    "openai/gpt-oss-120b": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
+    "openai/gpt-oss-20b": ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"],
+}
+
 
 class ProviderHTTPError(RuntimeError):
     """Only the HTTP status crosses this boundary; never retain the response body."""
@@ -154,6 +167,13 @@ def call_gemini_rest(
     t0 = time.perf_counter()
     try:
         resp = _SESSION.post(url, json=payload, headers=headers, timeout=timeout)
+        if isinstance(resp, requests.Response) and resp.status_code in (400, 404):
+            for alt_model in _LIVE_GEMINI_FALLBACK_MODELS.get(model, []):
+                rem = max(1.0, timeout - (time.perf_counter() - t0))
+                alt_url = f"https://generativelanguage.googleapis.com/v1beta/models/{alt_model}:generateContent"
+                resp = _SESSION.post(alt_url, json=payload, headers=headers, timeout=rem)
+                if resp.status_code == 200:
+                    break
     except requests.Timeout:
         raise ProviderTimeoutError("provider_timeout") from None
     except Exception:
@@ -224,6 +244,13 @@ def call_groq_rest(
     t0 = time.perf_counter()
     try:
         resp = _SESSION.post(url, json=payload, headers=headers, timeout=timeout)
+        if isinstance(resp, requests.Response) and resp.status_code in (400, 404):
+            for alt_model in _LIVE_GROQ_FALLBACK_MODELS.get(model, []):
+                rem = max(1.0, timeout - (time.perf_counter() - t0))
+                alt_payload = {**payload, "model": alt_model}
+                resp = _SESSION.post(url, json=alt_payload, headers=headers, timeout=rem)
+                if resp.status_code == 200:
+                    break
     except requests.Timeout:
         raise ProviderTimeoutError("provider_timeout") from None
     except Exception:

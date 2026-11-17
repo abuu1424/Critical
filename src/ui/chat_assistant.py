@@ -12,7 +12,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, Optional, Tuple
 
-from src.ai.area_status import ChatIntent, area_status_reference, is_area_status_question, render_area_status
+from src.ai.area_status import (
+    AREA_REFERENCES,
+    ChatIntent,
+    area_status_reference,
+    is_area_status_question,
+    render_area_status,
+)
 from src.ai.guardrails import (
     contains_secret_leak,
     detect_prompt_injection,
@@ -205,6 +211,27 @@ def process_user_chat_turn(
         ), None
 
     if known_intent is None and is_area_status_question(raw_query):
+        live_service = getattr(orchestrator, "rain_service", None)
+        if not force_fallback and live_service is not None:
+            reply, badge = render_area_status(
+                AREA_REFERENCES["quan 7"],
+                offline=False,
+                rain_service=live_service,
+                user_query=raw_query,
+                model_choice=model_choice,
+                groq_api_key=groq_api_key,
+            )
+            return ChatMessage(
+                role="assistant",
+                content=(
+                    reply
+                    + " Bạn muốn xem ước tính mưa tại Quận 7, Quận 8 hay Nhà Bè? "
+                    "Hãy chọn một khu vực để mình lấy ước tính mưa gần hiện tại tại điểm tham chiếu."
+                ),
+                timestamp=now_str,
+                badge=badge,
+                branch_code="AREA_STATUS",
+            ), None
         return ChatMessage(
             role="assistant",
             content="Bạn muốn xem ước tính mưa tại Quận 7, Quận 8 hay Nhà Bè? "
@@ -215,6 +242,34 @@ def process_user_chat_turn(
         ), None
 
     if chat_intent == ChatIntent.SOCIAL:
+        norm_social = normalize_for_security(raw_query)
+        live_service = getattr(orchestrator, "rain_service", None)
+        if (
+            not force_fallback
+            and live_service is not None
+            and any(
+                k in norm_social
+                for k in ("hom nay", "ntn", "the nao", "thoi tiet", "tinh hinh", "sao roi", "trieu cuong", "ra sao")
+            )
+        ):
+            reply, badge = render_area_status(
+                AREA_REFERENCES["quan 7"],
+                offline=False,
+                rain_service=live_service,
+                user_query=raw_query,
+                model_choice=model_choice,
+                groq_api_key=groq_api_key,
+            )
+            return (
+                ChatMessage(
+                    role="assistant",
+                    content=reply,
+                    timestamp=now_str,
+                    badge=badge,
+                    branch_code="AREA_STATUS",
+                ),
+                None,
+            )
         reply_text, badge_text = generate_conversational_reply_with_badge(
             raw_query=raw_query,
             active_rain=eff_rain,

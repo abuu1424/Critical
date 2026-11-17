@@ -33,12 +33,38 @@ _UNSET = object()
 
 
 def _location_mentioned(raw_query: str, location: str) -> bool:
-    """Accept a place only when its words occur in the user's message."""
+    """Accept a place only when its words (or standard Vietnamese abbreviations) occur in the user's message."""
     def words(value: str) -> str:
         return re.sub(r"[^a-z0-9]+", " ", strip_vietnamese_accents(value)).strip()
 
+    def expand_abbreviations(text: str) -> str:
+        s = f" {words(text)} "
+        s = re.sub(r"\bdh\b", "dai hoc", s)
+        s = re.sub(r"\bbv\b", "benh vien", s)
+        s = re.sub(r"\b(?:tdtu|tdt)\b", "ton duc thang", s)
+        s = re.sub(r"\bq\s*(\d+)\b", r"quan \1", s)
+        s = re.sub(r"\bkdc\b", "khu dan cu", s)
+        s = re.sub(r"\bkcx\b", "khu che xuat", s)
+        s = re.sub(r"\bkcn\b", "khu cong nghiep", s)
+        s = re.sub(r"\bubnd\b", "uy ban nhan dan", s)
+        return re.sub(r"\s+", " ", s).strip()
+
     place = words(location)
-    return bool(place and f" {place} " in f" {words(raw_query)} ")
+    if not place:
+        return False
+    query_words = words(raw_query)
+    if f" {place} " in f" {query_words} ":
+        return True
+
+    exp_place = expand_abbreviations(location)
+    exp_query = expand_abbreviations(raw_query)
+    if exp_place and f" {exp_place} " in f" {exp_query} ":
+        return True
+
+    stripped_place = re.sub(r"^(?:duong|pho|dai lo|tuyen)\s+", "", exp_place).strip()
+    if len(stripped_place) >= 4 and f" {stripped_place} " in f" {exp_query} ":
+        return True
+    return False
 
 
 class GeminiIntentExtractor:

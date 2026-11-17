@@ -818,9 +818,30 @@ class FloodAwarePathfinder:
         start_node = self.find_nearest_node(origin_coords)
         end_node = self.find_nearest_node(dest_coords)
 
-        # Nếu 2 địa điểm gần nhau cùng rơi vào 1 nút trên đồ thị, tự động chọn nút kế cận
+        # Nếu 2 địa điểm gần nhau cùng rơi vào 1 nút trên đồ thị, chọn cặp nút (u, v) bám sát hướng di chuyển nhất
         if start_node == end_node:
-            end_node = self.find_nearest_node(dest_coords, exclude_node=start_node)
+            alt_end = self.find_nearest_node(dest_coords, exclude_node=start_node)
+            alt_start = self.find_nearest_node(origin_coords, exclude_node=end_node)
+            if alt_end and alt_start and alt_end != start_node and alt_start != end_node:
+                s_data = self.graph.nodes.get(start_node, {})
+                ae_data = self.graph.nodes.get(alt_end, {})
+                as_data = self.graph.nodes.get(alt_start, {})
+                cost_keep_start = SpatialService.haversine_distance_m(
+                    origin_coords, (float(s_data.get("y", 0.0)), float(s_data.get("x", 0.0)))
+                ) + SpatialService.haversine_distance_m(
+                    dest_coords, (float(ae_data.get("y", 0.0)), float(ae_data.get("x", 0.0)))
+                )
+                cost_keep_end = SpatialService.haversine_distance_m(
+                    origin_coords, (float(as_data.get("y", 0.0)), float(as_data.get("x", 0.0)))
+                ) + SpatialService.haversine_distance_m(
+                    dest_coords, (float(s_data.get("y", 0.0)), float(s_data.get("x", 0.0)))
+                )
+                if cost_keep_end < cost_keep_start and nx.has_path(self.graph, alt_start, end_node):
+                    start_node = alt_start
+                else:
+                    end_node = alt_end
+            else:
+                end_node = alt_end
 
         def shortest_weight(u, v, d):
             if self.graph.is_multigraph() and d and isinstance(next(iter(d.values())), dict):
