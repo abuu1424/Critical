@@ -121,3 +121,15 @@ def test_text_colors_meet_wcag_aa():
     for fg, bg in [("#56687A", "#F4F7FA"), ("#64748B", "#FFFFFF"), ("#B91C1C", "#FEE2E2"), ("#047857", "#F0FDF4"),
                    ("#92400E", "#FEF3C7"), ("#15803D", "#DCFCE7"), ("#C2410C", "#FFFFFF")]:
         assert _contrast(fg, bg) >= 4.5, (fg, bg)
+
+
+def test_no_deprecated_use_container_width():
+    """Streamlit báo `use_container_width` "will be removed after 2025-12-31"; dùng width="stretch".
+    Riêng st_folium (thư viện ngoài) vẫn dùng tham số cũ của chính nó."""
+    root = Path(__file__).resolve().parents[1]
+    offenders = []
+    for p in [root / "app.py", *(root / "src").rglob("*.py")]:
+        for no, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            if "use_container_width" in line and "st_folium(" not in line and "getattr(" not in line:
+                offenders.append(f"{p.relative_to(root)}:{no}")
+    assert offenders == []

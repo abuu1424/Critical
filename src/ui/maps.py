@@ -194,7 +194,7 @@ def render_3d_map(
     if terrain_mode:
         st.plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
-            use_container_width=True,
+            width="stretch",
             config={"displayModeBar": False},
         )
         render_flood_depth_scale_bar()
@@ -205,7 +205,7 @@ def render_3d_map(
     except ImportError:
         st.plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
-            use_container_width=True,
+            width="stretch",
             config={"displayModeBar": False},
         )
         render_flood_depth_scale_bar()
@@ -401,5 +401,5 @@ def render_3d_map(
         map_style="https://basemaps.cartocdn.com/gl/dark-matter-nolabels-gl-style/style.json",
         tooltip={"text": "{name}\n{label}"},
     )
-    st.pydeck_chart(deck, use_container_width=True, height=map_height)
+    st.pydeck_chart(deck, width="stretch", height=map_height)
     render_flood_depth_scale_bar()
