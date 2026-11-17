@@ -492,10 +492,6 @@ def _render_page_map(
                 key="ui_rain_segmented",
             )
             st.session_state["rain_select"] = selected_rain_key
-            current_rain_enum = rain_options[selected_rain_key][1] or (
-                getattr(st.session_state.get("last_trace"), "intent", None).rain_level
-                if st.session_state.get("last_trace") else RainLevel.MEDIUM
-            )
 
             # Thanh trượt "Chấp nhận đi vòng tối đa: X%"
             max_detour_val = st.slider(
@@ -545,7 +541,6 @@ def _render_page_map(
                         st.session_state["rain_select"] = "none"
                         st.session_state["rain_preset_pending"] = "none"
                         st.session_state["vehicle_select"] = "scooter"
-                        current_rain_enum = SCENARIO_1_DRY_WEATHER.rain_level
                         current_vehicle_enum = SCENARIO_1_DRY_WEATHER.vehicle_type
                         preset_tide_level = SCENARIO_1_DRY_WEATHER.tide_hon_dau_m
                         preset_dep_time = SCENARIO_1_DRY_WEATHER.departure_time
@@ -557,7 +552,6 @@ def _render_page_map(
                         st.session_state["rain_select"] = "heavy"
                         st.session_state["rain_preset_pending"] = "heavy"
                         st.session_state["vehicle_select"] = "scooter"
-                        current_rain_enum = SCENARIO_2_HEAVY_RAIN.rain_level
                         current_vehicle_enum = SCENARIO_2_HEAVY_RAIN.vehicle_type
                         preset_tide_level = SCENARIO_2_HEAVY_RAIN.tide_hon_dau_m
                         preset_dep_time = SCENARIO_2_HEAVY_RAIN.departure_time
@@ -569,7 +563,6 @@ def _render_page_map(
                         st.session_state["rain_select"] = "heavy"
                         st.session_state["rain_preset_pending"] = "heavy"
                         st.session_state["vehicle_select"] = "scooter"
-                        current_rain_enum = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.rain_level
                         current_vehicle_enum = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.vehicle_type
                         preset_tide_level = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.tide_hon_dau_m
                         preset_dep_time = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.departure_time

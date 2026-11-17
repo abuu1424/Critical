@@ -11,11 +11,29 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt -r requirements-dev.txt
-      - name: Offline tests and coverage
+      - name: Check unused code and print calls in Quốc's changed files
+        run: |
+          python -m ruff check --select F401,F841,T201 app.py src/ai/conversation_context.py src/ai/area_status.py src/ui/browser_route_memory.py src/ui/chat_assistant.py src/ui/liquid_glass_theme.py tests/test_conversation_context.py tests/test_chat_ui_concise.py
+          # This manual evaluation script intentionally prints its measured results.
+          python -m ruff check --select F401,F841 tests/live_chat_language_eval.py
+      - name: Offline functional tests and coverage
         env:
           COVERAGE_FILE: ${{ runner.temp }}/quoc-coverage
           TMPDIR: ${{ runner.temp }}
           PYTHON_DOTENV_DISABLED: '1'
         run: |
-          python -m pytest tests -q --cov=src/deterministic --cov-branch --cov-report=term --cov-report=json:${{ runner.temp }}/quoc-coverage.json
+          python -m pytest tests -q \
+            --deselect=tests/test_database.py::test_tide_lookup_by_departure_time_ologn \
+            --deselect=tests/test_pathfinder.py::TestFloodAwarePathfinder::test_tuesday_week2_dual_dijkstra_and_latency_under_50ms \
+            --deselect=tests/test_ui_and_feedback.py::test_benchmark_runner_100_queries_sla \
+            --cov=src/deterministic --cov-branch --cov-report=term --cov-report=json:${{ runner.temp }}/quoc-coverage.json
           python scripts/check_deterministic_coverage.py "${{ runner.temp }}/quoc-coverage.json"
+      - name: Latency checks without coverage overhead
+        env:
+          TMPDIR: ${{ runner.temp }}
+          PYTHON_DOTENV_DISABLED: '1'
+        run: |
+          python -m pytest -q \
+            tests/test_database.py::test_tide_lookup_by_departure_time_ologn \
+            tests/test_pathfinder.py::TestFloodAwarePathfinder::test_tuesday_week2_dual_dijkstra_and_latency_under_50ms \
+            tests/test_ui_and_feedback.py::test_benchmark_runner_100_queries_sla
