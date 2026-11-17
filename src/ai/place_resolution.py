@@ -1,0 +1,95 @@
+"""Resolve user-quoted place typos against existing, locatable names."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+
+from src.ai.fallback_rules import StaticFallbackExtractor
+from src.ai.guardrails import normalize_for_security
+from src.deterministic.spatial_utils import SpatialService
+
+
+@dataclass(frozen=True)
+class PlaceResolution:
+    """A confirmed place, an ambiguous spelling, or an invalid model claim."""
+
+    value: str | None = None
+    correction: tuple[str, str] | None = None
+    ambiguous: bool = False
+
+
+def _distance(left: str, right: str) -> int:
+    """Count insertions, deletions, substitutions and adjacent transpositions."""
+    rows = [[0] * (len(right) + 1) for _ in range(len(left) + 1)]
+    for i in range(len(left) + 1):
+        rows[i][0] = i
+    for j in range(len(right) + 1):
+        rows[0][j] = j
+    for i, a in enumerate(left, 1):
+        for j, b in enumerate(right, 1):
+            cost = 0 if a == b else 1
+            rows[i][j] = min(rows[i - 1][j] + 1, rows[i][j - 1] + 1,
+                             rows[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and a == right[j - 2] and left[i - 2] == b:
+                rows[i][j] = min(rows[i][j], rows[i - 2][j - 2] + 1)
+    return rows[-1][-1]
+
+
+@lru_cache(maxsize=1)
+def _candidates() -> tuple[tuple[str, str, tuple[float, float]], ...]:
+    """Index existing POIs and route roads without modifying their data."""
+    names = list(StaticFallbackExtractor.KNOWN_LOCATIONS)
+    roads, _ = SpatialService._get_sqlite_cache(SpatialService.DEFAULT_SQLITE_PATH)
+    names.extend(name for name, _ in roads)
+    result = []
+    seen: set[str] = set()
+    for name in names:
+        norm = normalize_for_security(name)
+        if norm in seen or len(norm) < 4:
+            continue
+        coords = SpatialService.geocode_offline(name)
+        if coords is not None:
+            seen.add(norm)
+            result.append((name, norm, coords))
+    return tuple(result)
+
+
+def resolve_place(span: str, proposed: str) -> PlaceResolution:
+    """Accept a model's place only when it matches the user's quoted words."""
+    source = normalize_for_security(span)
+    claim = normalize_for_security(proposed)
+    if not source or not claim:
+        return PlaceResolution()
+    locatable_as_written = (
+        source == claim and SpatialService.geocode_offline(span) is not None
+    )
+    candidates = _candidates()
+    exact = [(name, coords) for name, norm, coords in candidates if norm == source]
+    if exact:
+        allowed = {coords for _, coords in exact}
+        if source == claim or SpatialService.geocode_offline(proposed) in allowed:
+            return PlaceResolution(value=span)
+        return PlaceResolution()
+
+    # A shortened name such as "Tân Thuận" may denote several distinct places.
+    suffix = [(name, coords) for name, norm, coords in candidates
+              if len(source) >= 6 and norm.endswith(f" {source}")]
+    if len({coords for _, coords in suffix}) > 1:
+        return PlaceResolution(ambiguous=True)
+
+    limit = 1 if len(source) <= 7 else 2
+    ranked = [(name, coords, _distance(source, norm)) for name, norm, coords in candidates
+              if abs(len(source) - len(norm)) <= limit]
+    if not ranked:
+        return PlaceResolution(value=span) if locatable_as_written else PlaceResolution()
+    best = min(score for _, _, score in ranked)
+    if best > limit:
+        return PlaceResolution(value=span) if locatable_as_written else PlaceResolution()
+    winners = [(name, coords) for name, coords, score in ranked if score == best]
+    if len({coords for _, coords in winners}) != 1:
+        return PlaceResolution(ambiguous=True)
+    name, coords = winners[0]
+    if source != claim and SpatialService.geocode_offline(proposed) != coords:
+        return PlaceResolution()
+    return PlaceResolution(value=name, correction=(span, name))

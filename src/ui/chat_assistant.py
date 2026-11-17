@@ -404,6 +404,22 @@ def process_user_chat_turn(
             content += " Mưa dùng mức mặc định do chưa có dữ liệu hiện tại."
         details = trace.final_response.natural_language_answer
         route_summary = None
+    if understanding is not None:
+        if understanding.corrections:
+            corrections = "; ".join(
+                f"“{original}” là “{corrected}”"
+                for original, corrected in understanding.corrections
+            )
+            content = f"Mình hiểu {corrections}. {content}"
+        if understanding.secondary_weather_area:
+            reference = AREA_REFERENCES.get(understanding.secondary_weather_area)
+            if reference is not None:
+                weather, _ = render_area_status(
+                    reference, offline=force_fallback,
+                    rain_service=getattr(orchestrator, "rain_service", None),
+                    compact=True,
+                )
+                content += f"\n{weather}"
     assistant_msg = ChatMessage(
         role="assistant",
         content=content,
