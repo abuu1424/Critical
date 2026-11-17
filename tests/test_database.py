@@ -1011,5 +1011,150 @@ def test_landmark_and_partial_token_geocoding_coverage():
         assert ALLOWED_BOUNDING_BOX["min_lon"] <= lon <= ALLOWED_BOUNDING_BOX["max_lon"], f"{q} lon={lon} ngoài vùng"
 
 
+def test_spatial_service_token_subset_alley_and_nominatim_branches(tmp_path, monkeypatch):
+    """
+    Kiểm thử đầy đủ các nhánh xử lý địa chỉ thực tế trong SpatialService:
+    - Tra cứu số nhà -> hẻm tương ứng trong SQLite ('517 Lê Văn Lương' -> 'Hẻm 517 Lê Văn Lương')
+    - Khớp tập từ khóa không liền kề (Token-Subset Matching) cho POI và đường SQLite
+    - Định vị Nominatim bounded fallback (mock urllib offline) kèm cache RAM và xử lý lỗi
+    """
+    import io
+    import json
+    from pathlib import Path
+    import shutil
+    from src.deterministic.spatial_utils import SpatialService, clean_address_query
+
+    repo_db_path = Path(__file__).resolve().parent.parent / "data" / "processed" / "flood_route.db"
+    db_path = str(tmp_path / "flood_route.db")
+    shutil.copy2(repo_db_path, db_path)
+    monkeypatch.setattr(SpatialService, "DEFAULT_SQLITE_PATH", db_path)
+    monkeypatch.setattr(SpatialService, "_SQLITE_STREET_CACHE", {})
+    monkeypatch.setattr(SpatialService, "_SQLITE_EXACT_MAP", {})
+    monkeypatch.setattr(SpatialService, "_NOMINATIM_CACHE", {})
+
+    # 1. Clean query edge branches & house-number alley lookup
+    assert clean_address_query("517 Lê Văn Lương, Quận 7") == "le van luong"
+    assert clean_address_query("Q7") == "q7"
+    alley_coords = SpatialService.geocode_offline("517 Lê Văn Lương")
+    assert alley_coords is not None
+
+    # 2. Substring fallback & Non-contiguous Token-Subset Matching
+    assert SpatialService.geocode_offline("   ") is None
+    assert SpatialService.geocode_offline("!!!") is None
+    assert SpatialService._lookup_road_in_sqlite("ab") is None
+    assert SpatialService._lookup_road_in_sqlite("zzzzkhongtontai") is None
+    assert SpatialService._match_by_token_subset("ab") is None
+    assert SpatialService._match_by_token_subset("!!!") is None
+    assert SpatialService._match_by_token_subset("cong vien khu") is None  # chi toan tu chung
+    assert SpatialService.geocode_offline("công viên hoa đào") is not None  # khop cong vien hoa anh dao
+    assert SpatialService.geocode_offline("đại lộ văn linh") is not None
+    assert SpatialService.geocode_offline("hẻm nguyễn thị thập không tồn tại xyz") is not None
+
+    # 3. Nominatim bounded geocoding (online mode mocked offline)
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
+    monkeypatch.delenv("GOOGLE_MAPS_API_KEY", raising=False)
+
+    class _FakeResp:
+        def __init__(self, payload: object) -> None:
+            self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+        def read(self) -> bytes:
+            return self._buf.read()
+
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    def _fake_urlopen(req, timeout=2.5):
+        url_str = getattr(req, "full_url", str(req))
+        if "Cafe+Test+Q7" in url_str or "Cafe%20Test%20Q7" in url_str:
+            return _FakeResp([{"lat": "10.7351", "lon": "106.7012"}])
+        if "Loi+Mang" in url_str or "Loi%20Mang" in url_str:
+            raise OSError("Simulated offline network error")
+        return _FakeResp([])
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+
+    assert SpatialService.geocode("ab") is None
+    assert SpatialService._geocode_nominatim_bounded("xy") is None
+    found = SpatialService.geocode("Cafe Test Q7")
+    assert found == (10.7351, 106.7012)
+    # Hit cache RAM lan 2
+    assert SpatialService.geocode("Cafe Test Q7") == (10.7351, 106.7012)
+    # Empty response & exception handling
+    assert SpatialService.geocode("Khong Co Trong Ban Do XYZ") is None
+    assert SpatialService.geocode("Loi Mang XYZ") is None
+
+
+def test_pathfinder_sqlite_detail_graph_and_same_node_resolution(tmp_path, monkeypatch):
+    """
+    Kiểm thử nạp đồ thị chi tiết từ SQLite (_get_sqlite_detail_pathfinder), điều hướng fallback
+    từ đồ thị hành lang sang đồ thị chi tiết và tách cặp nút khi 2 điểm cùng rơi vào 1 giao lộ.
+    """
+    from pathlib import Path
+    import shutil
+    import networkx as nx
+    from src.deterministic.pathfinder import FloodAwarePathfinder
+    from src.schemas.pipeline_schemas import RainLevel, VehicleType
+
+    repo_db_path = Path(__file__).resolve().parent.parent / "data" / "processed" / "flood_route.db"
+    db_path = str(tmp_path / "flood_route.db")
+    shutil.copy2(repo_db_path, db_path)
+
+    # Clear & test cache misses / invalid path
+    monkeypatch.setattr(FloodAwarePathfinder, "_SQLITE_DETAIL_PATHFINDER_CACHE", {})
+    assert FloodAwarePathfinder._get_sqlite_detail_pathfinder(str(tmp_path / "missing.db")) is None
+
+    detail_pf = FloodAwarePathfinder._get_sqlite_detail_pathfinder(db_path)
+    assert detail_pf is not None
+    assert detail_pf.graph.number_of_edges() > 1000
+    # Cache hit
+    assert FloodAwarePathfinder._get_sqlite_detail_pathfinder(db_path) is detail_pf
+
+    # Test compute_routes on detail graph (Cong vien Ho Ban Nguyet -> Vietopia)
+    res = detail_pf.compute_routes(
+        origin_coords=(10.731033, 106.720309),
+        dest_coords=(10.741850, 106.699350),
+        rain_level=RainLevel.HEAVY,
+        vehicle_type=VehicleType.SCOOTER,
+    )
+    assert res.flood_aware_path.total_length_m > 500.0
+    assert len(res.flood_aware_path.coordinates) >= 5
+
+    # Test corridor -> SQLite detail fallback path
+    corridor_pf = FloodAwarePathfinder(optimize_ram=False)
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
+    monkeypatch.setattr(
+        FloodAwarePathfinder,
+        "_get_sqlite_detail_pathfinder",
+        classmethod(lambda cls, db_path="": detail_pf),
+    )
+    res_fallback = corridor_pf.compute_routes(
+        origin_coords=(10.731033, 106.720309),
+        dest_coords=(10.741850, 106.699350),
+        rain_level=RainLevel.MEDIUM,
+        vehicle_type=VehicleType.MOTORBIKE,
+    )
+    assert res_fallback.shortest_path.total_length_m > 500.0
+
+    # Test same-node tie-breaking (start_node == end_node)
+    g = nx.DiGraph()
+    g.add_node("N1", y=10.7400, x=106.7000)
+    g.add_node("N2", y=10.7450, x=106.7000)
+    g.add_edge("N1", "N2", length_m=550.0, risk_score=0.1, sink_depth_m=0.05)
+    g.add_edge("N2", "N1", length_m=550.0, risk_score=0.1, sink_depth_m=0.05)
+    small_pf = FloodAwarePathfinder(graph=g, enable_edge_splitting=False, optimize_ram=False)
+    res_same = small_pf.compute_routes(
+        origin_coords=(10.7402, 106.7000),
+        dest_coords=(10.7408, 106.7000),
+        rain_level=RainLevel.NONE,
+        vehicle_type=VehicleType.CAR,
+    )
+    assert res_same.shortest_path.total_length_m >= 500.0
+
+
+
 
 
