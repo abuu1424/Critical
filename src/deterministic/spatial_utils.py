@@ -250,6 +250,7 @@ class SpatialService:
 
         street_list: List[Tuple[str, Tuple[float, float]]] = []
         exact_map: Dict[str, Tuple[float, float]] = {}
+        grouped_pts: Dict[str, List[Tuple[float, float]]] = {}
 
         try:
             with sqlite3.connect(db_path) as conn:
@@ -273,12 +274,23 @@ class SpatialService:
                     mid_idx = (len(pts) - 1) // 2
                     lon_str, lat_str = pts[mid_idx]
                     coords = (float(lat_str), float(lon_str))
-                    street_list.append((road_norm, coords))
-                    if road_norm not in exact_map:
-                        exact_map[road_norm] = coords
+                    grouped_pts.setdefault(road_norm, []).append(coords)
+
+                for road_norm, coord_list in grouped_pts.items():
+                    if len(coord_list) == 1:
+                        rep_coords = coord_list[0]
+                    else:
+                        avg_lat = sum(c[0] for c in coord_list) / len(coord_list)
+                        avg_lon = sum(c[1] for c in coord_list) / len(coord_list)
+                        rep_coords = min(
+                            coord_list,
+                            key=lambda c: (c[0] - avg_lat) ** 2 + (c[1] - avg_lon) ** 2,
+                        )
+                    street_list.append((road_norm, rep_coords))
+                    exact_map[road_norm] = rep_coords
                     short_norm = _SHORT_ROAD_PREFIX_RE.sub("", road_norm).strip()
                     if short_norm and short_norm not in exact_map:
-                        exact_map[short_norm] = coords
+                        exact_map[short_norm] = rep_coords
         except Exception:
             return [], {}
 
@@ -343,6 +355,19 @@ class SpatialService:
             admin_stripped = raw_norm
 
         cleaned_norm = clean_address_query(location_name)
+
+        # Hỗ trợ định vị chính xác số nhà dựa trên các con hẻm mang số nhà tương ứng trong SQLite (VD: '517 Lê Văn Lương' -> 'hem 517 le van luong')
+        num_match = re.match(r"^(?:so\s+|hem\s+|ngo\s+)?(\d+[a-z0-9/\-]*)\s+", admin_stripped)
+        if num_match and cleaned_norm:
+            house_num = num_match.group(1)
+            for alley_cand in (
+                f"hem {house_num} {cleaned_norm}",
+                f"hem {house_num} duong {cleaned_norm}",
+                f"hem {house_num.split('/')[0]} {cleaned_norm}",
+                f"hem {house_num.split('/')[0]} duong {cleaned_norm}",
+            ):
+                if alley_cand in exact_road_map:
+                    return exact_road_map[alley_cand]
 
         # Bước 1b (Exact POI Match trên chuỗi đã làm sạch khi không trùng tên đường SQLite)
         if admin_stripped not in exact_road_map:
