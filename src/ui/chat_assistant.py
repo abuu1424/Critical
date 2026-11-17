@@ -26,6 +26,7 @@ from src.ai.guardrails import (
     safe_refusal_message,
 )
 from src.ai.llm_provider import execute_llm_request
+from src.ai.conversation_context import ChatKind, ChatTurnResult
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator, PipelineExecutionTrace
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch, VehicleType
 
@@ -39,6 +40,7 @@ class ChatMessage:
     badge: Optional[str] = None
     branch_code: Optional[str] = None
     route_summary: Optional[str] = None
+    details: Optional[str] = None
 
 
 # Full matches only: a greeting prefix must never hide a road/route question.
@@ -167,6 +169,7 @@ def process_user_chat_turn(
     model_choice: str = "auto",
     known_intent: Optional[ExtractedIntent] = None,
     groq_api_key: Optional[str] = None,
+    understanding: Optional[ChatTurnResult] = None,
 ) -> Tuple[ChatMessage, Optional[PipelineExecutionTrace]]:
     """
     Xử lý 1 lượt tin nhắn từ khung chat:
@@ -190,6 +193,50 @@ def process_user_chat_turn(
             None,
         )
 
+    if understanding is not None:
+        if understanding.clarification:
+            return ChatMessage(role="assistant", content=understanding.clarification,
+                               timestamp=now_str, badge=understanding.source,
+                               branch_code="CLARIFY"), None
+        if understanding.kind == ChatKind.HELP:
+            return ChatMessage(
+                role="assistant", timestamp=now_str, branch_code="HELP",
+                content="Bạn cho mình tên đường hoặc vị trí, tình trạng ngập và độ sâu nếu biết. "
+                        "Mình chỉ ghi báo cáo sau khi bạn cung cấp thông tin thực tế.",
+                badge=understanding.source,
+            ), None
+        if understanding.kind == ChatKind.SOCIAL:
+            social = understanding.reply or (
+                "Cảm ơn bạn!" if "cảm ơn" in raw_query.casefold() else
+                "Xin chào! Mình có thể tìm đường, xem mưa hoặc giúp bạn báo ngập ở Quận 7, Quận 8 và Nhà Bè."
+            )
+            return ChatMessage(role="assistant", content=social, timestamp=now_str,
+                               badge=understanding.source, branch_code="CHAT"), None
+        if understanding.kind == ChatKind.UNSUPPORTED:
+            return ChatMessage(
+                role="assistant", timestamp=now_str, branch_code="REFUSE",
+                content="Mình hỗ trợ tìm đường, xem mưa và báo ngập ở Quận 7, Quận 8 và Nhà Bè.",
+                badge=understanding.source,
+            ), None
+        if understanding.kind == ChatKind.WEATHER:
+            reference = AREA_REFERENCES.get(understanding.area or "")
+            if reference is None:
+                return ChatMessage(
+                    role="assistant", timestamp=now_str, branch_code="AREA_STATUS",
+                    content="Bạn muốn xem mưa ở Quận 7, Quận 8 hay Nhà Bè?",
+                    badge=understanding.source,
+                ), None
+            reply, badge = render_area_status(
+                reference, offline=force_fallback,
+                rain_service=getattr(orchestrator, "rain_service", None),
+                model_choice=model_choice, groq_api_key=groq_api_key, compact=True,
+            )
+            return ChatMessage(role="assistant", content=reply, timestamp=now_str,
+                               badge=badge, branch_code="AREA_STATUS"), None
+        known_intent = understanding.intent
+        override_vehicle = None
+        override_rain = understanding.explicit_rain
+
     area_reference = area_status_reference(raw_query) if known_intent is None else None
     chat_intent = (
         ChatIntent.AREA_STATUS if area_reference is not None else
@@ -197,6 +244,7 @@ def process_user_chat_turn(
         else ChatIntent.PIPELINE
     )
     if chat_intent == ChatIntent.AREA_STATUS:
+        assert area_reference is not None
         reply, badge = render_area_status(
             area_reference,
             offline=force_fallback,
@@ -324,9 +372,41 @@ def process_user_chat_turn(
                 + _RISK_NOTE
             )
 
+    content = trace.final_response.natural_language_answer
+    details = None
+    if understanding is not None and trace.computation is not None:
+        computation = trace.computation
+        status = getattr(computation.route_status, "value", computation.route_status)
+        short_m = computation.shortest_path.total_length_m
+        candidate_m = computation.flood_aware_path.total_length_m
+        extra_m = computation.distance_overhead_m
+        lead = (
+            "⚠️ Chỉ để tham khảo: tuyến có đoạn vượt ngưỡng mô hình. "
+            if status == "reference_only" else
+            "⚠️ Chỉ để tham khảo: chưa xác nhận tuyến đạt ngưỡng. "
+            if status != "meets_threshold" or trace.decision.branch == RouteBranch.WARN else ""
+        )
+        candidate_label = (
+            "tuyến ít rủi ro hơn" if computation.flood_aware_path.average_risk_score
+            < computation.shortest_path.average_risk_score else "tuyến thay thế"
+        )
+        content = (
+            f"{lead}Từ {trace.intent.origin} đến {trace.intent.destination}: "
+            f"tuyến ngắn nhất {short_m:.0f} m; {candidate_label} {candidate_m:.0f} m "
+            f"(dài thêm {extra_m:.0f} m). Đây là ước lượng, không đảm bảo không ngập."
+        )
+        rain_source = trace.rain_context.get("source", "default")
+        if rain_source == "Open-Meteo":
+            content += " Mưa: Open-Meteo."
+        elif rain_source == "user":
+            content += " Mưa theo mô tả của bạn."
+        else:
+            content += " Mưa dùng mức mặc định do chưa có dữ liệu hiện tại."
+        details = trace.final_response.natural_language_answer
+        route_summary = None
     assistant_msg = ChatMessage(
         role="assistant",
-        content=trace.final_response.natural_language_answer,
+        content=content,
         timestamp=now_str,
         badge=(branch_labels.get(trace.decision.branch, trace.decision.branch.value.upper())
                + (" • Ý định: AI" if trace.intent.extraction_source == "llm" else " • Ý định: quy tắc")
@@ -334,5 +414,6 @@ def process_user_chat_turn(
                   else " • Trả lời: mẫu cố định")),
         branch_code=trace.decision.branch.value.upper(),
         route_summary=route_summary,
+        details=details,
     )
     return assistant_msg, trace
