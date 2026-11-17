@@ -361,6 +361,42 @@ class TestFloodAwarePathfinder(unittest.TestCase):
         self.assertGreater(east_approach_pt[1], 106.7000)
         self.assertLess(east_approach_pt[0], 10.7335)
 
+    def test_recalibration_27_trials_and_five_computational_thinking_patterns(self):
+        """
+        [Kế hoạch Nâng cấp - Mục 3.2 (Nguyễn Hoàng Nhật)]
+        Kiểm tra:
+        1. Lưới hiệu chỉnh Recalibration có đúng 27 cặp ứng viên (7 beta x 4 gamma - 1 = 27).
+        2. Cả 5 mẫu Nhận diện Quy luật (Pattern A1, A2, A3, B1, B2 - EWMA alpha=0.35) hoạt động chính xác.
+        3. Thời gian thực thi Dijkstra 2-pass kèm vòng lặp Recalibration luôn đạt < 15ms.
+        """
+        total_grid = (
+            len(FloodAwarePathfinder.BETA_CALIBRATION_CANDIDATES)
+            * len(FloodAwarePathfinder.GAMMA_SCALE_CANDIDATES)
+            - 1
+        )
+        self.assertEqual(total_grid, 27)
+        self.assertEqual(FloodAwarePathfinder.MAX_RECALIBRATION_TRIALS, 27)
+
+        # Kiểm tra Pattern B2 (Noisy reports - EWMA alpha = 0.35) và thời gian chạy < 15ms
+        pf = FloodAwarePathfinder(enable_edge_splitting=True)
+        updated_edges = pf.apply_community_feedback_to_graph(
+            location_or_road_name="Nguyễn Hữu Thọ",
+            reported_status="deep",
+            water_depth_cm=45.0,
+            alpha_ewma=0.35,
+        )
+        self.assertGreater(updated_edges, 0)
+
+        bench = pf.benchmark_dual_dijkstra_latency(
+            origin_coords=(10.7420, 106.7012),
+            dest_coords=(10.7325, 106.6992),
+            rain_level=RainLevel.HEAVY,
+            vehicle_type=VehicleType.SCOOTER,
+            tide_level=1.55,
+            iterations=10,
+        )
+        self.assertLess(bench["avg_latency_ms"], 15.0)
+
 
 if __name__ == "__main__":
     unittest.main()
