@@ -229,7 +229,8 @@ def process_user_chat_turn(
             reply, badge = render_area_status(
                 reference, offline=force_fallback,
                 rain_service=getattr(orchestrator, "rain_service", None),
-                model_choice=model_choice, groq_api_key=groq_api_key, compact=True,
+                user_query=raw_query, model_choice=model_choice,
+                groq_api_key=groq_api_key, compact=True,
             )
             return ChatMessage(role="assistant", content=reply, timestamp=now_str,
                                badge=badge, branch_code="AREA_STATUS"), None
