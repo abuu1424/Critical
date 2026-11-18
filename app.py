@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import urllib.parse
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -44,6 +45,8 @@ import streamlit as st
 
 from src.ai.llm_provider import SUPPORTED_MODELS
 from src.ai.conversation_context import ChatContext, ChatKind, understand_chat_turn
+from src.ai.area_status import is_area_status_question
+from src.ai.guardrails import normalize_for_security
 from src.database.demo_scenarios import (
     SCENARIO_1_DRY_WEATHER,
     SCENARIO_2_HEAVY_RAIN,
@@ -288,6 +291,32 @@ def _run_route_search_from_form(
     st.session_state["chat_messages"].append(assistant_msg)
 
 
+_QUICK_CHAT_QUESTIONS = {
+    "route": "Bạn muốn đi từ đâu đến đâu? Hãy nhập ‘Từ [điểm đi] đến [điểm đến]’.",
+    "weather": "Bạn muốn kiểm tra mưa ở khu vực nào? Mình hỗ trợ Quận 7, Quận 8 và Nhà Bè.",
+    "report": (
+        "Bạn muốn báo ngập ở đâu? Cho mình vị trí, tình trạng ngập bạn quan sát "
+        "và độ sâu nếu biết. Mình chỉ ghi nhận sau khi bạn cung cấp thông tin."
+    ),
+}
+_QUICK_WEATHER_AREAS = {
+    "quan 7": "quan 7", "q7": "quan 7", "q 7": "quan 7",
+    "quan 8": "quan 8", "q8": "quan 8", "q 8": "quan 8",
+    "nha be": "nha be",
+}
+
+
+def _start_quick_chat(topic: str) -> None:
+    """Ask for user facts before any quick action invokes the chat pipeline."""
+    st.session_state["chat_context"] = ChatContext()
+    st.session_state["chat_memory_loaded"] = True
+    st.session_state["chat_quick_topic"] = topic
+    st.session_state["chat_messages"].append(ChatMessage(
+        role="assistant", content=_QUICK_CHAT_QUESTIONS[topic],
+        timestamp=now_vn().strftime("%H:%M"), branch_code="CLARIFY",
+    ))
+
+
 def _handle_user_chat_submit(
     user_text: str,
     orchestrator: FloodPipelineOrchestrator,
@@ -306,17 +335,26 @@ def _handle_user_chat_submit(
     active_model = st.session_state.get("ai_model_choice", "auto")
     groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
     is_offline = force_offline or (active_model == "offline")
+    quick_topic = st.session_state.pop("chat_quick_topic", None)
+    selected_area = (_QUICK_WEATHER_AREAS.get(normalize_for_security(cleaned))
+                     if quick_topic == "weather" else None)
+    effective_query = f"thời tiết hiện tại {cleaned}?" if selected_area else cleaned
+    use_weather_rules = quick_topic == "weather" and bool(
+        selected_area or is_area_status_question(cleaned)
+    )
 
     with st.spinner("Đang xử lý câu hỏi..."):
         understood = understand_chat_turn(
-            cleaned,
+            effective_query,
             st.session_state.get("chat_context", ChatContext()),
-            force_fallback=is_offline,
+            force_fallback=is_offline or use_weather_rules,
             model_choice=active_model,
             groq_api_key=groq_k,
         )
+        if use_weather_rules and understood.kind == ChatKind.WEATHER:
+            understood = replace(understood, source="quick_selection")
         assistant_msg, new_trace = process_user_chat_turn(
-            raw_query=cleaned,
+            raw_query=effective_query,
             orchestrator=orchestrator,
             force_fallback=is_offline,
             model_choice=active_model,
@@ -330,7 +368,6 @@ def _handle_user_chat_submit(
     if new_trace is not None:
         st.session_state["last_trace"] = new_trace
         if new_trace.decision.branch.value == "clarify":
-            from dataclasses import replace
             st.session_state["chat_context"] = replace(understood.context, pending=True)
         if new_trace.intent.origin:
             st.session_state["origin_input"] = new_trace.intent.origin
@@ -979,24 +1016,28 @@ def _render_page_ai_and_crowdsourcing(
 
             # Gợi ý nhanh đồng bộ kích thước, không lệch dòng
             qa1, qa2, qa3 = st.columns(3, vertical_alignment="center")
-            quick_chat_prompt: Optional[str] = None
+            quick_chat_topic: Optional[str] = None
             with qa1:
                 if st.button("🧭 Tìm đường", width="stretch"):
-                    quick_chat_prompt = "Mình đi từ Cầu Kênh Tẻ đến RMIT, đường nào ít ngập?"
+                    quick_chat_topic = "route"
             with qa2:
                 if st.button("🌦️ Kiểm tra mưa", width="stretch"):
-                    quick_chat_prompt = "Quận 7 hiện có mưa không?"
+                    quick_chat_topic = "weather"
             with qa3:
                 if st.button("📍 Cách báo ngập", width="stretch"):
-                    quick_chat_prompt = "Mình muốn báo một chỗ đang ngập, cần cung cấp gì?"
+                    quick_chat_topic = "report"
 
             chat_text = st.chat_input("Hỏi thời tiết Quận 7/8/Nhà Bè, tìm đường hoặc báo ngập...")
 
+        if quick_chat_topic:
+            _start_quick_chat(quick_chat_topic)
+            st.rerun()
+
         # Câu soạn từ nút "Hỏi AI" trên bản đồ → gửi ngay khi mở tab này.
         pending_prompt = st.session_state.pop("chat_pending_prompt", None)
-        if quick_chat_prompt or chat_text or pending_prompt:
+        if chat_text or pending_prompt:
             _handle_user_chat_submit(
-                user_text=quick_chat_prompt or chat_text or pending_prompt,
+                user_text=chat_text or pending_prompt,
                 orchestrator=orchestrator,
                 force_offline=st.session_state.get("force_offline_mode", False),
             )

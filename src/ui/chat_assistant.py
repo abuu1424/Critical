@@ -201,8 +201,8 @@ def process_user_chat_turn(
         if understanding.kind == ChatKind.HELP:
             return ChatMessage(
                 role="assistant", timestamp=now_str, branch_code="HELP",
-                content="Bạn cho mình tên đường hoặc vị trí, tình trạng ngập và độ sâu nếu biết. "
-                        "Mình chỉ ghi báo cáo sau khi bạn cung cấp thông tin thực tế.",
+                content="Cách báo ngập: cho mình tên đường hoặc vị trí, tình trạng ngập và độ sâu nếu biết.\n"
+                        "Lưu ý: mình chỉ ghi báo cáo sau khi bạn cung cấp thông tin thực tế.",
                 badge=understanding.source,
             ), None
         if understanding.kind == ChatKind.SOCIAL:
@@ -392,17 +392,19 @@ def process_user_chat_turn(
             < computation.shortest_path.average_risk_score else "tuyến thay thế"
         )
         content = (
-            f"{lead}Từ {trace.intent.origin} đến {trace.intent.destination}: "
-            f"tuyến ngắn nhất {short_m:.0f} m; {candidate_label} {candidate_m:.0f} m "
-            f"(dài thêm {extra_m:.0f} m). Đây là ước lượng, không đảm bảo không ngập."
+            f"Từ {trace.intent.origin} đến {trace.intent.destination}.\n"
+            f"Tuyến ngắn nhất: {short_m:.0f} m.\n"
+            f"{candidate_label.capitalize()}: {candidate_m:.0f} m "
+            f"(dài thêm {extra_m:.0f} m).\n"
+            f"Lưu ý: {lead}Đây là ước lượng, không đảm bảo không ngập."
         )
         rain_source = trace.rain_context.get("source", "default")
         if rain_source == "Open-Meteo":
-            content += " Mưa: Open-Meteo."
+            content += "\nNguồn mưa: Open-Meteo."
         elif rain_source == "user":
-            content += " Mưa theo mô tả của bạn."
+            content += "\nNguồn mưa: theo mô tả của bạn."
         else:
-            content += " Mưa dùng mức mặc định do chưa có dữ liệu hiện tại."
+            content += "\nNguồn mưa: mức mặc định do chưa có dữ liệu hiện tại."
         details = trace.final_response.natural_language_answer
         route_summary = None
     if understanding is not None:
@@ -411,7 +413,7 @@ def process_user_chat_turn(
                 f"“{original}” là “{corrected}”"
                 for original, corrected in understanding.corrections
             )
-            content = f"Mình hiểu {corrections}. {content}"
+            content = f"Mình hiểu {corrections}.\n{content}"
         if understanding.secondary_weather_area:
             reference = AREA_REFERENCES.get(understanding.secondary_weather_area)
             if reference is not None:

@@ -77,6 +77,25 @@ def test_chat_html_hides_badge_and_keeps_expandable_details(monkeypatch: pytest.
     assert "<details" in markup and "Số liệu 850 m" in markup
 
 
+def test_chat_html_separates_weather_facts_note_and_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Weather facts stay readable and user supplied text remains escaped."""
+    rendered: list[str] = []
+    monkeypatch.setattr("src.ui.liquid_glass_theme.st.markdown",
+                        lambda body, **kwargs: rendered.append(body))
+    render_chat_history([
+        ChatMessage(role="assistant", branch_code="AREA_STATUS", timestamp="17:30",
+                    content="Quận 7: không ghi nhận mưa.\n"
+                            "Lượng mưa: 0.0 mm/giờ tại Lotte Mart.\n"
+                            "Lưu ý: chưa xác nhận ngập mặt đường.\n"
+                            "Nguồn: Open-Meteo. <script>alert(1)</script>"),
+    ])
+    markup = rendered[0]
+    assert 'chat-answer-line lead' in markup
+    assert 'chat-answer-line note' in markup
+    assert 'chat-answer-line source' in markup
+    assert "<script>" not in markup and "&lt;script&gt;" in markup
+
+
 def test_app_chat_submit_does_not_use_form_vehicle(monkeypatch: pytest.MonkeyPatch) -> None:
     """Chat integration passes semantic intent without the selected form vehicle."""
     import app
@@ -98,6 +117,52 @@ def test_app_chat_submit_does_not_use_form_vehicle(monkeypatch: pytest.MonkeyPat
     app._handle_user_chat_submit("Cách báo ngập?", SimpleNamespace(), True)
     assert received[0].get("override_vehicle") is None
     assert "understanding" in received[0]
+
+
+@pytest.mark.parametrize(("topic", "expected"), [
+    ("route", "đi từ đâu đến đâu"),
+    ("weather", "kiểm tra mưa ở khu vực nào"),
+    ("report", "báo ngập ở đâu"),
+])
+def test_quick_button_asks_before_using_locations(monkeypatch: pytest.MonkeyPatch,
+                                                  topic: str, expected: str) -> None:
+    """A quick action must start with an assistant question, not fabricated user input."""
+    import app
+
+    state = {"chat_messages": [], "chat_context": ChatContext(
+        origin="Cầu Kênh Tẻ", destination="RMIT", area="quan 7")}
+    monkeypatch.setattr(app, "st", SimpleNamespace(session_state=state))
+    app._start_quick_chat(topic)
+    assert len(state["chat_messages"]) == 1
+    assert state["chat_messages"][0].role == "assistant"
+    assert expected in state["chat_messages"][0].content.lower()
+    assert "Cầu Kênh Tẻ" not in state["chat_messages"][0].content
+    assert state["chat_context"] == ChatContext()
+    assert state["chat_memory_loaded"] is True
+    assert state["chat_quick_topic"] == topic
+
+
+def test_quick_weather_uses_only_area_user_selected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A district-only follow-up selects that district without an invented user prompt."""
+    import app
+
+    state = {"chat_messages": [], "chat_context": ChatContext(),
+             "chat_quick_topic": "weather", "ai_model_choice": "auto"}
+    monkeypatch.setattr(app, "st", SimpleNamespace(session_state=state,
+                                                    spinner=lambda _: nullcontext()))
+    received: list[dict[str, object]] = []
+
+    def fake_chat(**kwargs: object) -> tuple[ChatMessage, None]:
+        received.append(kwargs)
+        return ChatMessage(role="assistant", content="Đã chọn Quận 8", timestamp="12:00"), None
+
+    monkeypatch.setattr(app, "process_user_chat_turn", fake_chat)
+    app._handle_user_chat_submit("Quận 8", SimpleNamespace(), False)
+    assert state["chat_messages"][0].content == "Quận 8"
+    assert received[0]["understanding"].area == "quan 8"
+    assert "Quận 8" in received[0]["raw_query"]
+    assert "Quận 7" not in received[0]["raw_query"]
+    assert "chat_quick_topic" not in state
 
 
 def test_initial_screen_has_no_computed_demo_route(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -126,6 +191,7 @@ def test_compact_weather_uses_one_point_time_and_source(monkeypatch: pytest.Monk
                                    rain_service=service, compact=True)
     assert "1.2 mm/giờ" in answer and "11:45" in answer
     assert "Nguồn: Open-Meteo" in answer
+    assert "\nLượng mưa:" in answer and "\nLưu ý:" in answer
     assert "chưa xác nhận ngập mặt đường" in answer
     assert "truy xuất" not in answer
 
