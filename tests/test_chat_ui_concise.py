@@ -119,6 +119,52 @@ def test_app_chat_submit_does_not_use_form_vehicle(monkeypatch: pytest.MonkeyPat
     assert "understanding" in received[0]
 
 
+@pytest.mark.parametrize(("topic", "expected"), [
+    ("route", "đi từ đâu đến đâu"),
+    ("weather", "kiểm tra mưa ở khu vực nào"),
+    ("report", "báo ngập ở đâu"),
+])
+def test_quick_button_asks_before_using_locations(monkeypatch: pytest.MonkeyPatch,
+                                                  topic: str, expected: str) -> None:
+    """A quick action must start with an assistant question, not fabricated user input."""
+    import app
+
+    state = {"chat_messages": [], "chat_context": ChatContext(
+        origin="Cầu Kênh Tẻ", destination="RMIT", area="quan 7")}
+    monkeypatch.setattr(app, "st", SimpleNamespace(session_state=state))
+    app._start_quick_chat(topic)
+    assert len(state["chat_messages"]) == 1
+    assert state["chat_messages"][0].role == "assistant"
+    assert expected in state["chat_messages"][0].content.lower()
+    assert "Cầu Kênh Tẻ" not in state["chat_messages"][0].content
+    assert state["chat_context"] == ChatContext()
+    assert state["chat_memory_loaded"] is True
+    assert state["chat_quick_topic"] == topic
+
+
+def test_quick_weather_uses_only_area_user_selected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A district-only follow-up selects that district without an invented user prompt."""
+    import app
+
+    state = {"chat_messages": [], "chat_context": ChatContext(),
+             "chat_quick_topic": "weather", "ai_model_choice": "auto"}
+    monkeypatch.setattr(app, "st", SimpleNamespace(session_state=state,
+                                                    spinner=lambda _: nullcontext()))
+    received: list[dict[str, object]] = []
+
+    def fake_chat(**kwargs: object) -> tuple[ChatMessage, None]:
+        received.append(kwargs)
+        return ChatMessage(role="assistant", content="Đã chọn Quận 8", timestamp="12:00"), None
+
+    monkeypatch.setattr(app, "process_user_chat_turn", fake_chat)
+    app._handle_user_chat_submit("Quận 8", SimpleNamespace(), False)
+    assert state["chat_messages"][0].content == "Quận 8"
+    assert received[0]["understanding"].area == "quan 8"
+    assert "Quận 8" in received[0]["raw_query"]
+    assert "Quận 7" not in received[0]["raw_query"]
+    assert "chat_quick_topic" not in state
+
+
 def test_initial_screen_has_no_computed_demo_route(monkeypatch: pytest.MonkeyPatch) -> None:
     """Restoring a browser route must not compute a route on page load."""
     import app
