@@ -20,6 +20,7 @@ from src.ui.embed import embed_hidden_script
 from src.ui.route_depth import depth_badge
 
 _THEME_CSS_PATH = Path(__file__).resolve().parents[2] / "assets" / "theme.css"
+_UI_V2_CSS_PATH = _THEME_CSS_PATH.with_name("ui_v2.css")  # giao diện v2, nạp sau theme.css
 
 
 def load_theme_css_text() -> str:
@@ -37,6 +38,8 @@ def inject_liquid_glass_css() -> None:
     css_text = load_theme_css_text()
     if css_text:
         st.markdown(f"<style>\n{css_text}\n</style>", unsafe_allow_html=True)
+    if _UI_V2_CSS_PATH.exists():
+        st.markdown(f"<style>\n{_UI_V2_CSS_PATH.read_text(encoding='utf-8')}\n</style>", unsafe_allow_html=True)
 
     # Bộ đếm số 0 -> giá trị thực trong 600ms (60fps requestAnimationFrame, tự tắt khi prefers-reduced-motion)
     try:
