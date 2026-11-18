@@ -9,6 +9,7 @@ Giai đoạn 1:
 """
 
 import html
+import re
 from pathlib import Path
 from typing import List, Optional
 import streamlit as st
@@ -279,6 +280,31 @@ def render_glass_kpi_and_comparison(
     render_route_results_cards(computation, active_vehicle)
 
 
+def _render_chat_answer(message: ChatMessage) -> str:
+    """Show the lead, facts, caveats and source as readable, escaped blocks."""
+    lines = [line.strip() for line in message.content.splitlines() if line.strip()]
+    if len(lines) == 1 and len(lines[0]) > 220:
+        # Older and model-generated replies may still arrive as one long paragraph.
+        lines = re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Ỹ])", lines[0])
+    blocks = []
+    for index, line in enumerate(lines):
+        kind = ""
+        if line.startswith(("Nguồn:", "Nguồn mưa:")):
+            kind = " source"
+        elif line.startswith(("Lưu ý:", "Mình hiểu ")):
+            kind = " note"
+        elif (
+            (index == 0 or (index == 1 and lines[0].startswith("Mình hiểu ")))
+            and len(lines) > 1
+            and message.branch_code not in ("CHAT", "CLARIFY")
+        ):
+            kind = " lead"
+        safe_line = html.escape(line)
+        safe_line = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", safe_line)
+        blocks.append(f'<p class="chat-answer-line{kind}">{safe_line}</p>')
+    return f'<div class="chat-answer">{"".join(blocks)}</div>'
+
+
 def render_chat_history(
     messages: List[ChatMessage],
     tall_mode: bool = True,
@@ -287,11 +313,8 @@ def render_chat_history(
     """Hiển thị lịch sử hội thoại trong khung Trợ lý AI (cao ≥70vh ở Tab 2, kèm chỉ báo 3 chấm nhấp nháy)."""
     bubbles_html = []
     for msg in messages:
-        safe_text = html.escape(msg.content).replace("\n", "<br>")
-        while "**" in safe_text:
-            safe_text = safe_text.replace("**", "<b>", 1).replace("**", "</b>", 1)
-
         if msg.role == "user":
+            safe_text = html.escape(msg.content).replace("\n", "<br>")
             bubbles_html.append(
                 f'<div class="chat-row user">'
                 f'<div class="chat-bubble user">'
@@ -303,9 +326,10 @@ def render_chat_history(
                 f"</div>"
             )
         else:
+            answer_html = _render_chat_answer(msg)
             details_html = (
                 '<details class="chat-route-details"><summary>Xem số liệu và chỉ dẫn chi tiết</summary>'
-                f'<div>{html.escape(msg.details).replace(chr(10), "<br>")}</div></details>'
+                f'<div class="chat-route-details-body">{html.escape(msg.details).replace(chr(10), "<br>")}</div></details>'
                 if msg.details else ""
             )
             bubbles_html.append(
@@ -314,7 +338,7 @@ def render_chat_history(
                 f'<div class="chat-meta">'
                 f'<span>🤖 FloodAware AI</span><span>{msg.timestamp}</span>'
                 f"</div>"
-                f"<div>{safe_text}</div>"
+                f"{answer_html}"
                 f"{details_html}"
                 f"</div>"
                 f"</div>"

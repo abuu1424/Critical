@@ -77,6 +77,25 @@ def test_chat_html_hides_badge_and_keeps_expandable_details(monkeypatch: pytest.
     assert "<details" in markup and "Số liệu 850 m" in markup
 
 
+def test_chat_html_separates_weather_facts_note_and_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Weather facts stay readable and user supplied text remains escaped."""
+    rendered: list[str] = []
+    monkeypatch.setattr("src.ui.liquid_glass_theme.st.markdown",
+                        lambda body, **kwargs: rendered.append(body))
+    render_chat_history([
+        ChatMessage(role="assistant", branch_code="AREA_STATUS", timestamp="17:30",
+                    content="Quận 7: không ghi nhận mưa.\n"
+                            "Lượng mưa: 0.0 mm/giờ tại Lotte Mart.\n"
+                            "Lưu ý: chưa xác nhận ngập mặt đường.\n"
+                            "Nguồn: Open-Meteo. <script>alert(1)</script>"),
+    ])
+    markup = rendered[0]
+    assert 'chat-answer-line lead' in markup
+    assert 'chat-answer-line note' in markup
+    assert 'chat-answer-line source' in markup
+    assert "<script>" not in markup and "&lt;script&gt;" in markup
+
+
 def test_app_chat_submit_does_not_use_form_vehicle(monkeypatch: pytest.MonkeyPatch) -> None:
     """Chat integration passes semantic intent without the selected form vehicle."""
     import app
@@ -126,6 +145,7 @@ def test_compact_weather_uses_one_point_time_and_source(monkeypatch: pytest.Monk
                                    rain_service=service, compact=True)
     assert "1.2 mm/giờ" in answer and "11:45" in answer
     assert "Nguồn: Open-Meteo" in answer
+    assert "\nLượng mưa:" in answer and "\nLưu ý:" in answer
     assert "chưa xác nhận ngập mặt đường" in answer
     assert "truy xuất" not in answer
 
