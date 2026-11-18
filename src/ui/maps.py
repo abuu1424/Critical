@@ -17,21 +17,17 @@ try:
 except ImportError:
     st_folium = None
 
-try:
-    import streamlit.components.v1 as st_components
-except ImportError:
-    st_components = None
-
 from src.schemas.pipeline_schemas import ComputationResult
 from src.ui.charts import _build_3d_terrain_surface_figure
+from src.ui.embed import embed_html
 
 
 def _render_folium_component(m: folium.Map, height: int = 580, map_key: str = "folium_map") -> None:
     """
-    Hiển thị bản đồ Folium tức thì qua st_components.html, chuẩn hóa CSS trong iframe
+    Hiển thị bản đồ Folium tức thì qua embed_html (st.iframe), chuẩn hóa CSS trong iframe
     và giảm độ đậm nhãn khu phố khi chưa zoom gần.
     """
-    if st_components is not None:
+    if hasattr(st, "iframe") or st_folium is None:
         raw_html = m._repr_html_()
         clean_iframe_css = (
             "<style>"
@@ -39,7 +35,7 @@ def _render_folium_component(m: folium.Map, height: int = 580, map_key: str = "f
             ".folium-map { border-radius: 10px !important; overflow: hidden !important; filter: saturate(0.92) contrast(0.98); }"
             "</style>"
         )
-        st_components.html(clean_iframe_css + raw_html, height=height, scrolling=False)
+        embed_html(clean_iframe_css + raw_html, height)
     elif st_folium is not None:
         st_folium(m, use_container_width=True, height=height, returned_objects=[], key=map_key)
     else:
@@ -198,7 +194,7 @@ def render_3d_map(
     if terrain_mode:
         st.plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
-            use_container_width=True,
+            width="stretch",
             config={"displayModeBar": False},
         )
         render_flood_depth_scale_bar()
@@ -209,7 +205,7 @@ def render_3d_map(
     except ImportError:
         st.plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
-            use_container_width=True,
+            width="stretch",
             config={"displayModeBar": False},
         )
         render_flood_depth_scale_bar()
@@ -405,5 +401,5 @@ def render_3d_map(
         map_style="https://basemaps.cartocdn.com/gl/dark-matter-nolabels-gl-style/style.json",
         tooltip={"text": "{name}\n{label}"},
     )
-    st.pydeck_chart(deck, use_container_width=True, height=map_height)
+    st.pydeck_chart(deck, width="stretch", height=map_height)
     render_flood_depth_scale_bar()

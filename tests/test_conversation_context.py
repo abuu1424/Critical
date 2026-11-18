@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.ai.conversation_context import ChatContext, ChatKind, understand_chat_turn
+from src.ai.guardrails import normalize_for_security
 from src.schemas.pipeline_schemas import RainLevel, VehicleType
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 
@@ -196,3 +197,192 @@ def test_offline_thanks_is_social() -> None:
     """A polite close should not start a new incomplete route."""
     result = understand_chat_turn("Cảm ơn bạn", ChatContext(), force_fallback=True)
     assert result.kind is ChatKind.SOCIAL and result.intent is None
+
+
+def test_model_corrects_unique_misspelled_places_with_visible_notice(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A quoted typo may resolve to one known, locatable place."""
+    _model(monkeypatch, {
+        "kind": "route", "operation": "new", "confidence": 0.91,
+        "origin": "Cầu Kênh Tẻ", "destination": "RMIT",
+        "evidence": {"origin": "Cầu Kên Tẻ", "destination": "RMTI"},
+    })
+    result = understand_chat_turn("Từ Cầu Kên Tẻ đến RMTI", ChatContext())
+    assert result.intent is not None
+    assert (result.intent.origin, result.intent.destination) == ("Cầu Kênh Tẻ", "RMIT")
+    assert ("RMTI", "RMIT") in result.corrections
+
+
+def test_ambiguous_place_typo_asks_instead_of_guessing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A short place shared by a bridge and market cannot start a route."""
+    _model(monkeypatch, *([{
+        "kind": "route", "operation": "new", "confidence": 0.93,
+        "destination": "Cầu Tân Thuận", "evidence": {"destination": "Tan Thuan"},
+    }] * 2))
+    result = understand_chat_turn("Đi đến Tan Thuan", ChatContext())
+    assert result.intent is None
+    assert result.clarification
+
+
+def test_unlocatable_place_asks_instead_of_entering_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Literal evidence still needs a location that the app can resolve."""
+    _model(monkeypatch, {
+        "kind": "route", "operation": "new", "confidence": 0.93,
+        "origin": "RMIT", "destination": "Quán Mây Tím",
+        "evidence": {"origin": "RMIT", "destination": "Quán Mây Tím"},
+    })
+    result = understand_chat_turn("Từ RMIT đến Quán Mây Tím", ChatContext())
+    assert result.intent is None
+    assert "địa điểm nào" in (result.clarification or "")
+
+
+def test_route_and_weather_are_both_retained(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second weather question must not displace an explicit route."""
+    _model(monkeypatch, {
+        "kind": "route", "operation": "new", "confidence": 0.92,
+        "origin": "RMIT", "destination": "SECC", "weather_area": "Quận 7",
+        "evidence": {"origin": "RMIT", "destination": "SECC", "weather_area": "Quận 7"},
+    })
+    result = understand_chat_turn(
+        "Từ RMIT đến SECC đường nào ít ngập, giờ Quận 7 có mưa không?", ChatContext()
+    )
+    assert result.intent is not None
+    assert result.secondary_weather_area == "quan 7"
+
+
+def test_weather_question_is_not_manual_rain_for_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Asking whether it rains does not assert a rain level for routing."""
+    _model(monkeypatch, {
+        "kind": "route", "operation": "new", "confidence": 0.93,
+        "origin": "RMIT", "destination": "SECC", "rain_level": "medium",
+        "weather_area": "Quận 7",
+        "evidence": {"origin": "RMIT", "destination": "SECC",
+                     "rain_level": "mưa", "weather_area": "Quận 7"},
+    })
+    result = understand_chat_turn("Từ RMIT đến SECC; Quận 7 có mưa không?", ChatContext())
+    assert result.intent is not None and result.secondary_weather_area == "quan 7"
+    assert result.explicit_rain is None
+
+
+def test_offline_weather_question_is_not_manual_rain_for_route() -> None:
+    """Fallback keeps the area question without claiming user-observed rain."""
+    result = understand_chat_turn(
+        "Từ RMIT đến SECC; Q7 có mưa không?", ChatContext(), force_fallback=True,
+    )
+    assert result.intent is not None and result.secondary_weather_area == "quan 7"
+    assert result.explicit_rain is None
+
+
+def test_negated_rain_is_not_inferred_as_heavy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Evidence alone cannot turn 'no heavy rain' into heavy rain."""
+    _model(monkeypatch, {
+        "kind": "route", "operation": "new", "confidence": 0.91,
+        "origin": "RMIT", "destination": "SECC", "rain_level": "heavy",
+        "evidence": {"origin": "RMIT", "destination": "SECC", "rain_level": "mưa to"},
+    })
+    result = understand_chat_turn("Từ RMIT đến SECC, không mưa to", ChatContext())
+    assert result.intent is not None
+    assert result.explicit_rain is not RainLevel.HEAVY
+
+
+def test_slang_flood_question_cannot_create_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    """'Ngập ko?' is a question even if the model labels it as a report."""
+    _model(monkeypatch, {
+        "kind": "report", "operation": "new", "confidence": 0.97,
+        "report_location": "Quận 7", "report_flood_status": "shallow",
+        "evidence": {"report_location": "Q7", "report_flood_status": "ngập"},
+    })
+    result = understand_chat_turn("Q7 ngập ko?", ChatContext())
+    assert result.kind is ChatKind.WEATHER
+    assert result.intent is None
+
+
+def test_model_can_understand_misspelled_route_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keyword typos still permit an evidenced origin and destination."""
+    _model(monkeypatch, {
+        "kind": "route", "operation": "new", "confidence": 0.91,
+        "origin": "Cầu Kênh Tẻ", "destination": "RMIT", "rain_level": "none",
+        "evidence": {"origin": "Cau Kenh Te", "destination": "RMIT", "rain_level": "khong mua"},
+    })
+    result = understand_chat_turn("Tu Cau Kenh Te den RMIT, troi khong mua", ChatContext())
+    assert result.kind is ChatKind.ROUTE and result.intent is not None
+    assert result.explicit_rain is RainLevel.NONE
+
+
+def test_offline_route_with_explicit_weather_question_keeps_both() -> None:
+    """The limited offline parser can retain a clearly named second area question."""
+    result = understand_chat_turn(
+        "Từ RMIT đến SECC; Q7 có mưa không?", ChatContext(), force_fallback=True,
+    )
+    assert result.kind is ChatKind.ROUTE
+    assert result.secondary_weather_area == "quan 7"
+
+
+def test_model_corrects_unique_area_typo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A misspelled district may still select one supported weather reference."""
+    _model(monkeypatch, {
+        "kind": "weather", "operation": "new", "confidence": 0.9,
+        "area": "Quận 7", "evidence": {"area": "Qun 7"},
+    })
+    result = understand_chat_turn("Qun 7 có mưa không?", ChatContext())
+    assert result.kind is ChatKind.WEATHER and result.area == "quan 7"
+
+
+@pytest.mark.parametrize("query,origin,destination", [
+    ("Từ Cầu Kên Tẻ đến RMTI", "Cầu Kênh Tẻ", "RMIT"),
+    ("Từ RMIT tới SECC bằng ô tô", "RMIT", "SECC"),
+    ("Đi tới RMIT nhưng chưa biết đường", None, "RMIT"),
+])
+def test_offline_route_trims_chat_words_and_corrects_unique_typos(
+    query: str, origin: str | None, destination: str,
+) -> None:
+    """Fallback retains real endpoints when punctuation or model access fails."""
+    result = understand_chat_turn(query, ChatContext(), force_fallback=True)
+    assert result.context.origin == origin
+    assert result.context.destination == destination
+
+
+def test_offline_ambiguous_place_asks_and_flood_question_is_not_report() -> None:
+    """Fallback must remain conservative around similar places and questions."""
+    ambiguous = understand_chat_turn("Đi đến Tan Thuan", ChatContext(), force_fallback=True)
+    assert ambiguous.intent is None and ambiguous.clarification
+    question = understand_chat_turn("Quận 7 đang ngập hay chỉ mưa vậy?", ChatContext(), force_fallback=True)
+    assert question.kind is ChatKind.WEATHER and question.intent is None
+
+
+def test_model_evidence_can_include_route_preposition(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A quoted 'from' marker is not part of the origin's name."""
+    _model(monkeypatch, {
+        "kind": "route", "operation": "new", "confidence": 0.91,
+        "origin": "Chợ Tân Mỹ", "destination": "Cầu Ánh Sao",
+        "evidence": {"origin": "Tu Cho Tan My", "destination": "Cau Anh Sao"},
+    })
+    result = understand_chat_turn("Tu Cho Tan My sang Cau Anh Sao", ChatContext())
+    assert result.intent is not None
+    assert normalize_for_security(result.intent.origin) == "cho tan my"
+
+
+def test_model_route_label_cannot_steal_short_weather_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A district rain question is not an incomplete route."""
+    _model(monkeypatch, {"kind": "route", "operation": "new", "confidence": 0.9})
+    result = understand_chat_turn("Q7 co mua ko?", ChatContext())
+    assert result.kind is ChatKind.WEATHER and result.area == "quan 7"
+
+
+def test_named_wave_overrides_wrong_model_vehicle_category(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A literal Wave is a motorbike even if the model returns scooter."""
+    _model(monkeypatch, {
+        "kind": "route", "operation": "new", "confidence": 0.94,
+        "origin": "Lotte Mart Q7", "destination": "RMIT", "vehicle_type": "scooter",
+        "evidence": {"origin": "Lotte Mart Q7", "destination": "RMIT", "vehicle_type": "Wave"},
+    })
+    result = understand_chat_turn("Lotte Mart Q7 tới RMIT, xe Wave qua được chứ?", ChatContext())
+    assert result.intent is not None and result.intent.vehicle_type is VehicleType.MOTORBIKE
+
+
+def test_model_report_label_cannot_steal_flood_or_rain_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A choice question about current conditions supplies no observation."""
+    _model(monkeypatch, {"kind": "report", "operation": "new", "confidence": 0.91})
+    result = understand_chat_turn("Quận 7 đang ngập hay chỉ mưa vậy?", ChatContext())
+    assert result.kind is ChatKind.WEATHER and result.intent is None
