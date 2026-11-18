@@ -139,7 +139,7 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         f'<div class="fa-logo-box" aria-hidden="true">🌊</div>'
         f'<span class="fa-brand-name" style="color:#0F766E; font-weight:800;">FloodAware</span>'
         f'<div class="fa-brand-divider" style="background:#CBD5E1;" aria-hidden="true"></div>'
-        f'<span class="fa-brand-subtitle" style="color:#334155; font-weight:600;">Trợ lý AI Tìm Đường Tránh Ngập 3D</span>'
+        f'<span class="fa-brand-subtitle" style="color:#334155; font-weight:600;">Tìm đường tránh ngập · Quận 7, Quận 8, Nhà Bè</span>'
         f'</div>'
         f'<div class="fa-header-right">'
         f'<span class="chip fa-header-chip" style="background:#F1F5F9; color:#0F172A; border:1px solid #E2E8F0;">📍 Quận 7, Quận 8 &amp; Nhà Bè (2.256 tuyến)</span>'
