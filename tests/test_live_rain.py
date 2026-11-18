@@ -71,9 +71,15 @@ class FakeResponse:
 
 def current_payload(rate=1.0, interval=900, valid_at=NOW):
     return {
-        "current_units": {"rain": "mm"},
-        "current": {"rain": rate, "interval": interval, "time": int(valid_at.timestamp())},
-        "hourly_units": {"rain": "mm"}, "hourly": {"time": [], "rain": []},
+        "current_units": {"precipitation": "mm", "temperature_2m": "°C",
+                          "apparent_temperature": "°C", "relative_humidity_2m": "%",
+                          "wind_speed_10m": "km/h", "weather_code": "wmo code"},
+        "current": {"precipitation": rate, "interval": interval,
+                    "time": int(valid_at.timestamp()), "temperature_2m": 30.2,
+                    "apparent_temperature": 35.1, "relative_humidity_2m": 78,
+                    "wind_speed_10m": 12.4, "weather_code": 3},
+        "hourly_units": {"precipitation": "mm"},
+        "hourly": {"time": [], "precipitation": []},
     }
 
 
@@ -95,6 +101,8 @@ def test_current_weather_converts_interval_and_caches(monkeypatch):
     assert first.rain_level == RainLevel.MEDIUM
     assert first.source_url.startswith("https://open-meteo.com/")
     assert calls[0][2] == 3.0
+    assert "precipitation" in calls[0][1]["current"]
+    assert "rain" not in calls[0][1]["current"].split(",")
     assert len(calls) == 1
     tick[0] += 901.0
     service.fetch(10.73, 106.71, now=NOW + timedelta(minutes=16))
@@ -104,7 +112,7 @@ def test_current_weather_converts_interval_and_caches(monkeypatch):
 def test_future_departure_uses_hourly_forecast(monkeypatch):
     slot = datetime(2026, 11, 11, 6, 0, tzinfo=timezone.utc)
     payload = current_payload()
-    payload["hourly"] = {"time": [int(slot.timestamp())], "rain": [8.0]}
+    payload["hourly"] = {"time": [int(slot.timestamp())], "precipitation": [8.0]}
     monkeypatch.setattr("src.database.open_meteo_rain.requests.get", lambda *a, **k: FakeResponse(payload))
     snap = OpenMeteoRainService().fetch(10.73, 106.71, departure_time="12:40", now=NOW)
     assert snap.kind == "forecast"
@@ -214,16 +222,12 @@ def test_gemini_sentence_is_checked_and_falls_back(monkeypatch):
         assert "100m" in rejected
 
 
-def test_open_meteo_simulated_year_clock_sync_and_explicit_now_staleness(monkeypatch):
-    """
-    When now=None and system clock is in simulated year 2026 while Open-Meteo returns real-world
-    timestamps (e.g. 2025), fetch() succeeds and caches for both current and departure_time forecast.
-    When now=NOW is passed explicitly with 2-hour-old data, it still raises ValueError('Weather data is stale').
-    """
+def test_provider_timestamp_cannot_validate_itself(monkeypatch):
+    """A stale provider clock cannot make old observations appear current."""
     real_server_time = datetime(2025, 5, 15, 10, 0, tzinfo=timezone.utc)
     slot_1730 = datetime(2025, 5, 15, 10, 30, tzinfo=timezone.utc)  # 17:30 Asia/Ho_Chi_Minh
     payload = current_payload(rate=0.0, interval=900, valid_at=real_server_time)
-    payload["hourly"] = {"time": [int(slot_1730.timestamp())], "rain": [3.2]}
+    payload["hourly"] = {"time": [int(slot_1730.timestamp())], "precipitation": [3.2]}
 
     calls = []
 
@@ -234,26 +238,52 @@ def test_open_meteo_simulated_year_clock_sync_and_explicit_now_staleness(monkeyp
     monkeypatch.setattr("src.database.open_meteo_rain.requests.get", fake_get)
     service = OpenMeteoRainService()
 
-    # 1. now=None (implicit simulated year clock) -> returns valid RainSnapshot & caches in RAM
-    snap_current = service.fetch(10.74, 106.70)
-    assert snap_current.kind == "current"
-    assert snap_current.mm_per_hour == 0.0
-    assert snap_current.rain_level == RainLevel.NONE
+    with pytest.raises(ValueError, match="Weather data is stale"):
+        service.fetch(10.74, 106.70)
     assert len(calls) == 1
 
-    snap_cached = service.fetch(10.74, 106.70)
-    assert snap_cached is snap_current
-    assert len(calls) == 1
-
-    # 2. now=None with departure_time="17:30" -> aligns date to Open-Meteo hourly forecast
-    snap_forecast = service.fetch(10.74, 106.70, departure_time="17:30")
-    assert snap_forecast.kind == "forecast"
-    assert snap_forecast.mm_per_hour == 3.2
-    assert snap_forecast.rain_level == RainLevel.MEDIUM
-
-    # 3. Explicit now=NOW with 2-hour-old data -> still raises ValueError("Weather data is stale")
     stale_payload = current_payload(valid_at=NOW - timedelta(hours=2))
     monkeypatch.setattr("src.database.open_meteo_rain.requests.get", lambda *a, **k: FakeResponse(stale_payload))
     with pytest.raises(ValueError, match="Weather data is stale"):
         OpenMeteoRainService().fetch(10.74, 106.70, now=NOW)
+
+
+def test_weather_snapshot_uses_same_request_as_rain(monkeypatch):
+    calls = []
+    monkeypatch.setattr("src.database.open_meteo_rain.requests.get",
+                        lambda *a, **k: calls.append(k) or FakeResponse(current_payload()))
+    service = OpenMeteoRainService()
+    weather = service.fetch_weather(10.73, 106.71, now=NOW)
+    rain = service.fetch(10.73, 106.71, now=NOW)
+    assert len(calls) == 1
+    assert weather.rain is rain
+    assert weather.temperature_c == 30.2
+    assert weather.feels_like_c == 35.1
+    assert weather.humidity_percent == 78
+    assert weather.wind_kmh == 12.4
+    assert weather.weather_code == 3
+
+
+def test_weather_snapshot_omits_invalid_optional_metrics(monkeypatch):
+    payload = current_payload()
+    payload["current"]["temperature_2m"] = True
+    payload["current"]["relative_humidity_2m"] = 150
+    payload["current"]["wind_speed_10m"] = None
+    monkeypatch.setattr("src.database.open_meteo_rain.requests.get",
+                        lambda *a, **k: FakeResponse(payload))
+    weather = OpenMeteoRainService().fetch_weather(10.73, 106.71, now=NOW)
+    assert weather.rain.mm_per_hour == 4.0
+    assert weather.temperature_c is None
+    assert weather.humidity_percent is None
+    assert weather.wind_kmh is None
+
+
+def test_showers_are_included_in_precipitation_used_for_routing(monkeypatch):
+    payload = current_payload(rate=1.0)
+    payload["current"].update({"rain": 0.0, "showers": 1.0})
+    monkeypatch.setattr("src.database.open_meteo_rain.requests.get",
+                        lambda *a, **k: FakeResponse(payload))
+    snapshot = OpenMeteoRainService().fetch(10.73, 106.71, now=NOW)
+    assert snapshot.mm_per_hour == 4.0
+    assert snapshot.rain_level == RainLevel.MEDIUM
 

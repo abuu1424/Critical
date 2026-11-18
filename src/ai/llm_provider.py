@@ -312,6 +312,7 @@ def execute_llm_request(
     gemini_api_key: Optional[str] = None,
     groq_api_key: Optional[str] = None,
     timeout: float = 10.0,
+    max_attempts: int = 2,
 ) -> LLMResult:
     """Thử tối đa hai model trong một ngân sách thời gian rồi fallback.
 
@@ -323,6 +324,7 @@ def execute_llm_request(
         gemini_api_key: Khóa Gemini dự phòng, nếu có.
         groq_api_key: Khóa Groq, nếu có.
         timeout: Ngân sách thời gian toàn yêu cầu, tính bằng giây.
+        max_attempts: Giới hạn lượt gọi model cho yêu cầu này (1 hoặc 2).
 
     Returns:
         Phản hồi cùng nhãn model hoặc kết quả fallback tĩnh.
@@ -344,6 +346,8 @@ def execute_llm_request(
         return _fallback_result("unsupported_model")
     if timeout <= 0:
         return _fallback_result("request_timeout")
+    if max_attempts not in (1, 2):
+        return _fallback_result("invalid_attempt_limit")
 
     groq_default = ("groq", GROQ_MODEL_CANDIDATES[0], q_key)
     gemini_default = ("gemini", "gemini-3.5-flash-lite", g_key)
@@ -359,14 +363,14 @@ def execute_llm_request(
     deadline = time.perf_counter() + timeout
     last_error: Optional[str] = None
     attempted = set()
-    for attempt in range(2):
+    for attempt in range(max_attempts):
         provider, model_id, key = candidate
         remaining = deadline - time.perf_counter()
         if remaining <= 0:
             last_error = "request_timeout"
             break
         # Reserve half the budget for a second attempt when needed.
-        call_timeout = remaining / 2 if attempt == 0 else remaining
+        call_timeout = remaining / 2 if attempt == 0 and max_attempts == 2 else remaining
         attempted.add((provider, model_id))
         try:
             call = call_groq_rest if provider == "groq" else call_gemini_rest
@@ -409,7 +413,7 @@ def execute_llm_request(
             if time.perf_counter() >= deadline:
                 last_error = "request_timeout"
             logger.warning("[AI Provider] Request failed; considering one fallback attempt.")
-            if attempt == 1:
+            if attempt == max_attempts - 1:
                 break
             other_provider = gemini_default if provider == "groq" else groq_default
             if status == 404:
