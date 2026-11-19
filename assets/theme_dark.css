@@ -1,0 +1,553 @@
+/* ============================================================================
+   assets/theme_dark.css
+   FloodAware — Bảng màu giao diện TỐI (chỉ được nhúng khi người dùng bật "Chế độ tối").
+
+   Nguồn tham khảo bảng màu (các design system được dùng rộng rãi):
+   - GitHub Primer (dark default): canvas #0D1117, overlay #161B22, border #30363D,
+     fg #E6EDF3, fg-muted #8B949E, semantic: blue #58A6FF, yellow #E3B341, orange #F0883E, red #F85149.
+   - Tailwind CSS Teal: teal-400 #2DD4BF (chữ nhấn trên nền tối), teal-700 #0F766E (nền nút, giữ nguyên
+     thương hiệu để chữ trắng đạt tương phản ≥ 4.5:1).
+
+   Cơ chế: ghi đè biến CSS của assets/theme.css + vài ghi đè cho widget gốc của Streamlit
+   (input, select, button, chat input, popover) và các style inline màu sáng.
+   Mọi selector đều có tiền tố `.stApp` để thắng các luật `!important` của theme.css.
+   ============================================================================ */
+
+:root {
+    color-scheme: dark;
+
+    --primary: #0F766E;
+    --primary-hover: #14B8A6;
+    --primary-soft: rgba(45, 212, 191, 0.28);
+    --primary-light: rgba(45, 212, 191, 0.10);
+    --primary-text: #2DD4BF;
+    --accent: #58A6FF;
+
+    --risk-safe: #58A6FF;
+    --risk-safe-bg: rgba(88, 166, 255, 0.12);
+    --risk-safe-border: rgba(88, 166, 255, 0.40);
+    --risk-low: #E3B341;
+    --risk-low-bg: rgba(227, 179, 65, 0.12);
+    --risk-low-border: rgba(227, 179, 65, 0.40);
+    --risk-mid: #F0883E;
+    --risk-mid-bg: rgba(240, 136, 62, 0.12);
+    --risk-mid-border: rgba(240, 136, 62, 0.40);
+    --risk-high: #F85149;
+    --risk-high-bg: rgba(248, 81, 73, 0.12);
+    --risk-high-border: rgba(248, 81, 73, 0.45);
+
+    --safe: #3FB950;
+    --safe-bg: rgba(63, 185, 80, 0.12);
+    --safe-border: rgba(63, 185, 80, 0.40);
+    --warning: #F0883E;
+    --danger: #F85149;
+    --danger-bg: rgba(248, 81, 73, 0.12);
+    --danger-border: rgba(248, 81, 73, 0.45);
+    --info: #58A6FF;
+
+    --bg-main: #0D1117;
+    --surface: #161B22;
+    --surface-subtle: #1C2128;
+    --heading: #E6EDF3;
+    --body-text: #C9D1D9;
+    --muted-text: #8B949E;
+    --border-color: #30363D;
+
+    --shadow-card: 0 0 0 1px rgba(240, 246, 252, 0.04), 0 4px 16px rgba(1, 4, 9, 0.55);
+    --shadow-card-hover: 0 0 0 1px rgba(240, 246, 252, 0.08), 0 8px 24px rgba(1, 4, 9, 0.65);
+}
+
+html,
+body,
+.stApp {
+    background-color: #0D1117 !important;
+    color-scheme: dark;
+}
+
+/* ---------- Chữ & liên kết ---------- */
+.stApp div[data-testid="stMarkdownContainer"] p,
+.stApp div[data-testid="stMarkdownContainer"] li,
+.stApp div[data-testid="stWidgetLabel"] p,
+.stApp div[data-testid="stWidgetLabel"] label,
+.stApp div[data-testid="stExpander"] summary p {
+    color: var(--heading) !important;
+}
+
+.stApp div[data-testid="stCaptionContainer"] p {
+    color: var(--muted-text) !important;
+}
+
+.stApp a {
+    color: var(--primary-text) !important;
+}
+
+.stApp input::placeholder,
+.stApp textarea::placeholder {
+    color: #6E7681 !important;
+}
+
+/* ---------- Header thương hiệu ---------- */
+.stApp .fa-header {
+    background: #161B22 !important;
+    border-color: #30363D !important;
+    color: var(--heading) !important;
+}
+
+.stApp .fa-brand-name {
+    color: var(--primary-text) !important;
+}
+
+.stApp .fa-brand-subtitle {
+    color: var(--body-text) !important;
+}
+
+.stApp .fa-brand-divider {
+    background: #30363D !important;
+}
+
+.stApp .fa-header-chip:not(.active) {
+    background: #21262D !important;
+    color: var(--heading) !important;
+    border-color: #30363D !important;
+}
+
+/* ---------- Widget gốc của Streamlit ---------- */
+.stApp div[data-baseweb="input"],
+.stApp div[data-baseweb="input"] > div,
+.stApp div[data-baseweb="base-input"],
+.stApp div[data-baseweb="textarea"],
+.stApp div[data-baseweb="select"] > div,
+.stApp div[data-testid="stTextInputRootElement"],
+.stApp div[data-testid="stSelectbox"] > div:not([data-testid="stWidgetLabel"]) div[class*="st-emotion-cache"],
+.stApp div[data-testid="stTextInput"] > div:not([data-testid="stWidgetLabel"]) div[class*="st-emotion-cache"] {
+    background-color: #0D1117 !important;
+    border-color: #30363D !important;
+    color: var(--heading) !important;
+}
+
+.stApp div[data-baseweb="select"] span,
+.stApp div[data-baseweb="select"] svg {
+    color: var(--heading) !important;
+    fill: var(--heading) !important;
+}
+
+div[data-baseweb="popover"] > div,
+div[data-baseweb="popover"] ul,
+div[data-baseweb="menu"] {
+    background-color: #161B22 !important;
+    border: 1px solid #30363D !important;
+}
+
+div[data-baseweb="popover"] li,
+div[data-baseweb="menu"] li {
+    background-color: transparent !important;
+    color: var(--heading) !important;
+}
+
+div[data-baseweb="popover"] li:hover,
+div[data-baseweb="menu"] li:hover,
+div[data-baseweb="menu"] li[aria-selected="true"] {
+    background-color: #21262D !important;
+}
+
+.stApp .stButton > button:not([kind="primary"]),
+.stApp button[data-testid="stBaseButton-secondary"] {
+    background: #21262D !important;
+    border-color: #30363D !important;
+    color: var(--heading) !important;
+    box-shadow: none !important;
+}
+
+.stApp .stButton > button:not([kind="primary"]):hover,
+.stApp button[data-testid="stBaseButton-secondary"]:hover {
+    background: #30363D !important;
+    border-color: var(--primary-text) !important;
+    color: var(--primary-text) !important;
+}
+
+.stApp .stButton > button:not([kind="primary"]) p,
+.stApp .stButton > button:not([kind="primary"]) span,
+.stApp button[data-testid="stBaseButton-secondary"] p,
+.stApp button[data-testid="stBaseButton-secondary"] span {
+    color: inherit !important;
+}
+
+.stApp .stButton > button[kind="primary"] {
+    border: 1px solid rgba(45, 212, 191, 0.45) !important;
+}
+
+.stApp div[data-testid="stChatInput"],
+.stApp div[data-testid="stChatInput"] > div,
+.stApp div[data-testid="stChatInput"] textarea {
+    background: #0D1117 !important;
+    border-color: #30363D !important;
+    color: var(--heading) !important;
+}
+
+.stApp div[data-testid="stExpander"],
+.stApp div[data-testid="stVerticalBlockBorderWrapper"] {
+    background: #161B22 !important;
+    border-color: #30363D !important;
+}
+
+.stApp div[role="radiogroup"] {
+    background: #161B22 !important;
+    border-color: #30363D !important;
+}
+
+.stApp div[role="radiogroup"] > label:hover {
+    background: #21262D !important;
+}
+
+.stApp div[data-testid="stCheckbox"] {
+    background: #161B22 !important;
+    border-color: #30363D !important;
+}
+
+.stApp div[data-testid="stAlert"],
+.stApp div[data-testid="stCode"],
+.stApp pre {
+    background: #0D1117 !important;
+    border: 1px solid #30363D !important;
+    color: var(--heading) !important;
+}
+
+.stApp div[data-testid="stTooltipContent"],
+div[data-baseweb="tooltip"] > div {
+    background: #21262D !important;
+    color: var(--heading) !important;
+}
+
+/* ---------- Chat ---------- */
+.stApp .chat-viewport,
+.stApp .chat-viewport-tall {
+    background: #0D1117 !important;
+    border-color: #30363D !important;
+}
+
+.stApp .chat-bubble.assistant {
+    background: #161B22 !important;
+    border-color: #30363D !important;
+    color: var(--heading) !important;
+    box-shadow: none !important;
+}
+
+.stApp .chat-bubble.user {
+    background: #0F766E !important;
+    color: #FFFFFF !important;
+}
+
+.stApp .chat-badge-pill,
+.stApp .ai-model-tag {
+    color: var(--primary-text) !important;
+}
+
+.stApp .chat-route-pill {
+    color: #7EE787 !important;
+}
+
+.stApp .typing-indicator {
+    background: #161B22 !important;
+    border-color: #30363D !important;
+}
+
+/* ---------- Thẻ lộ trình: ghi đè style inline màu sáng ---------- */
+.stApp .route-compact-box.shortest,
+.stApp .route-compact-box.shortest[style] {
+    background: rgba(248, 81, 73, 0.08) !important;
+    border-color: rgba(248, 81, 73, 0.50) !important;
+}
+
+.stApp .route-compact-box.safe,
+.stApp .route-compact-box.safe[style] {
+    background: rgba(63, 185, 80, 0.08) !important;
+    border-color: rgba(63, 185, 80, 0.50) !important;
+}
+
+.stApp .route-detour-footer,
+.stApp .route-detour-footer[style] {
+    background: #161B22 !important;
+    border-color: #30363D !important;
+    color: var(--heading) !important;
+}
+
+/* Trình duyệt chuẩn hoá style inline sang dạng rgb(...), nên selector dùng rgb thay vì hex. */
+.stApp [style*="color: rgb(15, 23, 42)"],
+.stApp .route-detour-footer b,
+.stApp .route-distance-big {
+    color: var(--heading) !important;
+}
+
+.stApp [style*="color: rgb(51, 65, 85)"] {
+    color: var(--body-text) !important;
+}
+
+.stApp [style*="color: rgb(100, 116, 139)"] {
+    color: var(--muted-text) !important;
+}
+
+.stApp [style*="color: rgb(220, 38, 38)"] {
+    color: #F85149 !important;
+}
+
+.stApp [style*="color: rgb(5, 150, 105)"] {
+    color: #3FB950 !important;
+}
+
+.stApp .badge-risk-high[style] {
+    background: rgba(248, 81, 73, 0.15) !important;
+    color: #FF7B72 !important;
+    border-color: rgba(248, 81, 73, 0.45) !important;
+}
+
+.stApp .badge-risk-safe[style] {
+    background: rgba(63, 185, 80, 0.15) !important;
+    color: #56D364 !important;
+    border-color: rgba(63, 185, 80, 0.45) !important;
+}
+
+.stApp .map-floating-legend {
+    background: rgba(22, 27, 34, 0.92) !important;
+    border-color: #30363D !important;
+}
+
+.stApp .depth-scale-bar,
+.stApp .report-level-card,
+.stApp .stat-card,
+.stApp .route-result-card {
+    background: #161B22 !important;
+    border-color: #30363D !important;
+}
+
+.stApp .turn-step-item {
+    color: var(--body-text) !important;
+}
+
+/* ---------- Biểu đồ Plotly: nền trong suốt để ăn theo thẻ ---------- */
+.stApp .js-plotly-plot .plotly .main-svg {
+    background: transparent !important;
+}
+
+/* ---------- Thanh cuộn ---------- */
+.stApp ::-webkit-scrollbar-thumb {
+    background: #30363D;
+    border-radius: 8px;
+}
+
+.stApp ::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+/* ---------- Nút liên kết, expander, radio ---------- */
+.stApp a[data-testid="stBaseLinkButton-secondary"],
+.stApp a[data-testid="stBaseLinkButton-primary"] {
+    background: #21262D !important;
+    border: 1px solid #30363D !important;
+}
+
+.stApp a[data-testid="stBaseLinkButton-secondary"] p,
+.stApp a[data-testid="stBaseLinkButton-secondary"] span {
+    color: var(--heading) !important;
+}
+
+.stApp div[data-testid="stExpander"] details,
+.stApp div[data-testid="stExpander"] summary {
+    background: #161B22 !important;
+    color: var(--heading) !important;
+}
+
+.stApp div[role="radiogroup"] label:not([data-testid="stRadioOption"]):not(:has(input:checked)) > div:first-of-type > div {
+    background-color: #30363D !important;
+}
+
+.stApp div[role="radiogroup"] label:not([data-testid="stRadioOption"]):not(:has(input:checked)) > div:first-of-type > div > div {
+    background-color: #0D1117 !important;
+}
+
+
+/* ============================================================================
+   Giao diện v2 (assets/ui_v2.css): token --v2-* và các thành phần riêng của v2
+   --v2-primary đổi sang teal-400 (dùng cho chữ/viền nhấn); các nền đặc dùng teal-700 được đặt lại bên dưới.
+   ============================================================================ */
+:root {
+    --v2-bg: #0D1117;
+    --v2-card: #161B22;
+    --v2-muted: #1C2128;
+    --v2-border: #30363D;
+    --v2-border-strong: #484F58;
+    --v2-fg: #E6EDF3;
+    --v2-fg-2: #C9D1D9;
+    --v2-fg-muted: #8B949E;
+    --v2-primary: #2DD4BF;
+    --v2-primary-hover: #5EEAD4;
+    --v2-primary-soft: rgba(45, 212, 191, 0.12);
+    --v2-ring: 0 0 0 3px rgba(45, 212, 191, 0.28);
+    --v2-shadow-sm: 0 0 0 1px rgba(240, 246, 252, 0.04);
+    --v2-shadow: 0 0 0 1px rgba(240, 246, 252, 0.04), 0 8px 24px rgba(1, 4, 9, 0.5);
+    --v2-shadow-lg: 0 10px 30px rgba(1, 4, 9, 0.7), 0 0 0 1px rgba(240, 246, 252, 0.06);
+}
+
+.stApp {
+    background: #0D1117 !important;
+}
+
+/* nút chính: nền teal-700 + chữ trắng (không dùng --v2-primary vì đã là teal-400) */
+.stApp button[kind="primary"] {
+    background: #0F766E !important;
+    border: 1px solid rgba(45, 212, 191, 0.45) !important;
+}
+
+.stApp button[kind="primary"]:hover {
+    background: #14857B !important;
+}
+
+.stApp button[kind="secondary"],
+.stApp button[data-testid="stPopoverButton"] {
+    background: #21262D !important;
+    border-color: #30363D !important;
+    color: var(--heading) !important;
+}
+
+.stApp button[kind="secondary"]:hover,
+.stApp button[data-testid="stPopoverButton"]:hover {
+    background: #30363D !important;
+    border-color: #6E7681 !important;
+}
+
+.stApp button[kind="secondary"] p,
+.stApp button[kind="secondary"] span,
+.stApp button[data-testid="stPopoverButton"] p,
+.stApp button[data-testid="stPopoverButton"] span {
+    color: var(--heading) !important;
+}
+
+/* nút "Hỏi trợ lý" nổi giữ nền teal đặc */
+.stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"],
+.stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"]:hover,
+.stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"][aria-expanded="true"] {
+    background: #0F766E !important;
+    border-color: rgba(45, 212, 191, 0.55) !important;
+    color: #FFFFFF !important;
+}
+
+.stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"] p,
+.stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"] span {
+    color: #FFFFFF !important;
+}
+
+/* thanh tab trang */
+.stApp .st-key-ui_top_page_nav div[role="radiogroup"] {
+    background: #161B22 !important;
+    border-color: #30363D !important;
+}
+
+.stApp .st-key-ui_top_page_nav label[data-testid="stRadioOption"]:hover {
+    background: rgba(240, 246, 252, 0.06) !important;
+}
+
+.stApp .st-key-ui_top_page_nav label[data-testid="stRadioOption"][data-selected="true"] {
+    background: #21262D !important;
+    box-shadow: 0 0 0 1px #30363D !important;
+}
+
+.stApp .st-key-ui_top_page_nav label[data-testid="stRadioOption"] p {
+    color: var(--v2-fg-muted) !important;
+    background: transparent !important;
+}
+
+.stApp .st-key-ui_top_page_nav label[data-testid="stRadioOption"][data-selected="true"] p {
+    color: var(--primary-text) !important;
+}
+
+/* popover (Lớp hiển thị, Hỏi trợ lý) và danh sách sổ xuống */
+.stApp [data-testid="stPopoverBody"],
+[data-testid="stPopoverBody"],
+[role="listbox"] {
+    background: #161B22 !important;
+    border-color: #30363D !important;
+    color: var(--heading) !important;
+}
+
+[role="listbox"] [role="option"] {
+    color: var(--heading) !important;
+}
+
+.stApp .popover-title {
+    color: var(--heading);
+}
+
+.stApp .popover-sub,
+.stApp .layer-hint {
+    color: var(--muted-text);
+}
+
+.stApp textarea,
+.stApp [data-baseweb="textarea"] > div,
+.stApp [data-baseweb="textarea"] textarea {
+    background-color: #0D1117 !important;
+    color: var(--heading) !important;
+    border-color: #30363D !important;
+}
+
+/* bong bóng "Hỏi trợ lý" */
+.stApp .fab-answer {
+    background: #0D1117 !important;
+    border-color: #30363D !important;
+    color: var(--heading) !important;
+}
+
+.stApp .fab-question {
+    background: #0F766E !important;
+    color: #FFFFFF !important;
+}
+
+/* khung điểm đi/điểm đến, chấm nối */
+.stApp .st-key-route_inputs {
+    background: #161B22 !important;
+    border-color: #30363D !important;
+}
+
+.stApp .st-key-route_inputs [data-testid="stWidgetLabel"] p {
+    background: transparent !important;
+    color: var(--v2-fg-2) !important;
+}
+
+/* trang Dự báo thời tiết */
+.stApp .st-key-wx_flood_banner {
+    background: rgba(88, 166, 255, 0.10) !important;
+    border-color: rgba(88, 166, 255, 0.35) !important;
+}
+
+.stApp .wx-banner-text,
+.stApp .wx-banner-text b {
+    color: #A5D6FF !important;
+}
+
+.stApp .wx-hour-rain,
+.stApp .wx-day-rain {
+    color: #79C0FF !important;
+}
+
+.stApp .wx-hour.now {
+    box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.5) !important;
+}
+
+.stApp .chat-viewport-tall {
+    background: #0D1117 !important;
+}
+
+/* nút trong popover (thân popover nằm ngoài .stApp nên cần selector riêng) */
+[data-testid="stPopoverBody"] button[kind="primary"] {
+    background: #0F766E !important;
+    border: 1px solid rgba(45, 212, 191, 0.45) !important;
+    color: #FFFFFF !important;
+}
+
+[data-testid="stPopoverBody"] button[kind="primary"]:hover {
+    background: #14857B !important;
+}
+
+[data-testid="stPopoverBody"] button[kind="primary"] p,
+[data-testid="stPopoverBody"] button[kind="primary"] span {
+    color: #FFFFFF !important;
+}

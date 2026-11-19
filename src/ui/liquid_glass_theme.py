@@ -15,6 +15,7 @@ from typing import List, Optional
 import streamlit as st
 
 from src.ui.chat_assistant import ChatMessage
+from src.ui.theme_mode import inject_dark_theme_css
 from src.orchestrator.pipeline_orchestrator import PipelineExecutionTrace
 from src.schemas.pipeline_schemas import ComputationResult, RainLevel, VehicleType
 from src.ui.embed import embed_hidden_script
@@ -41,6 +42,8 @@ def inject_liquid_glass_css() -> None:
         st.markdown(f"<style>\n{css_text}\n</style>", unsafe_allow_html=True)
     if _UI_V2_CSS_PATH.exists():
         st.markdown(f"<style>\n{_UI_V2_CSS_PATH.read_text(encoding='utf-8')}\n</style>", unsafe_allow_html=True)
+    # Giao diện tối (chỉ nhúng khi người dùng bật công tắc), nạp SAU theme.css và ui_v2.css để ghi đè.
+    inject_dark_theme_css()
 
     # Bộ đếm số 0 -> giá trị thực trong 600ms (60fps requestAnimationFrame, tự tắt khi prefers-reduced-motion)
     try:
@@ -140,7 +143,7 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         f'<div class="fa-logo-box" aria-hidden="true">🌊</div>'
         f'<span class="fa-brand-name" style="color:#0F766E; font-weight:800;">FloodAware</span>'
         f'<div class="fa-brand-divider" style="background:#CBD5E1;" aria-hidden="true"></div>'
-        f'<span class="fa-brand-subtitle" style="color:#334155; font-weight:600;">Trợ lý AI Tìm Đường Tránh Ngập 3D</span>'
+        f'<span class="fa-brand-subtitle" style="color:#334155; font-weight:600;">Tìm đường tránh ngập · Quận 7, Quận 8, Nhà Bè</span>'
         f'</div>'
         f'<div class="fa-header-right">'
         f'<span class="chip fa-header-chip" style="background:#F1F5F9; color:#0F172A; border:1px solid #E2E8F0;">📍 Quận 7, Quận 8 &amp; Nhà Bè (2.256 tuyến)</span>'

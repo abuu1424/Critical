@@ -394,19 +394,19 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 .stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"],
 .stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"]:hover,
 .stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"][aria-expanded="true"] {
-    min-height: 48px !important;
-    padding: 0 20px 0 16px !important;
+    min-height: 46px !important;
+    padding: 0 18px 0 14px !important;
     border-radius: 999px !important;
-    border: 0 !important;
+    border: 1px solid #0B5F59 !important;
     color: #FFFFFF !important;
-    background: linear-gradient(135deg, #0F766E 0%, #0E7490 100%) !important;
-    box-shadow: 0 8px 24px rgba(15, 118, 110, 0.35), 0 2px 6px rgba(15, 23, 42, 0.12) !important;
-    transition: transform .18s var(--v2-ease), box-shadow .18s var(--v2-ease) !important;
+    background: #0F766E !important;   /* màu đặc, không gradient/quầng sáng */
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18) !important;
+    transition: transform .15s var(--v2-ease), background-color .15s var(--v2-ease) !important;
 }
 
 .stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"]:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 12px 28px rgba(15, 118, 110, 0.42), 0 2px 6px rgba(15, 23, 42, 0.12) !important;
+    transform: translateY(-1px);
+    background: #115E59 !important;
 }
 
 .st-key-map_ai_fab button[data-testid="stPopoverButton"] p,
@@ -416,9 +416,36 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     font-size: 15px !important;
 }
 
+/* Khung "Hỏi trợ lý": cột dọc hẹp (~344px) thay vì ngang ~700px che bản đồ. Nhận diện bằng .fab-marker vì
+   thân popover được Streamlit vẽ ngoài .st-key-map_ai_fab. Popover "Lớp hiển thị" không bị ảnh hưởng. */
+[data-testid="stPopoverBody"]:has(.fab-marker) {
+    width: 344px !important;
+    min-width: 0 !important;
+    max-width: calc(100vw - 32px) !important;
+    max-height: min(600px, calc(100vh - 150px)) !important;
+    overflow-y: auto !important;
+}
+
+.fab-marker {
+    display: none;
+}
+
+.fab-question {
+    margin: 10px 0 6px auto;
+    max-width: 88%;
+    width: fit-content;
+    padding: 8px 12px;
+    border-radius: 12px 12px 4px 12px;
+    background: #0F766E;
+    color: #FFFFFF;
+    font-size: 13.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
 .fab-answer {
-    margin-top: 10px;
-    max-height: 240px;
+    margin: 0 0 10px;
+    max-height: 176px;
     overflow-y: auto;
     padding: 10px 12px;
     border-radius: 10px;
@@ -427,6 +454,7 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     font-size: 13.5px;
     line-height: 1.55;
     color: var(--v2-fg);
+    overflow-wrap: anywhere;
 }
 
 .fab-answer-meta {
@@ -468,10 +496,8 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     padding: 22px 24px;
     border-radius: 20px;
     color: #FFFFFF;
-    background:
-        radial-gradient(120% 140% at 0% 0%, rgba(255, 255, 255, .16) 0%, rgba(255, 255, 255, 0) 55%),
-        linear-gradient(135deg, #0F766E 0%, #0E7490 55%, #1E40AF 100%);
-    box-shadow: 0 12px 32px rgba(14, 116, 144, 0.28);
+    background: #0F766E;   /* màu đặc theo màu chủ đạo, không gradient */
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 8px 24px rgba(15, 23, 42, 0.08);
     margin: 4px 0 6px;
 }
 
@@ -499,9 +525,8 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     align-items: flex-start;
     padding: 12px;
     border-radius: 14px;
-    background: rgba(255, 255, 255, .14);
-    border: 1px solid rgba(255, 255, 255, .22);
-    backdrop-filter: blur(6px);
+    background: rgba(255, 255, 255, .10);
+    border: 1px solid rgba(255, 255, 255, .18);
     min-width: 0;
 }
 

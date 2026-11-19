@@ -74,6 +74,7 @@ from src.ui.maps import (
     render_default_support_map,
 )
 from src.ui.weather_page import render_weather_page
+from src.ui.theme_mode import init_theme_state, render_theme_toggle, themed_plotly_chart
 
 __all__ = [
     "build_ors_elevation_chart",
@@ -86,10 +87,10 @@ __all__ = [
 
 PAGE_KEYS = ["PAGE_MAP", "PAGE_AI_REPORT", "PAGE_HYDROLOGY", "PAGE_WEATHER"]
 PAGE_LABELS = {
-    "PAGE_MAP": "🗺️ Bản đồ & Tìm đường",
-    "PAGE_AI_REPORT": "💬 Trợ lý AI & Báo ngập",
-    "PAGE_HYDROLOGY": "🌊 Thủy văn & Địa hình",
-    "PAGE_WEATHER": "🌦️ Dự báo thời tiết",
+    "PAGE_MAP": ":material/map: Bản đồ & Tìm đường",
+    "PAGE_AI_REPORT": ":material/forum: Trợ lý & Báo ngập",
+    "PAGE_HYDROLOGY": ":material/water: Thủy văn & Địa hình",
+    "PAGE_WEATHER": ":material/partly_cloudy_day: Dự báo thời tiết",
 }
 
 
@@ -413,9 +414,9 @@ def _render_address_autocomplete_suggestions(
 
 
 MAP_LAYERS = {
-    "water": ("💧 Vùng nước ngập", "Tô màu độ sâu nước dọc các đoạn đường"),
-    "buildings": ("🏠 Nhà & công trình 3D", "Khối nhà cao tầng (chỉ ở bản đồ 3D)"),
-    "routes": ("🛣️ Tuyến đường gợi ý", "Tuyến an toàn và tuyến ngắn nhất"),
+    "water": ("Vùng nước ngập", "Tô màu độ sâu nước dọc các đoạn đường"),
+    "buildings": ("Nhà & công trình 3D", "Khối nhà cao tầng (chỉ ở bản đồ 3D)"),
+    "routes": ("Tuyến đường gợi ý", "Tuyến an toàn và tuyến ngắn nhất"),
 }
 
 
@@ -444,30 +445,34 @@ def _render_map_layer_picker(map_mode: str) -> tuple:
 def _render_map_ai_fab(orchestrator: FloodPipelineOrchestrator) -> None:
     """Nút "Hỏi AI" nổi ở góc phải dưới bản đồ.
 
+    Khung mở ra là một cột dọc hẹp (~344px, CSS `.fab-marker` trong assets/ui_v2.css) để không che bản đồ:
+    câu hỏi/câu trả lời gần nhất ở trên, ô soạn ở dưới, hai nút xếp dọc.
     - "Hỏi ngay": trả lời ngay trong khung nhỏ (cùng bộ xử lý với tab Trợ lý AI, cùng lịch sử chat).
     - "Mở trong Trợ lý AI": chuyển sang tab Trợ lý AI và gửi câu đang soạn ở đó.
     """
     if st.session_state.pop("map_ai_clear", False):
         st.session_state["map_ai_draft"] = ""
     with st.container(key="map_ai_fab"):
-        with st.popover("Hỏi AI", icon=":material/auto_awesome:", help="Hỏi trợ lý AI ngay trên bản đồ"):
+        with st.popover("Hỏi trợ lý", icon=":material/chat_bubble:", help="Hỏi trợ lý ngay trên bản đồ"):
             st.markdown(
-                '<div class="popover-title">Trợ lý FloodAware</div>'
+                '<div class="fab-marker"></div>'
+                '<div class="popover-title">Hỏi trợ lý FloodAware</div>'
                 '<div class="popover-sub">Hỏi đường tránh ngập, mưa hiện tại hoặc cách báo ngập.</div>',
                 unsafe_allow_html=True,
             )
+            # Khung trả lời nằm trên ô soạn (như một cuộc chat); điền sau khi xử lý nút bấm bên dưới.
+            answer_slot = st.container()
             draft = st.text_area(
                 "Câu hỏi",
                 key="map_ai_draft",
                 placeholder="VD: Từ Lotte Mart Q7 về ĐH Tôn Đức Thắng, mưa lớn đi đường nào?",
-                height=88,
+                height=76,
                 label_visibility="collapsed",
             )
-            ask_col, open_col = st.columns(2, gap="small")
-            ask_now = ask_col.button("Hỏi ngay", key="btn_map_ai_ask", type="primary", width="stretch",
-                                     disabled=len(draft.strip()) < 2)
-            open_tab = open_col.button("Mở trong Trợ lý AI", key="btn_map_ai_open", width="stretch",
-                                       icon=":material/open_in_new:")
+            ask_now = st.button("Hỏi ngay", key="btn_map_ai_ask", type="primary", width="stretch",
+                                disabled=len(draft.strip()) < 2)
+            open_tab = st.button("Mở trong Trợ lý AI", key="btn_map_ai_open", width="stretch",
+                                 icon=":material/open_in_new:")
             if open_tab:
                 if len(draft.strip()) >= 2:
                     st.session_state["chat_pending_prompt"] = draft.strip()
@@ -484,17 +489,23 @@ def _render_map_ai_fab(orchestrator: FloodPipelineOrchestrator) -> None:
                 st.session_state["map_ai_clear"] = True
                 if st.session_state.get("last_trace") is not before:
                     st.rerun()  # có tuyến mới → vẽ lại bản đồ; câu trả lời vẫn nằm trong khung này
-            last_answer = next(
-                (m for m in reversed(st.session_state.get("chat_messages", [])) if m.role == "assistant"), None
-            )
+            messages = st.session_state.get("chat_messages", [])
+            last_answer = next((m for m in reversed(messages) if m.role == "assistant"), None)
+            last_question = next((m for m in reversed(messages) if m.role == "user"), None)
             if last_answer is not None:
-                text = html.escape(last_answer.content).replace("\n", "<br>").replace("**", "")
-                st.markdown(
-                    f'<div class="fab-answer" tabindex="0" role="region" aria-label="Câu trả lời gần nhất">'
-                    f'<div class="fab-answer-meta">Trả lời gần nhất · {last_answer.timestamp}</div>'
-                    f"{text}</div>",
-                    unsafe_allow_html=True,
-                )
+                with answer_slot:
+                    if last_question is not None:
+                        st.markdown(
+                            f'<div class="fab-question">{html.escape(last_question.content)}</div>',
+                            unsafe_allow_html=True,
+                        )
+                    text = html.escape(last_answer.content).replace("\n", "<br>").replace("**", "")
+                    st.markdown(
+                        f'<div class="fab-answer" tabindex="0" role="region" aria-label="Câu trả lời gần nhất">'
+                        f'<div class="fab-answer-meta">Trả lời gần nhất · {last_answer.timestamp}</div>'
+                        f"{text}</div>",
+                        unsafe_allow_html=True,
+                    )
 
 
 # =============================================================================
@@ -520,7 +531,7 @@ def _render_page_map(
             st.markdown(
                 """
                 <div class="saas-section-title">
-                    <span>🗺️ Lộ trình tránh ngập thông minh</span>
+                    <span>Tìm đường tránh ngập</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -611,7 +622,7 @@ def _render_page_map(
 
             # Thanh trượt "Chấp nhận đi vòng tối đa: X%"
             max_detour_val = st.slider(
-                "↔️ Chấp nhận đi vòng tối đa (%)",
+                "Chấp nhận đi vòng tối đa (%)",
                 min_value=10,
                 max_value=100,
                 value=int(st.session_state.get("max_detour_pct", 50)),
@@ -625,7 +636,8 @@ def _render_page_map(
             is_invalid_input = not (st.session_state["origin_input"].strip() and st.session_state["dest_input"].strip())
             cta_status_slot = st.empty()
             search_clicked = cta_status_slot.button(
-                "🔍 Tìm đường an toàn",
+                "Tìm đường an toàn",
+                icon=":material/alt_route:",
                 type="primary",
                 width="stretch",
                 disabled=is_invalid_input,
@@ -636,7 +648,7 @@ def _render_page_map(
             preset_triggered = False
             preset_tide_level: Optional[float] = None
             preset_dep_time: Optional[str] = None
-            with st.expander("⚡ Thử nhanh (Lộ trình mẫu & Danh bạ 2.256 đường)", expanded=False):
+            with st.expander("Tuyến mẫu & danh bạ 2.256 đường", icon=":material/bolt:", expanded=False):
                 p_col1, p_col2 = st.columns(2)
                 with p_col1:
                     if st.button("Lotte Q7 ➔ ĐH TĐT", width="stretch"):
@@ -804,10 +816,10 @@ def _render_page_map(
                     options=map_mode_options,
                     index=map_mode_options.index(st.session_state.get("active_map_mode", "3D")),
                     format_func=lambda m: {
-                        "3D": "🏙️ Bản đồ 3D đô thị",
-                        "2D": "🗺️ Bản đồ 2D lộ trình",
-                        "ORS": "⛰️ Mặt cắt cao độ",
-                        "DEM3D": "🏔️ Địa hình 3D",
+                        "3D": "Bản đồ 3D đô thị",
+                        "2D": "Bản đồ 2D lộ trình",
+                        "ORS": "Mặt cắt cao độ",
+                        "DEM3D": "Địa hình 3D",
                     }[m],
                     label_visibility="collapsed",
                     key="ui_map_mode_radio",
@@ -859,7 +871,7 @@ def _render_page_map(
                     )
                 elif map_mode == "ORS":
                     st.markdown('<div class="chart-card-title">⛰️ Mặt cắt Địa hình & Độ sâu Ngập dọc Tuyến (Mốc Hòn Dấu)</div>', unsafe_allow_html=True)
-                    st.plotly_chart(
+                    themed_plotly_chart(
                         build_ors_elevation_chart(c, vehicle_type=current_vehicle_enum),
                         width="stretch",
                         config={"displayModeBar": False},
@@ -892,16 +904,16 @@ def _render_page_map(
                     st.markdown(
                         f"""
                         <div class="saas-section-title" style="margin:0;">
-                            <span>🧭 Khuyến nghị Lộ trình AI (Timeline từng chặng)</span>
-                            <span class="chat-badge-pill">⏱️ {sum(trace.final_response.execution_time_ms.values()):.1f} ms</span>
+                            <span>Chỉ đường từng chặng</span>
+                            <span class="chat-badge-pill">{sum(trace.final_response.execution_time_ms.values()):.1f} ms</span>
                         </div>
                         """,
                         unsafe_allow_html=True,
                     )
                 with head_r1:
-                    st.link_button("🗺️ Mở trong Google Maps", url=gmaps_url, width="stretch")
+                    st.link_button("Mở trong Google Maps", url=gmaps_url, icon=":material/open_in_new:", width="stretch")
                 with head_r2:
-                    if st.button("🔗 Sao chép link", key="btn_copy_gmaps_link", width="stretch"):
+                    if st.button("Sao chép link", key="btn_copy_gmaps_link", icon=":material/link:", width="stretch"):
                         st.toast(f"Đã tạo link lộ trình: {gmaps_url}", icon="🔗")
                         st.code(gmaps_url, language=None)
 
@@ -1277,7 +1289,7 @@ def _render_page_hydrology_and_terrain(
                 """,
                 unsafe_allow_html=True,
             )
-            st.plotly_chart(
+            themed_plotly_chart(
                 build_flood_hub_forecast_chart(current_rain_enum),
                 width="stretch",
                 config={"displayModeBar": False},
@@ -1300,7 +1312,7 @@ def _render_page_hydrology_and_terrain(
                     """,
                     unsafe_allow_html=True,
                 )
-                st.plotly_chart(
+                themed_plotly_chart(
                     build_ors_elevation_chart(c, vehicle_type=current_vehicle_enum),
                     width="stretch",
                     config={"displayModeBar": False},
@@ -1326,7 +1338,7 @@ def _render_page_hydrology_and_terrain(
                     dest_name,
                     camera_eye={"x": 1.6, "y": 1.6, "z": 0.9},
                 )
-                st.plotly_chart(
+                themed_plotly_chart(
                     fig3d,
                     width="stretch",
                     config={"displayModeBar": False},
@@ -1341,6 +1353,7 @@ def main() -> None:
         layout="wide",
     )
 
+    init_theme_state()
     inject_liquid_glass_css()
     orchestrator = get_orchestrator()
     _init_session_state()
@@ -1370,15 +1383,19 @@ def main() -> None:
     )
 
     # 2. Thanh điều hướng 4 trang (radio được CSS vẽ thành thanh tab; giữ st.radio vì test của nhóm khóa CSS này)
-    selected_page = st.radio(
-        "Điều hướng trang chức năng:",
-        options=PAGE_KEYS,
-        index=PAGE_KEYS.index(st.session_state.get("active_page", "PAGE_MAP")),
-        format_func=lambda k: PAGE_LABELS[k],
-        horizontal=True,
-        label_visibility="collapsed",
-        key="ui_top_page_nav",
-    )
+    nav_col, theme_col = st.columns([5.2, 1.0], vertical_alignment="center")
+    with nav_col:
+        selected_page = st.radio(
+            "Điều hướng trang chức năng:",
+            options=PAGE_KEYS,
+            index=PAGE_KEYS.index(st.session_state.get("active_page", "PAGE_MAP")),
+            format_func=lambda k: PAGE_LABELS[k],
+            horizontal=True,
+            label_visibility="collapsed",
+            key="ui_top_page_nav",
+        )
+    with theme_col:
+        render_theme_toggle()  # công tắc giao diện Sáng / Tối
     st.session_state["active_page"] = selected_page
 
     # 3. Render Tab chuyên biệt với hiệu ứng chuyển trang mượt 250ms (.tab-view-enter)
