@@ -13,6 +13,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.weather.areas import AREAS, AREAS_BY_KEY, DEFAULT_AREA_KEY
+from src.ui.theme_mode import themed_plotly_chart
 from src.weather.forecast_service import (
     OPEN_METEO_MODELS,
     PROVIDERS,
@@ -354,12 +355,12 @@ def _render_body(area, provider: str, model: str) -> None:
         with g1:
             with st.container(border=True, key="wx_chart_temp"):
                 _section_title("Nhiệt độ 48 giờ", "°C")
-                st.plotly_chart(build_temperature_chart(hours), width="stretch",
+                themed_plotly_chart(build_temperature_chart(hours), width="stretch",
                                 config={"displayModeBar": False}, key="wx_temp_chart")
         with g2:
             with st.container(border=True, key="wx_chart_rain"):
                 _section_title("Lượng mưa 48 giờ", "mm mỗi giờ")
-                st.plotly_chart(build_precipitation_chart(hours), width="stretch",
+                themed_plotly_chart(build_precipitation_chart(hours), width="stretch",
                                 config={"displayModeBar": False}, key="wx_rain_chart")
 
     if f.daily:
