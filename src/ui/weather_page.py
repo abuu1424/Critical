@@ -20,9 +20,9 @@ from src.weather.forecast_service import (
     DayPoint,
     Forecast,
     HourPoint,
-    WeatherUnavailable,
     clear_cache,
-    get_forecast,
+    get_forecast_with_fallback,
+    reset_offline_mode,
     icon_data_uri,
     now_vn,
     rain_level_from_rate,
@@ -314,18 +314,36 @@ def _render_controls() -> tuple:
     return AREAS_BY_KEY[area_key], provider, model
 
 
+def _status_notice(result) -> None:
+    """Thông báo khi không dùng nguồn người dùng chọn (tự chuyển nguồn / số liệu cũ / ngoại tuyến)."""
+    kind = {"fallback": "info", "stale": "warn", "offline": "warn"}.get(result.status)
+    if kind is None:
+        return
+    title = {"fallback": "Đã tự chuyển nguồn dự báo", "stale": "Đang hiển thị số liệu cũ",
+             "offline": "Chế độ ngoại tuyến"}[result.status]
+    st.markdown(
+        f'<div class="wx-notice wx-notice-{kind}" role="status"><b>{title}</b><br>{html.escape(result.message)}</div>',
+        unsafe_allow_html=True,
+    )
+    if result.status in ("stale", "offline") and st.button("Thử lại các nguồn", key="btn_wx_retry"):
+        reset_offline_mode()
+        st.rerun()
+
+
 def _render_body(area, provider: str, model: str) -> None:
-    try:
-        f = get_forecast(area, provider, model)
-    except WeatherUnavailable as exc:
+    result = get_forecast_with_fallback(area, provider, model)
+    f = result.forecast
+    if f is None:
+        _status_notice(result)
         st.markdown(
             '<div class="wx-empty" role="status">'
             f'{_img("not-available", 72, "")}'
-            "<div><b>Chưa tải được dự báo thời tiết</b><br>"
-            f"{html.escape(str(exc))}. Thử lại sau ít phút hoặc đổi sang nguồn khác.</div></div>",
+            "<div><b>Chưa có dữ liệu dự báo</b><br>"
+            "Bộ tìm đường vẫn chạy bình thường với mức mưa bạn chọn ở trang Bản đồ.</div></div>",
             unsafe_allow_html=True,
         )
         return
+    _status_notice(result)
 
     now = now_vn()
     today = next((d for d in f.daily if d.day == now.date()), f.daily[0] if f.daily else None)

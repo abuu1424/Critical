@@ -18,7 +18,7 @@ import threading
 from functools import lru_cache
 from pathlib import Path
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -515,3 +515,94 @@ def get_forecast(
 def clear_cache() -> None:
     with _lock:
         _cache.clear()
+
+
+# ---------------------------------------------------------------- tự chuyển nguồn khi lỗi
+# Thứ tự: (1) nguồn người dùng chọn → (2) nguồn uy tín còn lại → (3) chế độ ngoại tuyến:
+# dùng lại số liệu đã tải gần nhất (ghi rõ là cũ); nếu chưa có thì tạm ngừng gọi mạng và báo người dùng.
+OFFLINE_COOLDOWN_SECONDS = 5 * 60
+_offline_until: float = 0.0
+
+
+@dataclass
+class ForecastResult:
+    """Kết quả lấy dự báo kèm trạng thái để giao diện báo cho người dùng biết đang dùng nguồn nào."""
+
+    forecast: Optional[Forecast]
+    status: str  # "ok" | "fallback" | "stale" | "offline"
+    message: str = ""
+    errors: Dict[str, str] = field(default_factory=dict)
+
+
+def _provider_name(provider: str) -> str:
+    return PROVIDERS[provider].split(" (")[0]
+
+
+def in_offline_mode(clock: Callable[[], float] = time.monotonic) -> bool:
+    """True khi mọi nguồn vừa lỗi và ứng dụng đang tạm ngừng gọi mạng."""
+    return clock() < _offline_until
+
+
+def reset_offline_mode() -> None:
+    """Thoát chế độ ngoại tuyến để thử lại các nguồn ngay (nút "Thử lại")."""
+    global _offline_until
+    _offline_until = 0.0
+
+
+def _latest_cached(area: Area) -> Optional[Forecast]:
+    with _lock:
+        entries = [(t, f) for (prov, mod, key), (t, f) in _cache.items() if key == area.key]
+    return max(entries, key=lambda e: e[0])[1] if entries else None
+
+
+def get_forecast_with_fallback(
+    area: Area,
+    provider: str = "open_meteo",
+    model: str = "best_match",
+    http_get: Optional[HttpGet] = None,
+    now: Optional[datetime] = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> ForecastResult:
+    """Lấy dự báo, tự chuyển sang nguồn uy tín khác khi lỗi, cuối cùng rơi về chế độ ngoại tuyến."""
+    global _offline_until
+    if provider not in PROVIDERS:
+        raise ValueError(f"Nhà cung cấp không hỗ trợ: {provider}")
+
+    errors: Dict[str, str] = {}
+    if not in_offline_mode(clock):
+        order = [provider] + [p for p in PROVIDERS if p != provider]
+        for prov in order:
+            try:
+                f = get_forecast(area, prov, model if prov == provider else "best_match", http_get, now, clock)
+            except WeatherUnavailable as exc:
+                errors[prov] = str(exc)
+                continue
+            if prov == provider:
+                return ForecastResult(f, "ok", errors=errors)
+            note = (f"{_provider_name(provider)} không phản hồi nên tự chuyển sang {_provider_name(prov)}. "
+                    + f.update_note).strip()
+            return ForecastResult(
+                replace(f, update_note=note), "fallback",
+                f"{_provider_name(provider)} không phản hồi. Đang dùng số liệu của {_provider_name(prov)}.",
+                errors,
+            )
+        _offline_until = clock() + OFFLINE_COOLDOWN_SECONDS  # mọi nguồn đều lỗi → ngừng gọi mạng một lúc
+
+    cached = _latest_cached(area)
+    if cached is not None:
+        age = ""
+        if cached.fetched_at:
+            age = f" (tải lúc {cached.fetched_at:%H:%M %d/%m})"
+        return ForecastResult(
+            replace(cached, update_note=("Số liệu cũ, không cập nhật được. " + cached.update_note).strip()),
+            "stale",
+            f"Không nguồn nào phản hồi. Đang hiển thị số liệu đã tải gần nhất{age}.",
+            errors,
+        )
+    return ForecastResult(
+        None, "offline",
+        "Không nguồn dự báo nào phản hồi, ứng dụng chuyển sang chế độ ngoại tuyến và tạm ngừng gọi mạng "
+        f"{OFFLINE_COOLDOWN_SECONDS // 60} phút. Các chức năng tìm đường vẫn dùng mức mưa bạn chọn.",
+        errors,
+    )
+

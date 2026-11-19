@@ -737,3 +737,15 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     color: var(--v2-fg-muted) !important;
     opacity: 1 !important;
 }
+
+/* thông báo trang Dự báo thời tiết: tự chuyển nguồn / số liệu cũ / ngoại tuyến */
+.wx-notice {
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 14px;
+    line-height: 1.5;
+    margin: 4px 0 10px;
+    border: 1px solid var(--v2-border);
+}
+.wx-notice-info { background: #F0F9FF; border-color: #BAE6FD; color: #0C4A6E; }
+.wx-notice-warn { background: #FFFBEB; border-color: #FDE68A; color: #78350F; }
