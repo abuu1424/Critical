@@ -42,6 +42,9 @@ if __name__ == "__main__":
             sys.exit(subprocess.call([sys.executable, "-m", "streamlit", "run", os.path.abspath(__file__)]))
 
 import streamlit as st
+import folium
+from folium.plugins import LocateControl
+from streamlit_folium import st_folium
 
 from src.ai.conversation_context import ChatContext, ChatKind, PendingTask, understand_chat_turn
 from src.database.demo_scenarios import (
@@ -49,6 +52,8 @@ from src.database.demo_scenarios import (
     SCENARIO_2_HEAVY_RAIN,
     SCENARIO_3_HEAVY_RAIN_HIGH_TIDE,
 )
+from src.database.google_maps_service import GoogleMapsService
+from src.deterministic.spatial_utils import SpatialService
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, VehicleType
 from src.ui.address_autocomplete import AddressSuggestion, get_autocomplete_service
@@ -1036,7 +1041,71 @@ def _render_page_ai_and_crowdsourcing(
                 prefix_id="report",
             )
 
+            if st.session_state.get("report_pin_road") != st.session_state["report_road_input"]:
+                st.session_state["report_pin"] = None
+                st.session_state["report_map_center"] = None
+                st.session_state["report_map_version"] = st.session_state.get("report_map_version", 0) + 1
+                st.session_state["report_pin_road"] = st.session_state["report_road_input"]
             recent_logs = orchestrator.db_manager.get_recent_user_feedback(limit=20)
+            with st.expander("📍 Chọn đúng điểm ngập trên bản đồ", expanded=False):
+                st.caption("Chạm vào vị trí ngập. Nút định vị chỉ đưa bản đồ đến gần bạn khi bạn cho phép; hãy chạm để xác nhận điểm báo cáo.")
+                if fb_address := st.session_state["report_road_input"].strip():
+                    if fb_address[:1].isdigit():
+                        if GoogleMapsService.get_api_key():
+                            if st.button("🔎 Tìm số nhà trên bản đồ", key="find_report_house_number"):
+                                proposed = GoogleMapsService.geocode_verified_house_number(fb_address)
+                                st.session_state["report_map_center"] = proposed
+                                st.session_state["report_map_version"] = st.session_state.get("report_map_version", 0) + 1
+                                if proposed:
+                                    st.info("Đã tìm thấy vị trí số nhà. Hãy chạm vào đúng điểm ngập để xác nhận.")
+                                else:
+                                    st.info("Chưa xác minh được số nhà. Hãy tự chọn điểm trên bản đồ.")
+                        else:
+                            st.caption("Chưa cấu hình dịch vụ xác minh số nhà. Bạn có thể chạm điểm trên bản đồ hoặc dùng nút định vị.")
+                chosen = st.session_state.get("report_pin")
+                center = st.session_state.get("report_map_center") or (
+                    SpatialService.geocode_offline(fb_address) if fb_address else None
+                )
+                report_map = folium.Map(
+                    location=[chosen["lat"], chosen["lng"]] if chosen else center or [10.735, 106.705],
+                    zoom_start=17 if center or chosen else 12,
+                    control_scale=True,
+                )
+                LocateControl(auto_start=False, flyTo=True).add_to(report_map)
+                for report in recent_logs:
+                    if not report.get("routing_eligible") or report.get("latitude") is None or report.get("longitude") is None:
+                        continue
+                    status_color = {"deep": "red", "shallow": "orange", "dry": "blue"}.get(report.get("reported_status"), "gray")
+                    folium.CircleMarker(
+                        [report["latitude"], report["longitude"]], radius=6,
+                        color=status_color, fill=True,
+                        tooltip="Báo cáo cộng đồng tại điểm đã chọn (chưa xác minh độc lập)",
+                    ).add_to(report_map)
+                if center and not chosen:
+                    folium.Marker(center, tooltip="Vị trí số nhà gợi ý; chạm để xác nhận", icon=folium.Icon(color="blue")).add_to(report_map)
+                if chosen:
+                    folium.Marker([chosen["lat"], chosen["lng"]], tooltip="Điểm ngập bạn đã chọn").add_to(report_map)
+                map_result = st_folium(report_map, height=300, use_container_width=True,
+                                       returned_objects=["last_clicked"],
+                                       key=f"report_location_map_{st.session_state.get('report_map_version', 0)}")
+                clicked = map_result.get("last_clicked") if map_result else None
+                if clicked and clicked != chosen:
+                    st.session_state["report_pin"] = clicked
+                    chosen = clicked
+                if chosen:
+                    st.caption(f"Đã chọn: {chosen['lat']:.5f}, {chosen['lng']:.5f}")
+                    if fb_address:
+                        matched_segment = orchestrator.db_manager.find_nearest_report_segment(
+                            chosen["lat"], chosen["lng"], fb_address
+                        )
+                        if matched_segment:
+                            st.success("Điểm này đã khớp một đoạn trên tuyến đường bạn nhập.")
+                        else:
+                            st.warning("Điểm này chưa khớp đoạn đường đã nhập. Báo cáo vẫn lưu được nhưng chưa đổi rủi ro định tuyến.")
+                    if st.button("Bỏ điểm đã chọn", key="clear_report_pin"):
+                        st.session_state["report_pin"] = None
+                        st.session_state["report_map_version"] = st.session_state.get("report_map_version", 0) + 1
+                        st.rerun()
 
             # Mức ngập quan sát được: danh sách sổ xuống (giao diện v2) thay cho 3 thẻ + 3 nút "Chọn ...".
             report_levels = {
@@ -1057,7 +1126,7 @@ def _render_page_ai_and_crowdsourcing(
             depth_map = {"dry": 0.0, "shallow": 20.0, "deep": 55.0}
             label_map = {"dry": "Khô ráo (0cm)", "shallow": "Ngập nhẹ (20cm)", "deep": "Ngập sâu (55cm)"}
             fb_target_road = st.session_state["report_road_input"].strip()
-            if fb_target_road:
+            if fb_target_road and not chosen:
                 st.caption("Chỉ có tên đường: báo cáo sẽ được lưu là chưa rõ đoạn, không đổi rủi ro định tuyến.")
 
             if st.button(
@@ -1071,6 +1140,9 @@ def _render_page_ai_and_crowdsourcing(
                     edge_or_road_name=fb_target_road,
                     reported_status=sel_status,
                     water_depth_cm=depth_map[sel_status],
+                    latitude=chosen["lat"] if chosen else None,
+                    longitude=chosen["lng"] if chosen else None,
+                    location_source="map_pin" if chosen else None,
                 )
                 cons_ok = res_fb.get("consensus_reached", False)
                 cnt = res_fb.get("recent_matching_reports", 1)

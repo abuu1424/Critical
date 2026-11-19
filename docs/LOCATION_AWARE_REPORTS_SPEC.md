@@ -12,13 +12,15 @@ evidence of where to search, not proof of a precise position or flood depth.
    result is an Open-Meteo estimate near that point. An address is precise only
    when the geocoder verifies the house number; otherwise it stays a road-level
    estimate.
-2. A road name without a confirmed point is saved as an unlocated report and
-   does not change routing risk or display a precise map marker.
-3. The database can attach a confirmed point only to a nearby routing segment
-   of the named road. The map picker that lets users confirm that point is
-   being developed separately and is not part of this release.
-4. Recent reports show source, time, depth/status and whether the position has
-   been confirmed. A report is community information, not a sensor reading.
+2. A report can be located by clicking the report map. The map's Locate control
+   may center on the user's browser position with permission; the user still
+   clicks to confirm the flood spot. A verified address may propose a point,
+   which the user can correct on the map.
+3. A confirmed point is attached only to a nearby routing segment of the named
+   road. A road name without a confirmed point is saved as an unlocated report
+   and does not change routing risk or display a precise map marker.
+4. Recent reports show source, time, depth/status and whether the position is
+   confirmed by the user. A report is community information, not a sensor reading.
 5. A question about flood status never infers street flooding from rainfall.
 
 ## Safety and migration
@@ -35,9 +37,9 @@ evidence of where to search, not proof of a precise position or flood depth.
 
 - House numbers 15 and 999 on one road cannot silently become the same precise
   house coordinate; a known alley can remain a labeled alley-level estimate.
-- A confirmed point near one segment reports only that segment; a name-only report
+- A map point near one segment reports only that segment; a name-only report
   cannot update any routing edge even after three matching reports.
-- Road-level weather, address weather, report storage, and ordinary route/chat
+- Road-level weather, address weather, map-click report, and ordinary route/chat
   flows pass focused tests and the full offline suite.
 
 ## Using the feature
@@ -46,7 +48,11 @@ evidence of where to search, not proof of a precise position or flood depth.
   point only when Google Geocoding returns a rooftop result with matching house
   number and road. Otherwise the answer names a reference point on the road.
   The optional `GOOGLE_MAPS_API_KEY` is already listed in `.env.example`.
-- In **Trợ lý AI & Báo ngập**, enter the road or address and submit the observed
-  flood level. Until the map picker is released, this is an unlocated report.
+- In **Trợ lý AI & Báo ngập**, enter the road or address, open the report map,
+  and click the observed flood spot. The browser location control may center
+  the map after permission; it does not submit a location by itself. The page
+  confirms when the point matches a nearby segment of the entered road.
 - A report with only a road name is retained in the community timeline as
-  **chưa rõ đoạn**. It has no precise pin and cannot change route risk.
+  **chưa rõ đoạn**. It has no precise pin and cannot change route risk. Pins on
+  the map represent community reports whose position was selected by a user;
+  they are not independently verified flood measurements.
