@@ -551,3 +551,6 @@ div[data-baseweb="tooltip"] > div {
 [data-testid="stPopoverBody"] button[kind="primary"] span {
     color: #FFFFFF !important;
 }
+
+.stApp .wx-notice-info { background: rgba(88, 166, 255, 0.10) !important; border-color: rgba(88, 166, 255, 0.35) !important; color: #A5D6FF !important; }
+.stApp .wx-notice-warn { background: rgba(227, 179, 65, 0.10) !important; border-color: rgba(227, 179, 65, 0.40) !important; color: #E3B341 !important; }

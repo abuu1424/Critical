@@ -243,3 +243,92 @@ def test_ui_v2_stylesheet_is_loaded_after_theme():
         assert token in css
     src = inspect.getsource(theme.inject_liquid_glass_css)
     assert src.index("load_theme_css_text") < src.index("_UI_V2_CSS_PATH")
+
+
+# ---------------------------------------------------------------- tự chuyển nguồn khi lỗi
+def _reset_fallback_state():
+    fs.clear_cache()
+    fs.reset_offline_mode()
+
+
+def test_fallback_switches_to_other_provider_when_first_fails():
+    _reset_fallback_state()
+    calls = []
+
+    def get(url, params, headers):
+        calls.append(url)
+        if "open-meteo" in url:
+            raise ConnectionError("down")
+        return MET_SAMPLE
+
+    r = fs.get_forecast_with_fallback(AREA, "open_meteo", http_get=get, now=NOW)
+    assert r.status == "fallback" and r.forecast.provider == "met_norway"
+    assert "MET Norway" in r.message and "open_meteo" in r.errors
+    assert "tự chuyển" in r.forecast.update_note
+
+
+def test_fallback_reverse_direction_and_ok_path():
+    _reset_fallback_state()
+
+    def get(url, params, headers):
+        if "met.no" in url:
+            raise ConnectionError("down")
+        return OPEN_METEO_SAMPLE
+
+    r = fs.get_forecast_with_fallback(AREA, "met_norway", http_get=get, now=NOW)
+    assert r.status == "fallback" and r.forecast.provider == "open_meteo"
+    _reset_fallback_state()
+    ok = fs.get_forecast_with_fallback(AREA, "open_meteo", http_get=lambda u, p, h: OPEN_METEO_SAMPLE, now=NOW)
+    assert ok.status == "ok" and ok.message == ""
+
+
+def test_all_sources_down_uses_stale_cache_then_offline_mode():
+    _reset_fallback_state()
+    clock = [1000.0]
+    fs.get_forecast_with_fallback(AREA, "open_meteo", http_get=lambda u, p, h: OPEN_METEO_SAMPLE, now=NOW,
+                                  clock=lambda: clock[0])
+    clock[0] += 3600  # quá hạn bộ đệm
+
+    def down(url, params, headers):
+        raise ConnectionError("down")
+
+    r = fs.get_forecast_with_fallback(AREA, "open_meteo", http_get=down, now=NOW, clock=lambda: clock[0])
+    assert r.status == "stale" and r.forecast is not None and "cũ" in r.forecast.update_note
+    assert fs.in_offline_mode(lambda: clock[0])
+
+    calls = []
+    r2 = fs.get_forecast_with_fallback(AREA, "open_meteo", http_get=lambda *a: calls.append(a), now=NOW,
+                                       clock=lambda: clock[0] + 10)
+    assert r2.status == "stale" and not calls  # đang ngoại tuyến: không gọi mạng nữa
+    _reset_fallback_state()
+
+
+def test_all_sources_down_without_cache_is_offline_and_retry_resets():
+    _reset_fallback_state()
+
+    def down(url, params, headers):
+        raise ConnectionError("down")
+
+    r = fs.get_forecast_with_fallback(AREA, "open_meteo", http_get=down, now=NOW)
+    assert r.status == "offline" and r.forecast is None and "ngoại tuyến" in r.message
+    assert set(r.errors) == {"open_meteo", "met_norway"}
+    fs.reset_offline_mode()
+    assert not fs.in_offline_mode()
+    r = fs.get_forecast_with_fallback(AREA, "open_meteo", http_get=lambda u, p, h: OPEN_METEO_SAMPLE, now=NOW)
+    assert r.status == "ok"
+    _reset_fallback_state()
+
+
+def test_weather_scene_and_animation_layer():
+    from src.ui.weather_page import scene_layer_html, weather_scene
+
+    assert weather_scene("clear-day", True) == "clear"
+    assert weather_scene("clear-night", False) == "clear-night"
+    assert weather_scene("partly-cloudy-day", True) == "partly"
+    assert weather_scene("overcast-day", True) == "cloudy"
+    assert weather_scene("rain", True) == "rain"
+    assert weather_scene("thunderstorms-day-rain", True) == "storm"
+    assert "wx-fx-sun" in scene_layer_html("clear")
+    assert "wx-fx-drop" in scene_layer_html("rain") and "wx-fx-cloud" in scene_layer_html("rain")
+    assert "wx-fx-flash" in scene_layer_html("storm")
+    assert "wx-fx-star" in scene_layer_html("clear-night")
