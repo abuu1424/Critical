@@ -189,7 +189,7 @@ def render_route_results_cards(
         st.markdown(
             """
             <div class="empty-state-box">
-                Nhập <b>Điểm đi</b> và <b>Điểm đến</b> rồi nhấn <b>Tìm đường an toàn</b> để xem bảng so sánh giữa <b>Tuyến ngắn nhất</b> và <b>Tuyến an toàn</b>.
+                Nhập điểm đi, điểm đến rồi bấm <b>Tìm đường an toàn</b>.
             </div>
             """,
             unsafe_allow_html=True,

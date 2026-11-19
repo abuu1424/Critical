@@ -234,7 +234,7 @@ def process_user_chat_turn(
         if understanding.kind == ChatKind.SOCIAL:
             social = understanding.reply or (
                 "Cảm ơn bạn!" if "cảm ơn" in raw_query.casefold() else
-                "Xin chào! Mình có thể tìm đường, xem mưa hoặc giúp bạn báo ngập ở Quận 7, Quận 8 và Nhà Bè."
+                "Xin chào! Mình giúp tìm đường, xem mưa và báo ngập."
             )
             return ChatMessage(role="assistant", content=social, timestamp=now_str,
                                badge=understanding.source, branch_code="CHAT"), None
