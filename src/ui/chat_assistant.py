@@ -26,6 +26,7 @@ from src.ai.guardrails import (
     safe_refusal_message,
 )
 from src.ai.llm_provider import execute_llm_request
+from src.ai.location_status import render_street_status
 from src.ai.conversation_context import ChatKind, ChatTurnResult
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator, PipelineExecutionTrace
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch, VehicleType
@@ -193,6 +194,31 @@ def process_user_chat_turn(
             None,
         )
 
+    if understanding is not None and understanding.source in ("ai_unavailable", "ai_uncertain"):
+        return ChatMessage(
+            role="assistant", content=understanding.clarification or "Trợ lý AI tạm chưa phản hồi.",
+            timestamp=now_str, badge=understanding.source, branch_code="CLARIFY",
+        ), None
+
+    observation = bool(re.search(
+        r"\b(?:dang|bi) ngap\b|\bngap (?:toi|den|ngang|qua|nua|sau|nhe)\b",
+        normalize_for_security(raw_query),
+    )) and not raw_query.rstrip().endswith("?")
+    if (is_area_status_question(raw_query) and not observation
+            and (understanding is None or understanding.kind not in (ChatKind.REPORT, ChatKind.ROUTE))
+            and getattr(orchestrator, "db_manager", None) is not None):
+        street_status = render_street_status(
+            raw_query, orchestrator.db_manager,
+            rain_service=getattr(orchestrator, "rain_service", None),
+            offline=force_fallback, model_choice=model_choice, groq_api_key=groq_api_key,
+        )
+        if street_status is not None:
+            reply, badge = street_status
+            return ChatMessage(
+                role="assistant", content=reply, timestamp=now_str,
+                badge=badge, branch_code="AREA_STATUS",
+            ), None
+
     if understanding is not None:
         if understanding.clarification:
             return ChatMessage(role="assistant", content=understanding.clarification,
@@ -238,7 +264,7 @@ def process_user_chat_turn(
         override_vehicle = None
         override_rain = understanding.explicit_rain
 
-    area_reference = area_status_reference(raw_query) if known_intent is None else None
+    area_reference = area_status_reference(raw_query) if known_intent is None and not observation else None
     chat_intent = (
         ChatIntent.AREA_STATUS if area_reference is not None else
         ChatIntent.SOCIAL if known_intent is None and is_conversational_greeting_or_status(raw_query)
@@ -259,7 +285,7 @@ def process_user_chat_turn(
             badge=badge, branch_code="AREA_STATUS",
         ), None
 
-    if known_intent is None and is_area_status_question(raw_query):
+    if known_intent is None and not observation and is_area_status_question(raw_query):
         live_service = getattr(orchestrator, "rain_service", None)
         if not force_fallback and live_service is not None:
             reply, badge = render_area_status(

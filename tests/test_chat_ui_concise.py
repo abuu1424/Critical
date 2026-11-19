@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from src.ai.conversation_context import ChatContext, ChatKind, ChatTurnResult
+from src.ai.conversation_context import ChatContext, ChatKind, ChatTurnResult, PendingTask
 from src.ai.area_status import AREA_REFERENCES, render_area_status
 from src.database.open_meteo_rain import RainSnapshot
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch, RouteStatus, VehicleType
@@ -61,6 +61,22 @@ def test_help_prompt_does_not_touch_database_or_pipeline() -> None:
     assert "chỉ ghi báo cáo" in message.content.lower()
 
 
+def test_ai_failure_does_not_use_static_street_weather_reply() -> None:
+    """An unavailable online AI leaves the street question for a retry."""
+    unavailable = ChatTurnResult(
+        ChatKind.UNSUPPORTED, ChatContext(), source="ai_unavailable",
+        clarification="Trợ lý AI tạm chưa phản hồi. Bạn thử lại sau ít phút nhé.",
+    )
+    orchestrator = SimpleNamespace(
+        db_manager=SimpleNamespace(get_connection=lambda: pytest.fail("database should not be read")),
+        run=lambda **_: pytest.fail("route pipeline should not run"),
+    )
+    message, trace = process_user_chat_turn(
+        "Thời tiết đường Nguyễn Thị Thập", orchestrator, understanding=unavailable,
+    )
+    assert trace is None and message.content == unavailable.clarification
+
+
 def test_chat_html_hides_badge_and_keeps_expandable_details(monkeypatch: pytest.MonkeyPatch) -> None:
     """Internal metadata is not displayed as a bubble label or repeated risk pill."""
     rendered: list[str] = []
@@ -75,6 +91,34 @@ def test_chat_html_hides_badge_and_keeps_expandable_details(monkeypatch: pytest.
     assert "Ý định: AI" not in markup and "Mẫu cố định" not in markup
     assert "Cảnh báo lặp lại" not in markup and "AI trực tuyến" not in markup
     assert "<details" in markup and "Số liệu 850 m" in markup
+
+
+def test_route_details_render_as_sections_and_escape_html(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The expanded route should show readable facts, steps and source without raw Markdown."""
+    rendered: list[str] = []
+    monkeypatch.setattr("src.ui.liquid_glass_theme.st.markdown",
+                        lambda body, **kwargs: rendered.append(body))
+    render_chat_history([
+        ChatMessage(
+            role="assistant", content="Tuyến tham khảo.", timestamp="19:11",
+            details=(
+                "Từ **Lotte Mart Quận 7** đến **RMIT**:\n"
+                "- Tuyến ngắn nhất: **1850m**, điểm rủi ro mô hình 42.0/100.\n"
+                "Số liệu là ước lượng theo mô hình, không cam kết 100% không ngập.\n"
+                "Chỉ dẫn từng chặng:\n"
+                "1. ⬆️ Chặng 1: Đi thẳng 1200m.\n"
+                "🌧️ Mưa 0.0 mm/giờ. Nguồn: https://open-meteo.com/en/docs\n"
+                "💬 Gemini: Chỉ để tham khảo. <script>alert(1)</script>"
+            ),
+        ),
+    ])
+    markup = rendered[0]
+    assert "<strong>Lotte Mart Quận 7</strong>" in markup
+    assert 'class="chat-detail-metric"' in markup
+    assert 'class="chat-detail-step"' in markup
+    assert 'class="chat-detail-source"' in markup
+    assert "**1850m**" not in markup
+    assert "<script>" not in markup and "&lt;script&gt;" in markup
 
 
 def test_chat_html_separates_weather_facts_note_and_source(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -121,8 +165,8 @@ def test_app_chat_submit_does_not_use_form_vehicle(monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.parametrize(("topic", "expected"), [
     ("route", "đi từ đâu đến đâu"),
-    ("weather", "kiểm tra mưa ở khu vực nào"),
-    ("report", "báo ngập ở đâu"),
+    ("weather", "kiểm tra mưa ở quận 7 vừa nhắc"),
+    ("report", "ngập ở đường hoặc điểm nào"),
 ])
 def test_quick_button_asks_before_using_locations(monkeypatch: pytest.MonkeyPatch,
                                                   topic: str, expected: str) -> None:
@@ -137,7 +181,11 @@ def test_quick_button_asks_before_using_locations(monkeypatch: pytest.MonkeyPatc
     assert state["chat_messages"][0].role == "assistant"
     assert expected in state["chat_messages"][0].content.lower()
     assert "Cầu Kênh Tẻ" not in state["chat_messages"][0].content
-    assert state["chat_context"] == ChatContext()
+    assert state["chat_context"] == ChatContext(
+        area="quan 7",
+        pending_task={"route": PendingTask.ROUTE, "weather": PendingTask.WEATHER,
+                      "report": PendingTask.REPORT}[topic],
+    )
     assert state["chat_memory_loaded"] is True
     assert state["chat_quick_topic"] == topic
 
@@ -146,8 +194,8 @@ def test_quick_weather_uses_only_area_user_selected(monkeypatch: pytest.MonkeyPa
     """A district-only follow-up selects that district without an invented user prompt."""
     import app
 
-    state = {"chat_messages": [], "chat_context": ChatContext(),
-             "chat_quick_topic": "weather", "ai_model_choice": "auto"}
+    state = {"chat_messages": [], "chat_context": ChatContext(pending_task=PendingTask.WEATHER),
+             "chat_quick_topic": "weather", "ai_model_choice": "offline"}
     monkeypatch.setattr(app, "st", SimpleNamespace(session_state=state,
                                                     spinner=lambda _: nullcontext()))
     received: list[dict[str, object]] = []
@@ -157,23 +205,93 @@ def test_quick_weather_uses_only_area_user_selected(monkeypatch: pytest.MonkeyPa
         return ChatMessage(role="assistant", content="Đã chọn Quận 8", timestamp="12:00"), None
 
     monkeypatch.setattr(app, "process_user_chat_turn", fake_chat)
-    app._handle_user_chat_submit("Quận 8", SimpleNamespace(), False)
+    app._handle_user_chat_submit("Quận 8", SimpleNamespace(), True)
     assert state["chat_messages"][0].content == "Quận 8"
     assert received[0]["understanding"].area == "quan 8"
-    assert "Quận 8" in received[0]["raw_query"]
+    assert received[0]["raw_query"] == "Quận 8"
     assert "Quận 7" not in received[0]["raw_query"]
     assert "chat_quick_topic" not in state
+
+
+def test_quick_weather_does_not_force_offline_when_model_is_available(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app
+
+    state = {"chat_messages": [], "chat_context": ChatContext(pending_task=PendingTask.WEATHER),
+             "chat_quick_topic": "weather", "ai_model_choice": "auto"}
+    monkeypatch.setattr(app, "st", SimpleNamespace(session_state=state,
+                                                    spinner=lambda _: nullcontext()))
+    calls = []
+    def fake_understand(query, context, **kwargs):
+        calls.append((query, context, kwargs))
+        return ChatTurnResult(ChatKind.WEATHER, ChatContext(area="quan 7"),
+                              area="quan 7", source="llm")
+    monkeypatch.setattr(app, "understand_chat_turn", fake_understand)
+    monkeypatch.setattr(app, "process_user_chat_turn", lambda **kwargs: (
+        ChatMessage(role="assistant", content="Quận 7", timestamp="12:00"), None))
+    app._handle_user_chat_submit("q7", SimpleNamespace(), False)
+    assert calls[0][0] == "q7"
+    assert calls[0][2]["force_fallback"] is False
+
+
+def test_hidden_legacy_model_settings_cannot_force_chat_offline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app
+
+    state = {"chat_messages": [], "chat_context": ChatContext(),
+             "ai_model_choice": "offline", "force_offline_mode": True}
+    monkeypatch.setattr(app, "st", SimpleNamespace(session_state=state,
+                                                    spinner=lambda _: nullcontext()))
+    observed = []
+    def fake_understand(query, context, **kwargs):
+        observed.append(kwargs)
+        return ChatTurnResult(ChatKind.HELP, context, source="llm")
+    monkeypatch.setattr(app, "understand_chat_turn", fake_understand)
+    monkeypatch.setattr(app, "process_user_chat_turn", lambda **kwargs: (
+        ChatMessage(role="assistant", content="Đã hiểu", timestamp="12:00"), None))
+    app._handle_user_chat_submit("Cách báo ngập?", SimpleNamespace(), False)
+    assert observed[0]["model_choice"] == "auto"
+    assert observed[0]["force_fallback"] is False
+
+
+def test_quick_report_keeps_goal_and_location_through_chat_submissions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The button, app session and interpreter must share the same report flow."""
+    import app
+
+    state = {"chat_messages": [], "chat_context": ChatContext(),
+             "ai_model_choice": "offline", "chat_memory_request_id": 0}
+    monkeypatch.setattr(app, "st", SimpleNamespace(session_state=state,
+                                                   spinner=lambda _: nullcontext()))
+    understood = []
+
+    def fake_chat(**kwargs: object) -> tuple[ChatMessage, None]:
+        understood.append(kwargs["understanding"])
+        return ChatMessage(role="assistant", content="Đã hiểu", timestamp="12:00"), None
+
+    monkeypatch.setattr(app, "process_user_chat_turn", fake_chat)
+    app._start_quick_chat("report")
+    app._handle_user_chat_submit("RMIT", SimpleNamespace(), True)
+    assert state["chat_context"].report_location == "RMIT"
+    app._handle_user_chat_submit("ngập tới gối", SimpleNamespace(), True)
+    assert understood[-1].kind is ChatKind.REPORT
+    assert understood[-1].intent.report_location == "RMIT"
+    assert state["chat_context"].pending_report is False
 
 
 def test_initial_screen_has_no_computed_demo_route(monkeypatch: pytest.MonkeyPatch) -> None:
     """Restoring a browser route must not compute a route on page load."""
     import app
 
-    state: dict[str, object] = {}
+    state: dict[str, object] = {"ai_model_choice": "offline", "force_offline_mode": True}
     monkeypatch.setattr(app, "st", SimpleNamespace(session_state=state))
     app._init_session_state()
     assert state["last_trace"] is None
     assert state["origin_input"] == state["dest_input"] == ""
+    assert "ai_model_choice" not in state and "force_offline_mode" not in state
 
 
 def test_compact_weather_uses_one_point_time_and_source(monkeypatch: pytest.MonkeyPatch) -> None:

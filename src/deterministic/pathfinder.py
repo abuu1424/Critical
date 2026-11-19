@@ -17,6 +17,9 @@ import time
 from dataclasses import dataclass
 from typing import Dict, Any, List, Optional, Tuple
 import networkx as nx
+from shapely import wkt
+from shapely.affinity import scale
+from shapely.geometry import LineString, Point
 
 from src.schemas.pipeline_schemas import (
     ComputationResult,
@@ -592,6 +595,54 @@ class FloodAwarePathfinder:
 
         return str(nearest_node)
 
+    def apply_community_feedback_at_point(
+        self,
+        road_name: str,
+        latitude: float,
+        longitude: float,
+        reported_status: str,
+        water_depth_cm: Optional[float] = None,
+        max_distance_m: float = 60.0,
+    ) -> int:
+        """Update only the closest named graph segment to a confirmed report point."""
+        if not (10.64 <= latitude <= 10.77 and 106.61 <= longitude <= 106.77):
+            return 0
+        def road_key(value: str) -> str:
+            value = re.sub(r"\([^)]*\)", "", (value or "").split(",", 1)[0])
+            value = strip_vietnamese_accents(value).casefold()
+            value = re.sub(r"^\s*(?:\d+[a-z]?\s+)?(?:duong\s+)?", "", value)
+            return " ".join(re.findall(r"[a-z0-9]+", value))
+        target = road_key(road_name)
+        if len(target) < 5:
+            return 0
+        lon_scale = 111_320.0 * 0.982
+        point = Point(longitude * lon_scale, latitude * 111_320.0)
+        closest: tuple[float, Optional[str]] = (float("inf"), None)
+        for u, v, data in self.graph.edges(data=True):
+            if road_key(str(data.get("name", ""))) != target:
+                continue
+            edge_id = data.get("sub_edge_id")
+            if not edge_id:
+                continue
+            try:
+                geometry = data.get("geometry")
+                line = wkt.loads(geometry) if isinstance(geometry, str) else geometry
+                if line is None:
+                    start, end = self.graph.nodes[u], self.graph.nodes[v]
+                    line = LineString([(float(start["x"]), float(start["y"])),
+                                       (float(end["x"]), float(end["y"]))])
+                distance = point.distance(scale(line, xfact=lon_scale, yfact=111_320.0, origin=(0, 0)))
+            except (ValueError, TypeError, KeyError):
+                continue
+            if distance < closest[0]:
+                closest = (distance, str(edge_id))
+        if closest[0] > max_distance_m or closest[1] is None:
+            return 0
+        return self.apply_community_feedback_to_graph(
+            location_or_road_name=closest[1], reported_status=reported_status,
+            water_depth_cm=water_depth_cm, strict_edge_id=True,
+        )
+
     # // Pattern B2: Noisy reports — Hàm làm mượt EWMA alpha = 0.35 lọc nhiễu báo cáo cộng đồng
     def apply_community_feedback_to_graph(
         self,
@@ -599,6 +650,7 @@ class FloodAwarePathfinder:
         reported_status: str,
         water_depth_cm: Optional[float] = None,
         alpha_ewma: float = 0.35,
+        strict_edge_id: bool = False,
     ) -> int:
         """
         [Pattern B2: Noisy reports]
@@ -630,7 +682,9 @@ class FloodAwarePathfinder:
         for _, _, data in self.graph.edges(data=True):
             edge_name_norm = strip_vietnamese_accents(str(data.get("name", "")))
             sub_id_norm = strip_vietnamese_accents(str(data.get("sub_edge_id", "")))
-            if target_norm in edge_name_norm or (sub_id_norm and target_norm == sub_id_norm):
+            if (sub_id_norm and target_norm == sub_id_norm) or (
+                not strict_edge_id and target_norm in edge_name_norm
+            ):
                 old_risk = float(data.get("risk_score", 0.10))
                 old_depth_m = float(data.get("water_depth_m", float(data.get("sink_depth_m", 0.10)) * 0.25))
                 data["risk_score"] = round((1.0 - alpha) * old_risk + alpha * reported_risk, 3)

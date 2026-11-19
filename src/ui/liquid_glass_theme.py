@@ -280,6 +280,54 @@ def render_glass_kpi_and_comparison(
     render_route_results_cards(computation, active_vehicle)
 
 
+def _chat_inline_html(text: str) -> str:
+    """Escape untrusted text, then render the two supported bold markers."""
+    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", html.escape(text))
+
+
+def _render_route_details(details: str) -> str:
+    """Render verified route facts as compact sections without accepting raw HTML."""
+    blocks = []
+    for raw_line in details.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if " Từ **" in line and not line.startswith("Từ "):
+            caveat, line = line.split(" Từ **", 1)
+            blocks.append(f'<p class="chat-detail-note">{_chat_inline_html(caveat)}</p>')
+            line = "Từ **" + line
+        if line.startswith("⚠️"):
+            blocks.append(f'<p class="chat-detail-note">{_chat_inline_html(line)}</p>')
+        elif line.startswith("Từ ") and " đến " in line:
+            blocks.append(f'<p class="chat-detail-title">{_chat_inline_html(line)}</p>')
+        elif line.startswith("- "):
+            blocks.append(f'<p class="chat-detail-metric">{_chat_inline_html(line[2:])}</p>')
+        elif line == "Chỉ dẫn từng chặng:":
+            blocks.append('<h4 class="chat-detail-heading">Chỉ dẫn từng chặng</h4>')
+        elif step := re.match(r"^(\d+)[.)]\s+(.+)$", line):
+            blocks.append(
+                '<div class="chat-detail-step">'
+                f'<span class="chat-detail-step-number">{step.group(1)}</span>'
+                f'<span>{_chat_inline_html(step.group(2))}</span></div>'
+            )
+        elif line.startswith("🌧️"):
+            rain, separator, source = line.partition(" Nguồn:")
+            blocks.append(f'<p class="chat-detail-rain">{_chat_inline_html(rain)}</p>')
+            if separator:
+                blocks.append(f'<p class="chat-detail-source">Nguồn: {_chat_inline_html(source)}</p>')
+        elif line.startswith("💬 Gemini:"):
+            narration = line.removeprefix("💬 Gemini:").strip()
+            blocks.append(
+                '<div class="chat-detail-narration"><span>Diễn giải thêm · Gemini</span>'
+                f'<p>{_chat_inline_html(narration)}</p></div>'
+            )
+        elif line.startswith("Số liệu là"):
+            blocks.append(f'<p class="chat-detail-note">{_chat_inline_html(line)}</p>')
+        else:
+            blocks.append(f'<p class="chat-detail-text">{_chat_inline_html(line)}</p>')
+    return f'<div class="chat-route-details-body">{"".join(blocks)}</div>'
+
+
 def _render_chat_answer(message: ChatMessage) -> str:
     """Show the lead, facts, caveats and source as readable, escaped blocks."""
     lines = [line.strip() for line in message.content.splitlines() if line.strip()]
@@ -299,9 +347,7 @@ def _render_chat_answer(message: ChatMessage) -> str:
             and message.branch_code not in ("CHAT", "CLARIFY")
         ):
             kind = " lead"
-        safe_line = html.escape(line)
-        safe_line = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", safe_line)
-        blocks.append(f'<p class="chat-answer-line{kind}">{safe_line}</p>')
+        blocks.append(f'<p class="chat-answer-line{kind}">{_chat_inline_html(line)}</p>')
     return f'<div class="chat-answer">{"".join(blocks)}</div>'
 
 
@@ -329,7 +375,7 @@ def render_chat_history(
             answer_html = _render_chat_answer(msg)
             details_html = (
                 '<details class="chat-route-details"><summary>Xem số liệu và chỉ dẫn chi tiết</summary>'
-                f'<div class="chat-route-details-body">{html.escape(msg.details).replace(chr(10), "<br>")}</div></details>'
+                f'{_render_route_details(msg.details)}</details>'
                 if msg.details else ""
             )
             bubbles_html.append(

@@ -43,10 +43,7 @@ if __name__ == "__main__":
 
 import streamlit as st
 
-from src.ai.llm_provider import SUPPORTED_MODELS
-from src.ai.conversation_context import ChatContext, ChatKind, understand_chat_turn
-from src.ai.area_status import is_area_status_question
-from src.ai.guardrails import normalize_for_security
+from src.ai.conversation_context import ChatContext, ChatKind, PendingTask, understand_chat_turn
 from src.database.demo_scenarios import (
     SCENARIO_1_DRY_WEATHER,
     SCENARIO_2_HEAVY_RAIN,
@@ -131,10 +128,12 @@ def _init_session_state() -> None:
         st.session_state["map_fullscreen"] = False
     if "max_detour_pct" not in st.session_state:
         st.session_state["max_detour_pct"] = 50
-    if "ai_model_choice" not in st.session_state:
-        st.session_state["ai_model_choice"] = "auto"
+    # Các tùy chọn kỹ thuật cũ không còn xuất hiện trong UI; tự chọn AI khi có thể.
+    st.session_state.pop("ai_model_choice", None)
+    st.session_state.pop("force_offline_mode", None)
+    st.session_state.pop("ui_ai_model_selector", None)
     if "report_road_input" not in st.session_state:
-        st.session_state["report_road_input"] = "Đường Huỳnh Tấn Phát, Quận 7"
+        st.session_state["report_road_input"] = ""
     if "selected_report_status" not in st.session_state:
         st.session_state["selected_report_status"] = "deep"
     if "selected_pipeline_step" not in st.session_state:
@@ -265,9 +264,9 @@ def _run_route_search_from_form(
         extraction_source="form_direct",
     )
 
-    active_model = st.session_state.get("ai_model_choice", "auto")
+    active_model = "auto"
     groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
-    is_offline = force_offline or (active_model == "offline")
+    is_offline = force_offline
 
     assistant_msg, new_trace = process_user_chat_turn(
         raw_query=synthesized_query,
@@ -294,25 +293,24 @@ def _run_route_search_from_form(
 _QUICK_CHAT_QUESTIONS = {
     "route": "Bạn muốn đi từ đâu đến đâu? Hãy nhập ‘Từ [điểm đi] đến [điểm đến]’.",
     "weather": "Bạn muốn kiểm tra mưa ở khu vực nào? Mình hỗ trợ Quận 7, Quận 8 và Nhà Bè.",
-    "report": (
-        "Bạn muốn báo ngập ở đâu? Cho mình vị trí, tình trạng ngập bạn quan sát "
-        "và độ sâu nếu biết. Mình chỉ ghi nhận sau khi bạn cung cấp thông tin."
-    ),
+    "report": "Bạn thấy ngập ở đường hoặc điểm nào?",
 }
-_QUICK_WEATHER_AREAS = {
-    "quan 7": "quan 7", "q7": "quan 7", "q 7": "quan 7",
-    "quan 8": "quan 8", "q8": "quan 8", "q 8": "quan 8",
-    "nha be": "nha be",
-}
-
-
 def _start_quick_chat(topic: str) -> None:
     """Ask for user facts before any quick action invokes the chat pipeline."""
-    st.session_state["chat_context"] = ChatContext()
+    previous = st.session_state.get("chat_context", ChatContext())
+    st.session_state["chat_context"] = ChatContext(
+        area=previous.area,
+        pending_task={"route": PendingTask.ROUTE, "weather": PendingTask.WEATHER,
+                      "report": PendingTask.REPORT}[topic],
+    )
     st.session_state["chat_memory_loaded"] = True
     st.session_state["chat_quick_topic"] = topic
+    question = _QUICK_CHAT_QUESTIONS[topic]
+    if topic == "weather" and previous.area:
+        area_name = "Nhà Bè" if previous.area == "nha be" else f"Quận {previous.area[-1]}"
+        question = f"Bạn muốn kiểm tra mưa ở {area_name} vừa nhắc hay khu vực khác?"
     st.session_state["chat_messages"].append(ChatMessage(
-        role="assistant", content=_QUICK_CHAT_QUESTIONS[topic],
+        role="assistant", content=question,
         timestamp=now_vn().strftime("%H:%M"), branch_code="CLARIFY",
     ))
 
@@ -332,29 +330,21 @@ def _handle_user_chat_submit(
         ChatMessage(role="user", content=cleaned, timestamp=now_str)
     )
 
-    active_model = st.session_state.get("ai_model_choice", "auto")
+    active_model = "auto"
     groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
-    is_offline = force_offline or (active_model == "offline")
-    quick_topic = st.session_state.pop("chat_quick_topic", None)
-    selected_area = (_QUICK_WEATHER_AREAS.get(normalize_for_security(cleaned))
-                     if quick_topic == "weather" else None)
-    effective_query = f"thời tiết hiện tại {cleaned}?" if selected_area else cleaned
-    use_weather_rules = quick_topic == "weather" and bool(
-        selected_area or is_area_status_question(cleaned)
-    )
+    is_offline = force_offline
+    st.session_state.pop("chat_quick_topic", None)
 
     with st.spinner("Đang xử lý câu hỏi..."):
         understood = understand_chat_turn(
-            effective_query,
+            cleaned,
             st.session_state.get("chat_context", ChatContext()),
-            force_fallback=is_offline or use_weather_rules,
+            force_fallback=is_offline,
             model_choice=active_model,
             groq_api_key=groq_k,
         )
-        if use_weather_rules and understood.kind == ChatKind.WEATHER:
-            understood = replace(understood, source="quick_selection")
         assistant_msg, new_trace = process_user_chat_turn(
-            raw_query=effective_query,
+            raw_query=cleaned,
             orchestrator=orchestrator,
             force_fallback=is_offline,
             model_choice=active_model,
@@ -368,7 +358,7 @@ def _handle_user_chat_submit(
     if new_trace is not None:
         st.session_state["last_trace"] = new_trace
         if new_trace.decision.branch.value == "clarify":
-            st.session_state["chat_context"] = replace(understood.context, pending=True)
+            st.session_state["chat_context"] = replace(understood.context, pending_task=PendingTask.ROUTE)
         if new_trace.intent.origin:
             st.session_state["origin_input"] = new_trace.intent.origin
             st.session_state.pop("ui_origin_field", None)
@@ -489,7 +479,7 @@ def _render_map_ai_fab(orchestrator: FloodPipelineOrchestrator) -> None:
                 _handle_user_chat_submit(
                     user_text=draft,
                     orchestrator=orchestrator,
-                    force_offline=st.session_state.get("force_offline_mode", False),
+                    force_offline=False,
                 )
                 st.session_state["map_ai_clear"] = True
                 if st.session_state.get("last_trace") is not before:
@@ -744,7 +734,7 @@ def _render_page_map(
                     dest_text=st.session_state["dest_input"],
                     rain_level=rain_options[st.session_state["rain_select"]][1],
                     vehicle_type=current_vehicle_enum,
-                    force_offline=st.session_state.get("force_offline_mode", False),
+                    force_offline=False,
                     tide_level=preset_tide_level,
                     departure_time=preset_dep_time,
                 )
@@ -956,7 +946,6 @@ def _render_page_ai_and_crowdsourcing(
                     st.session_state["chat_memory_command"] = "read"
                     st.session_state["chat_memory_route"] = None
                     st.session_state["chat_memory_request_id"] += 1
-            active_m = st.session_state.get("ai_model_choice", "auto")
             st.markdown(
                 """
                 <div class="ai-panel-header">
@@ -969,36 +958,11 @@ def _render_page_ai_and_crowdsourcing(
                 unsafe_allow_html=True,
             )
 
-            with st.expander("⚙️ Chế độ trợ lý", expanded=False):
-                model_keys = list(SUPPORTED_MODELS.keys())
-                c_idx = model_keys.index(active_m) if active_m in model_keys else 0
-                chosen_model = st.selectbox(
-                    "Mô hình AI:",
-                    options=model_keys,
-                    index=c_idx,
-                    format_func=lambda k: SUPPORTED_MODELS[k],
-                    key="ui_ai_model_selector",
-                )
-                if chosen_model != active_m:
-                    st.session_state["ai_model_choice"] = chosen_model
-                    st.rerun()
-
+            remembered = route_to_store(st.session_state["chat_context"])
+            if remembered is not None:
                 st.caption(
-                    "AI được cấu hình trên máy chủ. Khi không kết nối được, trợ lý dùng chế độ dự phòng."
+                    f"Tuyến đã nhớ: {remembered['origin']} → {remembered['destination']}."
                 )
-
-                force_offline_val = st.checkbox(
-                    "Dùng chế độ offline",
-                    value=st.session_state.get("force_offline_mode", False),
-                )
-                st.session_state["force_offline_mode"] = force_offline_val
-
-                remembered = route_to_store(st.session_state["chat_context"])
-                if remembered is not None:
-                    st.caption(
-                        f"Tuyến gần nhất trên trình duyệt này (tối đa 7 ngày): "
-                        f"{remembered['origin']} → {remembered['destination']}."
-                    )
                 if st.button("Xóa tuyến đã nhớ", key="clear_chat_route_memory"):
                     st.session_state["chat_context"] = ChatContext()
                     st.session_state["chat_memory_loaded"] = True
@@ -1039,7 +1003,7 @@ def _render_page_ai_and_crowdsourcing(
             _handle_user_chat_submit(
                 user_text=chat_text or pending_prompt,
                 orchestrator=orchestrator,
-                force_offline=st.session_state.get("force_offline_mode", False),
+                force_offline=False,
             )
             st.rerun()
 
@@ -1059,7 +1023,7 @@ def _render_page_ai_and_crowdsourcing(
 
             rep_road = st.text_input(
                 "🛣️ Tuyến đường hoặc địa điểm ghi nhận (hỗ trợ Autocomplete):",
-                value=st.session_state.get("report_road_input", "Đường Huỳnh Tấn Phát, Quận 7"),
+                value=st.session_state.get("report_road_input", ""),
                 placeholder="Gõ số nhà, tên đường (VD: 15 trần xuân, Huỳnh Tấn Phát)...",
                 key="ui_report_road_field",
             )
@@ -1071,6 +1035,8 @@ def _render_page_ai_and_crowdsourcing(
                 widget_key="ui_report_road_field",
                 prefix_id="report",
             )
+
+            recent_logs = orchestrator.db_manager.get_recent_user_feedback(limit=20)
 
             # Mức ngập quan sát được: danh sách sổ xuống (giao diện v2) thay cho 3 thẻ + 3 nút "Chọn ...".
             report_levels = {
@@ -1090,13 +1056,16 @@ def _render_page_ai_and_crowdsourcing(
 
             depth_map = {"dry": 0.0, "shallow": 20.0, "deep": 55.0}
             label_map = {"dry": "Khô ráo (0cm)", "shallow": "Ngập nhẹ (20cm)", "deep": "Ngập sâu (55cm)"}
-            fb_target_road = st.session_state["report_road_input"].strip() or "Đường Huỳnh Tấn Phát, Quận 7"
+            fb_target_road = st.session_state["report_road_input"].strip()
+            if fb_target_road:
+                st.caption("Chỉ có tên đường: báo cáo sẽ được lưu là chưa rõ đoạn, không đổi rủi ro định tuyến.")
 
             if st.button(
                 f"📤 Gửi báo cáo: {label_map[sel_status]} tại {fb_target_road}",
                 type="primary",
                 width="stretch",
                 key="btn_submit_flood_report",
+                disabled=not fb_target_road,
             ):
                 res_fb = orchestrator.record_community_feedback(
                     edge_or_road_name=fb_target_road,
@@ -1105,11 +1074,17 @@ def _render_page_ai_and_crowdsourcing(
                 )
                 cons_ok = res_fb.get("consensus_reached", False)
                 cnt = res_fb.get("recent_matching_reports", 1)
-                st.toast(
-                    f"Đã lưu báo cáo #{res_fb.get('feedback_id')} ({fb_target_road}) — "
-                    f"Tiến độ đồng thuận: {cnt}/3 ({'Đã cập nhật đồ thị!' if cons_ok else 'Chờ đủ 3 báo cáo'}).",
-                    icon="✅" if cons_ok else "📡",
-                )
+                if res_fb.get("routing_eligible"):
+                    message = f"Đã lưu báo cáo #{res_fb.get('feedback_id')} tại đoạn đường đã chọn. Đồng thuận: {cnt}/3."
+                    if cons_ok:
+                        message += " Đã cập nhật dữ liệu rủi ro đoạn này."
+                        if res_fb.get("in_memory_edges_updated", 0):
+                            message += " Đồ thị tìm đường hiện tại đã cập nhật."
+                        else:
+                            message += " Đồ thị tìm đường hiện tại chưa có đoạn này."
+                else:
+                    message = f"Đã lưu báo cáo #{res_fb.get('feedback_id')} ({fb_target_road}) nhưng chưa xác định được đoạn đường; rủi ro định tuyến chưa đổi."
+                st.toast(message, icon="✅" if cons_ok else "📡")
                 st.rerun()
 
             # SỬA LỖI NHẬT KÝ BÁO CÁO CỘNG ĐỒNG: Lấy đúng `edge_sub_id` & `timestamp`, hiển thị "x phút trước" dạng Timeline
@@ -1121,12 +1096,11 @@ def _render_page_ai_and_crowdsourcing(
                 """,
                 unsafe_allow_html=True,
             )
-            recent_logs = orchestrator.db_manager.get_recent_user_feedback(limit=6)
             if recent_logs:
                 tl_html = []
-                for row in recent_logs:
+                for row in recent_logs[:6]:
                     status_code = str(row.get("reported_status") or "shallow").lower()
-                    road_display = _resolve_display_road_name(row)
+                    road_display = row.get("location_name") or _resolve_display_road_name(row)
                     rel_time = _format_relative_time_vn(row.get("timestamp") or row.get("created_at"))
                     depth_cm_val = float(row.get("water_depth_cm") or 0.0)
 
@@ -1148,7 +1122,8 @@ def _render_page_ai_and_crowdsourcing(
                         f'#{row.get("feedback_id")} • {html.escape(road_display)}'
                         f"</div>"
                         f'<div style="font-size:12px; color:var(--muted-text); margin-top:2px;">'
-                        f'🕒 {html.escape(rel_time)}'
+                        f'🕒 {html.escape(rel_time)} · '
+                        f'{"📍 Điểm do người dùng chọn" if row.get("routing_eligible") else "Chưa rõ đoạn"}'
                         f"</div>"
                         f"</div>"
                         f"{badge_html}"
