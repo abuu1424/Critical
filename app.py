@@ -147,7 +147,7 @@ def _init_session_state() -> None:
         st.session_state["chat_messages"] = [
             ChatMessage(
                 role="assistant",
-                content="Xin chào! Mình có thể tìm đường, xem mưa hoặc giúp bạn báo ngập ở Quận 7, Quận 8 và Nhà Bè.",
+                content="Xin chào! Mình giúp tìm đường, xem mưa và báo ngập.",
                 timestamp=now_vn().strftime("%H:%M"),
                 branch_code="WELCOME",
             )
@@ -426,11 +426,10 @@ def _render_map_ai_fab(orchestrator: FloodPipelineOrchestrator) -> None:
     if st.session_state.pop("map_ai_clear", False):
         st.session_state["map_ai_draft"] = ""
     with st.container(key="map_ai_fab"):
-        with st.popover("Hỏi trợ lý", icon=":material/chat_bubble:", help="Hỏi trợ lý ngay trên bản đồ"):
+        with st.popover("Hỏi trợ lý", icon=":material/chat_bubble:"):
             st.markdown(
                 '<div class="fab-marker"></div>'
-                '<div class="popover-title">Hỏi trợ lý FloodAware</div>'
-                '<div class="popover-sub">Hỏi đường tránh ngập, mưa hiện tại hoặc cách báo ngập.</div>',
+                '<div class="popover-title">Hỏi trợ lý</div>',
                 unsafe_allow_html=True,
             )
             # Khung trả lời nằm trên ô soạn (như một cuộc chat); điền sau khi xử lý nút bấm bên dưới.
@@ -1350,9 +1349,9 @@ def main() -> None:
         "none": ("☀️ Khô ráo", RainLevel.NONE),
     }
     vehicle_options = {
-        "scooter": ("🛵 Xe ga (15cm)", VehicleType.SCOOTER),
-        "motorbike": ("🏍️ Xe số (25cm)", VehicleType.MOTORBIKE),
-        "car": ("🚗 Ô tô (45cm)", VehicleType.CAR),
+        "scooter": ("🛵 Xe ga", VehicleType.SCOOTER),
+        "motorbike": ("🏍️ Xe số", VehicleType.MOTORBIKE),
+        "car": ("🚗 Ô tô", VehicleType.CAR),
     }
 
     current_rain_enum = rain_options.get(st.session_state["rain_select"], ("", None))[1]
