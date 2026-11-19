@@ -1,4 +1,4 @@
-# Thay đổi: trang Dự báo thời tiết tự chuyển nguồn khi lỗi
+# Thay đổi: trang Dự báo thời tiết (tự chuyển nguồn + thẻ thời tiết động)
 
 Nhánh `feat/weather-auto-fallback` (dựa trên `feat/ui-ai-bubble-vertical`, PR #2).
 
@@ -30,5 +30,22 @@ Khi lỗi, trang tự đi theo thứ tự:
 - `WEATHER_LIVE_ENABLED=0` vẫn hoạt động: được xử lý như mọi nguồn đều lỗi.
 - Ảnh demo bước chuyển nguồn dùng dữ liệu mẫu của test (không phải số liệu thật), vì môi trường chụp ảnh bị chặn cả hai nguồn.
 
+## Thẻ "Bây giờ": màu loang và hiệu ứng theo thời tiết
+Tham khảo app Thời tiết của iPhone: nền đổi theo thời tiết, có chuyển động nhẹ.
+
+| Thời tiết | Nền (loang xanh lá → xanh dương) | Hiệu ứng |
+|---|---|---|
+| Nắng | Ngọc lục bảo → xanh trời sáng, quầng vàng góc phải | Mặt trời phát sáng, tia nắng xoay chậm |
+| Ít mây | Xanh lá → xanh dương, quầng vàng nhạt | Mặt trời nhỏ + 2 đám mây trôi |
+| Nhiều mây / sương mù | Xanh lá xám → xanh dương xám | 4 đám mây trôi |
+| Mưa | Xanh lá đậm → xanh dương đậm | Mây trôi + mưa rơi xiên |
+| Dông | Xanh rêu → chàm tím | Mây + mưa dày + chớp lóe |
+| Đêm quang / ít mây | Xanh lá đêm → xanh navy | Mặt trăng + sao lấp lánh |
+
+- `src/ui/weather_page.py`: `weather_scene()` chọn cảnh từ biểu tượng thời tiết; `scene_layer_html()` tạo lớp hiệu ứng (chỉ HTML + CSS, không JavaScript).
+- `assets/ui_v2.css`: nền `.wx-scene-*`, lớp `.wx-fx-*`, keyframes; ô số liệu thành kính mờ để chữ rõ trên nền loang.
+- Tôn trọng `prefers-reduced-motion`: tắt chuyển động, giữ màu nền.
+- Ảnh/GIF demo dùng dữ liệu giả lập từng kiểu thời tiết (môi trường chụp không gọi được nguồn thật).
+
 ## Kiểm thử
-`pytest`: 582 passed.
+`pytest`: 583 passed.

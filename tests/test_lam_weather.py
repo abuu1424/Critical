@@ -317,3 +317,18 @@ def test_all_sources_down_without_cache_is_offline_and_retry_resets():
     r = fs.get_forecast_with_fallback(AREA, "open_meteo", http_get=lambda u, p, h: OPEN_METEO_SAMPLE, now=NOW)
     assert r.status == "ok"
     _reset_fallback_state()
+
+
+def test_weather_scene_and_animation_layer():
+    from src.ui.weather_page import scene_layer_html, weather_scene
+
+    assert weather_scene("clear-day", True) == "clear"
+    assert weather_scene("clear-night", False) == "clear-night"
+    assert weather_scene("partly-cloudy-day", True) == "partly"
+    assert weather_scene("overcast-day", True) == "cloudy"
+    assert weather_scene("rain", True) == "rain"
+    assert weather_scene("thunderstorms-day-rain", True) == "storm"
+    assert "wx-fx-sun" in scene_layer_html("clear")
+    assert "wx-fx-drop" in scene_layer_html("rain") and "wx-fx-cloud" in scene_layer_html("rain")
+    assert "wx-fx-flash" in scene_layer_html("storm")
+    assert "wx-fx-star" in scene_layer_html("clear-night")
