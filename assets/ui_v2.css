@@ -416,9 +416,36 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     font-size: 15px !important;
 }
 
+/* Khung "Hỏi trợ lý": cột dọc hẹp (~344px) thay vì ngang ~700px che bản đồ. Nhận diện bằng .fab-marker vì
+   thân popover được Streamlit vẽ ngoài .st-key-map_ai_fab. Popover "Lớp hiển thị" không bị ảnh hưởng. */
+[data-testid="stPopoverBody"]:has(.fab-marker) {
+    width: 344px !important;
+    min-width: 0 !important;
+    max-width: calc(100vw - 32px) !important;
+    max-height: min(600px, calc(100vh - 150px)) !important;
+    overflow-y: auto !important;
+}
+
+.fab-marker {
+    display: none;
+}
+
+.fab-question {
+    margin: 10px 0 6px auto;
+    max-width: 88%;
+    width: fit-content;
+    padding: 8px 12px;
+    border-radius: 12px 12px 4px 12px;
+    background: #0F766E;
+    color: #FFFFFF;
+    font-size: 13.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
 .fab-answer {
-    margin-top: 10px;
-    max-height: 240px;
+    margin: 0 0 10px;
+    max-height: 176px;
     overflow-y: auto;
     padding: 10px 12px;
     border-radius: 10px;
@@ -427,6 +454,7 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     font-size: 13.5px;
     line-height: 1.55;
     color: var(--v2-fg);
+    overflow-wrap: anywhere;
 }
 
 .fab-answer-meta {

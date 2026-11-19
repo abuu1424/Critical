@@ -14,6 +14,7 @@ from typing import List, Optional
 import streamlit as st
 
 from src.ui.chat_assistant import ChatMessage
+from src.ui.theme_mode import inject_dark_theme_css
 from src.orchestrator.pipeline_orchestrator import PipelineExecutionTrace
 from src.schemas.pipeline_schemas import ComputationResult, RainLevel, VehicleType
 from src.ui.embed import embed_hidden_script
@@ -40,6 +41,8 @@ def inject_liquid_glass_css() -> None:
         st.markdown(f"<style>\n{css_text}\n</style>", unsafe_allow_html=True)
     if _UI_V2_CSS_PATH.exists():
         st.markdown(f"<style>\n{_UI_V2_CSS_PATH.read_text(encoding='utf-8')}\n</style>", unsafe_allow_html=True)
+    # Giao diện tối (chỉ nhúng khi người dùng bật công tắc), nạp SAU theme.css và ui_v2.css để ghi đè.
+    inject_dark_theme_css()
 
     # Bộ đếm số 0 -> giá trị thực trong 600ms (60fps requestAnimationFrame, tự tắt khi prefers-reduced-motion)
     try:
