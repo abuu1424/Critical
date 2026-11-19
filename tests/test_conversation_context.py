@@ -5,9 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.ai.conversation_context import ChatContext, ChatKind, understand_chat_turn
+from src.ai.conversation_context import ChatContext, ChatKind, PendingTask, understand_chat_turn
 from src.ai.guardrails import normalize_for_security
-from src.schemas.pipeline_schemas import RainLevel, VehicleType
+from src.ai.place_resolution import resolve_place
+from src.schemas.pipeline_schemas import FloodReportStatus, RainLevel, VehicleType
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 
 
@@ -21,8 +22,261 @@ def _model(monkeypatch: pytest.MonkeyPatch, *responses: dict[str, object]) -> li
         return SimpleNamespace(is_fallback=False, json_data=next(replies))
 
     monkeypatch.setenv("GROQ_API_KEY", "test-only-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setattr("src.ai.conversation_context.execute_llm_request", fake_provider)
     return choices
+
+
+def test_context_has_one_pending_task() -> None:
+    context = ChatContext(pending_task=PendingTask.REPORT, area="quan 7")
+    assert context.pending_report and not context.pending_weather and not context.pending
+
+
+def test_previous_streamlit_chat_state_migrates_on_next_turn() -> None:
+    previous = SimpleNamespace(
+        origin=None, destination=None, vehicle_type=None, rain_level=None,
+        area="quan 7", pending=False, pending_report=True, pending_weather=False,
+        report_location="RMIT",
+    )
+    result = understand_chat_turn("ngập tới gối", previous, force_fallback=True)
+    assert result.kind is ChatKind.REPORT
+    assert result.intent is not None and result.intent.report_location == "RMIT"
+
+
+def test_conflicting_model_labels_are_retried_without_online_rules(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    choices: list[str] = []
+
+    def fake_provider(**kwargs: object) -> SimpleNamespace:
+        choices.append(str(kwargs["model_choice"]))
+        if len(choices) == 1:
+            return SimpleNamespace(is_fallback=False, json_data={
+                "kind": "weather", "operation": "new", "confidence": 0.95,
+                "area": "quan 7", "evidence": {"area": "Quận 7"},
+            })
+        return SimpleNamespace(is_fallback=False, json_data={
+            "kind": "route", "operation": "new", "confidence": 0.9,
+            "origin": "RMIT", "destination": "SECC",
+            "evidence": {"origin": "RMIT", "destination": "SECC"},
+        })
+
+    monkeypatch.setattr("src.ai.conversation_context.execute_llm_request", fake_provider)
+    result = understand_chat_turn("Từ RMIT đến SECC; Quận 7 có mưa không?", ChatContext())
+    assert choices == ["openai/gpt-oss-20b", "gemini-3.5-flash-lite"]
+    assert result.kind is ChatKind.ROUTE and result.source == "llm"
+    assert result.intent is not None
+
+
+def test_conflicting_online_models_ask_again_without_static_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _model(monkeypatch, *([{
+        "kind": "weather", "operation": "new", "confidence": 0.95,
+    }] * 2))
+    previous = ChatContext()
+    result = understand_chat_turn("Từ RMIT đến SECC", previous)
+    assert result.source == "ai_uncertain" and result.context is previous
+    assert result.intent is None and result.clarification
+
+
+@pytest.mark.parametrize(("context", "expected"), [
+    (ChatContext(destination="RMIT", pending_task=PendingTask.ROUTE), "điểm đi"),
+    (ChatContext(pending_task=PendingTask.REPORT, report_location="RMIT"), "mức ngập"),
+    (ChatContext(pending_task=PendingTask.WEATHER), "khu vực"),
+])
+def test_uncertain_ai_asks_only_the_missing_fact(
+    monkeypatch: pytest.MonkeyPatch, context: ChatContext, expected: str,
+) -> None:
+    _model(monkeypatch, *([{"kind": "unsupported"}] * 2))
+    result = understand_chat_turn("...", context)
+    assert result.source == "ai_uncertain"
+    assert expected in (result.clarification or "").lower()
+
+
+def test_explicit_route_question_with_flood_word_keeps_model_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _model(monkeypatch, {"kind": "route", "operation": "new", "confidence": 0.9,
+                         "origin": "RMIT", "destination": "SECC",
+                         "evidence": {"origin": "RMIT", "destination": "SECC"}})
+    result = understand_chat_turn("RMIT tới SECC đường nào ít ngập?", ChatContext())
+    assert result.kind is ChatKind.ROUTE and result.intent is not None
+    assert result.source == "llm"
+
+
+def test_flood_depth_question_rejects_model_route_guess(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _model(monkeypatch, {"kind": "route", "operation": "new", "confidence": 0.9,
+                         "destination": "RMIT", "evidence": {"destination": "RMIT"}},
+           {"kind": "weather", "operation": "new", "confidence": 0.9})
+    result = understand_chat_turn("RMIT có ngập tới gối không?", ChatContext())
+    assert result.kind is ChatKind.WEATHER and result.intent is None
+
+
+def test_negated_depth_never_creates_a_report_from_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _model(monkeypatch, {"kind": "report", "operation": "new", "confidence": 0.9,
+                         "report_location": "RMIT", "report_flood_status": "shallow",
+                         "evidence": {"report_location": "RMIT",
+                                      "report_flood_status": "không ngập tới gối"}})
+    result = understand_chat_turn("RMIT không ngập tới gối", ChatContext())
+    assert result.kind is ChatKind.REPORT and result.intent is None
+    assert result.context.pending_task is PendingTask.REPORT
+    assert result.clarification
+
+
+def test_bare_tan_thuan_is_ambiguous_even_if_a_street_has_that_name() -> None:
+    result = understand_chat_turn("Đi đến Tan Thuan", ChatContext(), force_fallback=True)
+    assert result.intent is None and result.clarification
+    assert result.context.destination is None
+
+
+def test_exact_road_name_does_not_hide_multiple_landmark_matches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("src.ai.place_resolution._candidates", lambda: (
+        ("Tân Thuận", "tan thuan", (0.0, 0.0)),
+        ("Cầu Tân Thuận", "cau tan thuan", (1.0, 1.0)),
+        ("Chợ Tân Thuận", "cho tan thuan", (2.0, 2.0)),
+    ))
+    assert resolve_place("Tan Thuan", "Tan Thuan").ambiguous
+
+
+@pytest.mark.parametrize("area", ["Quận 7", "Quận 8", "Nhà Bè"])
+def test_supported_area_name_is_still_a_valid_place(area: str) -> None:
+    assert resolve_place(area, area).value is not None
+
+
+def test_model_may_repeat_confirmed_destination_without_new_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    choices = _model(monkeypatch, {
+        "kind": "route", "operation": "continue", "confidence": 0.9,
+        "origin": "Cầu Kênh Tẻ", "destination": "RMIT",
+        "evidence": {"origin": "Cầu Kênh Tẻ"},
+    })
+    prior = ChatContext(destination="RMIT", pending_task=PendingTask.ROUTE)
+    result = understand_chat_turn("Tôi ở Cầu Kênh Tẻ", prior)
+    assert len(choices) == 1
+    assert result.intent is not None
+    assert (result.intent.origin, result.intent.destination) == ("Cầu Kênh Tẻ", "RMIT")
+
+
+def test_destination_with_polite_suffix_completes_pending_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _model(monkeypatch, {"kind": "route", "operation": "continue", "confidence": 0.9,
+                         "destination": "Bệnh viện FV nha",
+                         "evidence": {"destination": "Bệnh viện FV nha"}})
+    result = understand_chat_turn("Đích là Bệnh viện FV nha",
+                                  ChatContext(origin="SECC", pending_task=PendingTask.ROUTE))
+    assert result.intent is not None
+    assert result.intent.destination == "Bệnh viện FV"
+
+
+def test_destination_can_be_a_substring_of_quoted_user_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _model(monkeypatch, {"kind": "route", "operation": "continue", "confidence": 0.9,
+                         "destination": "Bệnh viện FV",
+                         "evidence": {"destination": "Đích là Bệnh viện FV nha"}})
+    result = understand_chat_turn("Đích là Bệnh viện FV nha",
+                                  ChatContext(origin="SECC", pending_task=PendingTask.ROUTE))
+    assert result.intent is not None and result.intent.destination == "Bệnh viện FV"
+
+
+def test_unique_short_acronym_can_resolve_to_one_locatable_place() -> None:
+    match = resolve_place("FV", "Bệnh viện FV")
+    assert match.value == "Bệnh viện FV"
+    assert resolve_place("FV", "FV").value == "Bệnh viện FV"
+
+
+def test_valid_evidence_outweighs_uncalibrated_model_confidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _model(monkeypatch, {
+        "kind": "weather", "operation": "new", "confidence": 0.4,
+        "area": "quan 7", "evidence": {"area": "Quận 7"},
+    })
+    result = understand_chat_turn("Thời tiết Quận 7", ChatContext())
+    assert result.kind is ChatKind.WEATHER and result.source == "llm"
+
+
+def test_named_weather_area_survives_model_omission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _model(monkeypatch, {"kind": "weather", "operation": "new", "confidence": 0.9})
+    result = understand_chat_turn("Q7 có mưa không?", ChatContext())
+    assert result.kind is ChatKind.WEATHER and result.area == "quan 7"
+
+
+def test_weather_question_without_supported_area_asks_one_area_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _model(monkeypatch, {"kind": "weather", "operation": "new", "confidence": 0.9})
+    result = understand_chat_turn("RMIT có ngập tới gối không?", ChatContext())
+    assert result.kind is ChatKind.WEATHER and result.area is None
+    assert result.context.pending_task is PendingTask.WEATHER
+    assert "khu vực" in (result.clarification or "")
+
+
+def test_report_clarification_asks_only_first_missing_fact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _model(monkeypatch, {"kind": "report", "operation": "new", "confidence": 0.9})
+    result = understand_chat_turn("Tôi muốn báo ngập", ChatContext())
+    assert result.kind is ChatKind.REPORT
+    assert result.context.pending_task is PendingTask.REPORT
+    assert "ở đường hoặc điểm nào" in (result.clarification or "")
+    assert "Mức ngập" not in (result.clarification or "")
+
+
+def test_auto_tries_gemini_when_groq_semantics_are_unusable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A live Gemini key gets a chance before any rule-based answer."""
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    choices = []
+    def fake_provider(**kwargs):
+        choices.append(kwargs["model_choice"])
+        if len(choices) == 1:
+            return SimpleNamespace(is_fallback=False, json_data={"kind": "weather", "confidence": 0.2})
+        return SimpleNamespace(is_fallback=False, json_data={
+            "kind": "weather", "operation": "new", "confidence": 0.92,
+            "area": "quan 7", "evidence": {"area": "Quận 7"},
+        })
+    monkeypatch.setattr("src.ai.conversation_context.execute_llm_request", fake_provider)
+    result = understand_chat_turn("Thời tiết Quận 7", ChatContext())
+    assert choices == ["openai/gpt-oss-20b", "gemini-3.5-flash-lite"]
+    assert result.source == "llm" and result.kind is ChatKind.WEATHER
+    assert result.provider == "gemini-3.5-flash-lite"
+
+
+def test_online_provider_failure_does_not_pretend_to_understand(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    choices = []
+    def fake_provider(**kwargs):
+        choices.append(kwargs["model_choice"])
+        return SimpleNamespace(is_fallback=True, json_data=None, error="provider_request_failed")
+    monkeypatch.setattr("src.ai.conversation_context.execute_llm_request", fake_provider)
+    previous = ChatContext(pending_task=PendingTask.REPORT, area="quan 7")
+    result = understand_chat_turn("ở đường này", previous)
+    assert choices == ["openai/gpt-oss-20b", "gemini-3.5-flash-lite"]
+    assert result.source == "ai_unavailable" and result.context is previous
+    assert result.intent is None and "thử lại" in (result.clarification or "").lower()
+
+
+def test_missing_ai_configuration_is_explicit_not_static(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    result = understand_chat_turn("Mưa ở Quận 7 sao rồi?", ChatContext())
+    assert result.source == "ai_unavailable"
+    assert result.intent is None and result.clarification
 
 
 def test_natural_route_vehicle_and_rain_have_literal_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -121,6 +375,138 @@ def test_offline_report_help_never_creates_report() -> None:
     assert result.kind is ChatKind.HELP and result.intent is None
 
 
+def test_offline_knee_depth_is_report_not_missing_route_origin() -> None:
+    """A natural flood observation after the report prompt must not ask for a route origin."""
+    result = understand_chat_turn("rmit, ngập tới đầu gối", ChatContext(), force_fallback=True)
+    assert result.kind is ChatKind.REPORT
+    assert result.clarification is None
+    assert result.intent is not None
+    assert result.intent.report_location == "RMIT"
+    assert result.intent.report_flood_status is FloodReportStatus.DEEP
+    assert result.intent.report_depth_source == "representative"
+
+
+def test_offline_rain_plus_knee_depth_is_one_report() -> None:
+    """Rain in the same observation must not turn a flood report into a route or weather query."""
+    result = understand_chat_turn("rmit, mưa lớn ngập tới gối", ChatContext(),
+                                  force_fallback=True)
+    assert result.kind is ChatKind.REPORT
+    assert result.clarification is None
+    assert result.intent is not None
+    assert result.intent.report_location == "RMIT"
+    assert result.intent.report_flood_status is FloodReportStatus.DEEP
+
+
+def test_negated_depth_observation_asks_one_depth_question() -> None:
+    """A bound like 'below knee' is not an exact flood depth or a weather question."""
+    result = understand_chat_turn("RMIT không ngập tới gối", ChatContext(),
+                                  force_fallback=True)
+    assert result.kind is ChatKind.REPORT
+    assert result.intent is None
+    assert result.clarification is not None
+    assert "mức nào" in result.clarification
+
+
+def test_pending_report_keeps_location_across_two_short_replies() -> None:
+    """The report button's question supplies intent while the user supplies facts in turns."""
+    first = understand_chat_turn("RMIT", ChatContext(pending_task=PendingTask.REPORT), force_fallback=True)
+    assert first.kind is ChatKind.REPORT
+    assert first.clarification is not None
+    assert first.context.report_location == "RMIT"
+    second = understand_chat_turn("ngập tới gối", first.context, force_fallback=True)
+    assert second.kind is ChatKind.REPORT
+    assert second.clarification is None
+    assert second.intent is not None
+    assert second.intent.report_location == "RMIT"
+    assert second.intent.report_flood_status is FloodReportStatus.DEEP
+    assert second.context.pending_report is False
+
+
+def test_online_pending_report_calls_model_and_remembers_district(monkeypatch: pytest.MonkeyPatch) -> None:
+    choices = _model(monkeypatch, {
+        "kind": "report", "operation": "continue", "confidence": 0.94,
+        "area": "quan 7", "evidence": {"area": "q7"},
+    })
+    result = understand_chat_turn("q7", ChatContext(pending_task=PendingTask.REPORT), groq_api_key="test-only-key")
+    assert choices == ["openai/gpt-oss-20b"]
+    assert result.kind is ChatKind.REPORT and result.source == "llm"
+    assert result.context.area == "quan 7" and result.context.pending_report
+    assert "Quận 7" in (result.clarification or "")
+
+
+def test_online_pending_weather_calls_model_for_short_district(monkeypatch: pytest.MonkeyPatch) -> None:
+    choices = _model(monkeypatch, {
+        "kind": "weather", "operation": "continue", "confidence": 0.94,
+        "area": "quan 7", "evidence": {"area": "q7"},
+    })
+    result = understand_chat_turn("q7", ChatContext(pending_task=PendingTask.WEATHER), groq_api_key="test-only-key")
+    assert choices == ["openai/gpt-oss-20b"]
+    assert result.kind is ChatKind.WEATHER and result.area == "quan 7"
+    assert result.context.pending_weather is False
+
+
+def test_online_report_follows_up_location_then_observed_depth(monkeypatch: pytest.MonkeyPatch) -> None:
+    choices = _model(monkeypatch,
+        {"kind": "report", "operation": "continue", "confidence": 0.9,
+         "report_location": "RMIT", "evidence": {"report_location": "RMIT"}},
+        {"kind": "report", "operation": "continue", "confidence": 0.9,
+         "report_flood_status": "deep", "evidence": {"report_flood_status": "ngập tới gối"}},
+    )
+    first = understand_chat_turn("RMIT", ChatContext(pending_task=PendingTask.REPORT), groq_api_key="test-only-key")
+    assert first.context.report_location == "RMIT" and first.context.pending_report
+    second = understand_chat_turn("ngập tới gối", first.context, groq_api_key="test-only-key")
+    assert choices == ["openai/gpt-oss-20b", "openai/gpt-oss-20b"]
+    assert second.intent is not None and second.intent.report_location == "RMIT"
+    assert second.intent.report_flood_status is FloodReportStatus.DEEP
+
+
+def test_pending_report_allows_an_explicit_route_request() -> None:
+    result = understand_chat_turn("Từ RMIT đến SECC", ChatContext(pending_task=PendingTask.REPORT),
+                                  force_fallback=True)
+    assert result.kind is ChatKind.ROUTE
+    assert result.intent is not None
+    assert result.context.pending_report is False
+
+
+def test_pending_report_does_not_choose_between_two_report_places() -> None:
+    result = understand_chat_turn("RMIT và SECC ngập tới gối",
+                                  ChatContext(pending_task=PendingTask.REPORT), force_fallback=True)
+    assert result.kind is ChatKind.REPORT
+    assert result.intent is None
+    assert result.clarification is not None
+
+
+def test_pending_report_can_be_dismissed_by_social_turn() -> None:
+    result = understand_chat_turn("Cảm ơn", ChatContext(pending_task=PendingTask.REPORT),
+                                  force_fallback=True)
+    assert result.kind is ChatKind.SOCIAL
+    assert result.context.pending_report is False
+
+
+@pytest.mark.parametrize("query", [
+    "RMIT, ngập tới đầu gối",
+    "rmit, mưa lớn ngập tới gối",
+])
+def test_clear_depth_report_uses_same_interpretation_with_model_available(
+    monkeypatch: pytest.MonkeyPatch,
+    query: str,
+) -> None:
+    """The model reads clear observations while the app validates the reported facts."""
+    phrase = "ngập tới đầu gối" if "đầu gối" in query else "ngập tới gối"
+    choices = _model(monkeypatch, {
+        "kind": "report", "operation": "new", "confidence": 0.95,
+        "report_location": "RMIT", "report_flood_status": "deep",
+        "evidence": {"report_location": query.split(",")[0],
+                     "report_flood_status": phrase},
+    })
+    result = understand_chat_turn(query, ChatContext(), groq_api_key="test-only-key")
+    assert choices == ["openai/gpt-oss-20b"]
+    assert result.kind is ChatKind.REPORT
+    assert result.source == "llm"
+    assert result.intent is not None
+    assert result.intent.report_depth_cm == 40.0
+
+
 def test_offline_route_with_rain_is_not_weather() -> None:
     """A route phrased with 'qua' and heavy rain still uses the route branch."""
     result = understand_chat_turn(
@@ -159,8 +545,10 @@ def test_pending_route_overrides_unsupported_report_classification(monkeypatch: 
     """A place follow-up without any flood observation must complete the pending route."""
     _model(monkeypatch, {"kind": "report", "operation": "continue", "confidence": 0.9,
                          "report_location": "Cầu Kênh Tẻ",
-                         "evidence": {"report_location": "Cầu Kênh Tẻ"}})
-    prior = ChatContext(destination="RMIT", pending=True)
+                         "evidence": {"report_location": "Cầu Kênh Tẻ"}},
+           {"kind": "route", "operation": "continue", "confidence": 0.9,
+            "origin": "Cầu Kênh Tẻ", "evidence": {"origin": "Cầu Kênh Tẻ"}})
+    prior = ChatContext(destination="RMIT", pending_task=PendingTask.ROUTE)
     result = understand_chat_turn("Tôi ở Cầu Kênh Tẻ", prior)
     assert result.kind is ChatKind.ROUTE and result.intent is not None
     assert (result.intent.origin, result.intent.destination) == ("Cầu Kênh Tẻ", "RMIT")
@@ -179,7 +567,10 @@ def test_offline_vehicle_correction_and_help_use_context() -> None:
 
 def test_weather_model_cannot_steal_explicit_route(monkeypatch: pytest.MonkeyPatch) -> None:
     """A rain phrase inside a clear origin-to-destination request remains a route."""
-    _model(monkeypatch, {"kind": "weather", "operation": "new", "confidence": 0.9})
+    _model(monkeypatch, {"kind": "weather", "operation": "new", "confidence": 0.9},
+           {"kind": "route", "operation": "new", "confidence": 0.9,
+            "origin": "RMIT", "destination": "Crescent Mall",
+            "evidence": {"origin": "RMIT", "destination": "Crescent Mall"}})
     result = understand_chat_turn("Mưa như trút, đi từ RMIT tới Crescent Mall", ChatContext())
     assert result.kind is ChatKind.ROUTE and result.intent is not None
     assert (result.intent.origin, result.intent.destination) == ("RMIT", "Crescent Mall")
@@ -187,7 +578,9 @@ def test_weather_model_cannot_steal_explicit_route(monkeypatch: pytest.MonkeyPat
 
 def test_flood_question_is_not_a_user_report(monkeypatch: pytest.MonkeyPatch) -> None:
     """A question about flooding supplies no observation to store."""
-    _model(monkeypatch, {"kind": "report", "operation": "new", "confidence": 0.9})
+    _model(monkeypatch, {"kind": "report", "operation": "new", "confidence": 0.9},
+           {"kind": "weather", "operation": "new", "confidence": 0.9,
+            "area": "quan 8", "evidence": {"area": "Q8"}})
     result = understand_chat_turn("Hôm nay Q8 có ngập không?", ChatContext())
     assert result.kind is ChatKind.WEATHER and result.area == "quan 8"
     assert result.intent is None
@@ -290,7 +683,8 @@ def test_slang_flood_question_cannot_create_report(monkeypatch: pytest.MonkeyPat
         "kind": "report", "operation": "new", "confidence": 0.97,
         "report_location": "Quận 7", "report_flood_status": "shallow",
         "evidence": {"report_location": "Q7", "report_flood_status": "ngập"},
-    })
+    }, {"kind": "weather", "operation": "new", "confidence": 0.9,
+        "area": "quan 7", "evidence": {"area": "Q7"}})
     result = understand_chat_turn("Q7 ngập ko?", ChatContext())
     assert result.kind is ChatKind.WEATHER
     assert result.intent is None
@@ -363,7 +757,9 @@ def test_model_evidence_can_include_route_preposition(monkeypatch: pytest.Monkey
 
 def test_model_route_label_cannot_steal_short_weather_question(monkeypatch: pytest.MonkeyPatch) -> None:
     """A district rain question is not an incomplete route."""
-    _model(monkeypatch, {"kind": "route", "operation": "new", "confidence": 0.9})
+    _model(monkeypatch, {"kind": "route", "operation": "new", "confidence": 0.9},
+           {"kind": "weather", "operation": "new", "confidence": 0.9,
+            "area": "quan 7", "evidence": {"area": "Q7"}})
     result = understand_chat_turn("Q7 co mua ko?", ChatContext())
     assert result.kind is ChatKind.WEATHER and result.area == "quan 7"
 
@@ -383,6 +779,8 @@ def test_model_report_label_cannot_steal_flood_or_rain_question(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A choice question about current conditions supplies no observation."""
-    _model(monkeypatch, {"kind": "report", "operation": "new", "confidence": 0.91})
+    _model(monkeypatch, {"kind": "report", "operation": "new", "confidence": 0.91},
+           {"kind": "weather", "operation": "new", "confidence": 0.9,
+            "area": "quan 7", "evidence": {"area": "Quận 7"}})
     result = understand_chat_turn("Quận 7 đang ngập hay chỉ mưa vậy?", ChatContext())
     assert result.kind is ChatKind.WEATHER and result.intent is None

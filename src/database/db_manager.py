@@ -20,9 +20,14 @@ import json
 import os
 import sqlite3
 import time
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 import networkx as nx
+from shapely.geometry import Point
+from shapely import wkt
+from shapely.affinity import scale
+from src.deterministic.spatial_utils import strip_vietnamese_accents
 
 
 DEFAULT_DB_PATH = "data/processed/flood_route.db"
@@ -212,9 +217,15 @@ class DatabaseManager:
                     edge_sub_id TEXT,
                     reported_status TEXT NOT NULL,
                     water_depth_cm REAL,
+                    location_name TEXT,
+                    latitude REAL,
+                    longitude REAL,
+                    location_source TEXT,
+                    routing_eligible INTEGER NOT NULL DEFAULT 0,
                     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
                 """)
+                self._ensure_feedback_location_columns(cursor)
 
                 cursor.execute("""
                 CREATE INDEX IF NOT EXISTS idx_user_feedback_edge_status
@@ -788,6 +799,63 @@ class DatabaseManager:
         return G, elapsed_ms
 
     @staticmethod
+    def _ensure_feedback_location_columns(cursor: sqlite3.Cursor) -> None:
+        """Migrate older feedback tables without discarding user reports."""
+        existing = {row[1] for row in cursor.execute("PRAGMA table_info(user_feedback)")}
+        columns = {
+            "location_name": "TEXT",
+            "latitude": "REAL",
+            "longitude": "REAL",
+            "location_source": "TEXT",
+            "routing_eligible": "INTEGER NOT NULL DEFAULT 0",
+        }
+        for name, definition in columns.items():
+            if name not in existing:
+                cursor.execute(f"ALTER TABLE user_feedback ADD COLUMN {name} {definition}")
+
+    def find_nearest_report_segment(
+        self, latitude: float, longitude: float, road_name: str, max_distance_m: float = 60.0
+    ) -> Optional[str]:
+        """Resolve a confirmed point to one nearby segment of the named road."""
+        if not (10.64 <= latitude <= 10.77 and 106.61 <= longitude <= 106.77):
+            return None
+        def normalized(value: str) -> str:
+            value = strip_vietnamese_accents(value or "").casefold()
+            value = re.sub(r"\b(?:duong|street|quan\s*\d+|nha\s*be|tp\s*hcm)\b", " ", value)
+            value = re.sub(r"^\s*\d+[a-z]?\s+", " ", value)
+            return " ".join(re.findall(r"[a-z0-9]+", value))
+        target = normalized((road_name or "").split(",", 1)[0])
+        if len(target) < 5:
+            return None
+        conn = self.get_connection(use_row_factory=False)
+        try:
+            roads = conn.execute("SELECT road_id, name FROM road_master").fetchall()
+            road_ids = [row[0] for row in roads if normalized(row[1]) == target]
+            if not road_ids:
+                return None
+            placeholders = ",".join("?" for _ in road_ids)
+            rows = conn.execute(
+                f"SELECT sub_edge_id, geom FROM routing_edges WHERE parent_road_id IN ({placeholders}) AND geom IS NOT NULL",
+                road_ids,
+            ).fetchall()
+            lon_scale = 111_320.0 * 0.982
+            point = Point(longitude * lon_scale, latitude * 111_320.0)
+            closest: tuple[float, Optional[str]] = (float("inf"), None)
+            for edge_id, geometry in rows:
+                try:
+                    line = scale(wkt.loads(geometry), xfact=lon_scale, yfact=111_320.0, origin=(0, 0))
+                    distance = point.distance(line)
+                except (ValueError, TypeError):
+                    continue
+                if distance < closest[0]:
+                    closest = (distance, str(edge_id))
+            return closest[1] if closest[0] <= max_distance_m else None
+        except sqlite3.OperationalError:
+            return None
+        finally:
+            conn.close()
+
+    @staticmethod
     def _normalize_feedback_status(
         reported_status: Optional[str],
         water_depth_cm: Optional[float] = None,
@@ -958,7 +1026,7 @@ class DatabaseManager:
         else:
             new_h_e = round(crowd_h_e, 3)
 
-        is_direct_edge, matched_road_ids = self._resolve_matching_edge_targets(cursor, clean_target)
+        is_direct_edge, _ = self._resolve_matching_edge_targets(cursor, clean_target)
         updated_edges = 0
         if is_direct_edge:
             cursor.execute(
@@ -966,15 +1034,6 @@ class DatabaseManager:
                 (new_h_e, new_h_e, clean_target),
             )
             updated_edges += cursor.rowcount
-        elif matched_road_ids:
-            placeholders = ",".join("?" for _ in matched_road_ids)
-            cursor.execute(
-                f"UPDATE routing_edges SET historical_flood_score = ?, risk_score = ? "
-                f"WHERE parent_road_id IN ({placeholders})",
-                [new_h_e, new_h_e, *matched_road_ids],
-            )
-            updated_edges += cursor.rowcount
-
         return updated_edges, prev_h_e, (new_h_e if updated_edges > 0 else prev_h_e)
 
     def get_historical_flood_score(self, edge_or_road_name: str) -> Optional[float]:
@@ -1001,6 +1060,11 @@ class DatabaseManager:
         timestamp: Optional[str] = None,
         time_window_minutes: int = 60,
         alpha_ewma: float = 1.0,
+        routing_eligible: bool = False,
+        location_name: Optional[str] = None,
+        latitude: Optional[float] = None,
+        longitude: Optional[float] = None,
+        location_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         [Nhiệm vụ Thứ Tư - Tuần 2 & Tuần 3 - Văn Hải]:
@@ -1024,9 +1088,15 @@ class DatabaseManager:
                     edge_sub_id TEXT,
                     reported_status TEXT NOT NULL,
                     water_depth_cm REAL,
+                    location_name TEXT,
+                    latitude REAL,
+                    longitude REAL,
+                    location_source TEXT,
+                    routing_eligible INTEGER NOT NULL DEFAULT 0,
                     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
                 """)
+                self._ensure_feedback_location_columns(cursor)
 
                 cursor.execute("""
                 CREATE INDEX IF NOT EXISTS idx_user_feedback_edge_status
@@ -1039,13 +1109,22 @@ class DatabaseManager:
                 """)
 
                 ref_ts, hour_bucket = self._normalize_feedback_timestamp(cursor, timestamp)
+                edge_table_exists = bool(cursor.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='routing_edges'"
+                ).fetchone())
+                is_edge = edge_table_exists and bool(cursor.execute(
+                    "SELECT 1 FROM routing_edges WHERE sub_edge_id = ?", (clean_target,)
+                ).fetchone())
+                effective_eligible = bool(routing_eligible and is_edge)
 
                 cursor.execute(
                     """
-                    INSERT INTO user_feedback (edge_sub_id, reported_status, water_depth_cm, timestamp)
-                    VALUES (?, ?, ?, ?)
+                    INSERT INTO user_feedback (edge_sub_id, reported_status, water_depth_cm, timestamp,
+                                               location_name, latitude, longitude, location_source, routing_eligible)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (clean_target, clean_status, eff_depth_cm, ref_ts),
+                    (clean_target, clean_status, eff_depth_cm, ref_ts,
+                     location_name, latitude, longitude, location_source, int(effective_eligible)),
                 )
                 feedback_id = cursor.lastrowid
 
@@ -1057,6 +1136,7 @@ class DatabaseManager:
                     FROM user_feedback
                     WHERE edge_sub_id = ?
                       AND reported_status = ?
+                      AND routing_eligible = ?
                       AND (
                           strftime('%Y-%m-%d %H:00:00', timestamp) = ?
                           OR (
@@ -1069,6 +1149,7 @@ class DatabaseManager:
                     (
                         clean_target,
                         clean_status,
+                        int(effective_eligible),
                         hour_bucket,
                         ref_ts,
                         f"-{win_mins} minutes",
@@ -1082,8 +1163,8 @@ class DatabaseManager:
                 recent_count = int(agg_row[0]) if agg_row else 0
                 avg_depth_cm = round(float(agg_row[1]), 1) if agg_row and agg_row[1] is not None else eff_depth_cm
 
-                consensus_reached = recent_count >= max(1, int(consensus_threshold))
-                prev_h_e = self._read_current_h_e_from_cursor(cursor, clean_target)
+                consensus_reached = effective_eligible and recent_count >= max(1, int(consensus_threshold))
+                prev_h_e = self._read_current_h_e_from_cursor(cursor, clean_target) if is_edge else None
                 updated_h_e = prev_h_e
                 updated_edges = 0
 
@@ -1097,6 +1178,8 @@ class DatabaseManager:
 
                 return {
                     "feedback_id": feedback_id,
+                    "routing_eligible": int(effective_eligible),
+                    "location_name": location_name,
                     "edge_sub_id": clean_target,
                     "reported_status": clean_status,
                     "water_depth_cm": eff_depth_cm,
@@ -1142,6 +1225,7 @@ class DatabaseManager:
                         "updated_groups": [],
                         "skipped_groups": [],
                     }
+                self._ensure_feedback_location_columns(cursor)
 
                 cursor.execute(
                     """
@@ -1153,6 +1237,8 @@ class DatabaseManager:
                         ROUND(AVG(water_depth_cm), 1) AS avg_depth_cm,
                         MAX(water_depth_cm) AS max_depth_cm
                     FROM user_feedback
+                    WHERE routing_eligible = 1
+                      AND edge_sub_id IN (SELECT sub_edge_id FROM routing_edges)
                     GROUP BY edge_sub_id, reported_status, strftime('%Y-%m-%d %H:00:00', timestamp)
                     ORDER BY hour_bucket ASC, report_count DESC
                     """
@@ -1263,11 +1349,13 @@ class DatabaseManager:
             )
             if not cursor.fetchone():
                 return []
+            self._ensure_feedback_location_columns(cursor)
 
             if edge_sub_id and edge_sub_id.strip():
                 cursor.execute(
                     """
-                    SELECT feedback_id, edge_sub_id, reported_status, water_depth_cm, timestamp
+                    SELECT feedback_id, edge_sub_id, reported_status, water_depth_cm, timestamp,
+                           location_name, latitude, longitude, location_source, routing_eligible
                     FROM user_feedback
                     WHERE edge_sub_id = ?
                     ORDER BY feedback_id DESC
@@ -1278,7 +1366,8 @@ class DatabaseManager:
             else:
                 cursor.execute(
                     """
-                    SELECT feedback_id, edge_sub_id, reported_status, water_depth_cm, timestamp
+                    SELECT feedback_id, edge_sub_id, reported_status, water_depth_cm, timestamp,
+                           location_name, latitude, longitude, location_source, routing_eligible
                     FROM user_feedback
                     ORDER BY feedback_id DESC
                     LIMIT ?

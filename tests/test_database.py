@@ -564,17 +564,17 @@ def test_user_feedback_table_and_consensus_workflow(tmp_path):
     )
 
     # 1. Thêm phản hồi bằng chuỗi tiếng Việt và tiếng Anh
-    r1 = db.insert_user_feedback("Đường Nguyễn Hữu Thọ", "ngập sâu", water_depth_cm=45.0)
+    r1 = db.insert_user_feedback("2001_0_0", "ngập sâu", water_depth_cm=45.0, routing_eligible=True)
     assert r1["reported_status"] == "deep"
     assert r1["consensus_reached"] is False
     assert r1["recent_matching_reports"] == 1
 
-    r2 = db.insert_user_feedback("Đường Nguyễn Hữu Thọ", "deep", water_depth_cm=50.0)
+    r2 = db.insert_user_feedback("2001_0_0", "deep", water_depth_cm=50.0, routing_eligible=True)
     assert r2["consensus_reached"] is False
     assert r2["recent_matching_reports"] == 2
 
     # Lần thứ 3 cùng báo ngập sâu -> đạt ngưỡng đồng thuận (consensus_threshold = 3)
-    r3 = db.insert_user_feedback("Đường Nguyễn Hữu Thọ", "chết máy", water_depth_cm=55.0)
+    r3 = db.insert_user_feedback("2001_0_0", "chết máy", water_depth_cm=55.0, routing_eligible=True)
     assert r3["reported_status"] == "deep"
     assert r3["consensus_reached"] is True
     assert r3["recent_matching_reports"] == 3
@@ -802,10 +802,10 @@ def test_community_feedback_consensus_updates_h_e_only_when_3_in_same_hour(tmp_p
 
     # 2. Trường hợp trên Đường Huỳnh Tấn Phát có 2 phản hồi đầu tiên trong khung 17h -> chưa đủ 3 -> giữ nguyên H_e = 0.15
     f1 = db.insert_user_feedback(
-        "Đường Huỳnh Tấn Phát", "ngập sâu", water_depth_cm=45.0, timestamp="2026-10-28 17:10:00"
+        "3001_0_0", "ngập sâu", water_depth_cm=45.0, timestamp="2026-10-28 17:10:00", routing_eligible=True
     )
     f2 = db.insert_user_feedback(
-        "Đường Huỳnh Tấn Phát", "deep", water_depth_cm=50.0, timestamp="2026-10-28 17:25:00"
+        "3001_0_0", "deep", water_depth_cm=50.0, timestamp="2026-10-28 17:25:00", routing_eligible=True
     )
     assert f1["consensus_reached"] is False
     assert f2["consensus_reached"] is False
@@ -814,7 +814,7 @@ def test_community_feedback_consensus_updates_h_e_only_when_3_in_same_hour(tmp_p
 
     # 3. Phản hồi thứ 3 cùng khung giờ 17h trên Đường Huỳnh Tấn Phát -> đủ >= 3 phản hồi -> Cập nhật H_e từ 0.15 lên 0.88!
     f3 = db.insert_user_feedback(
-        "Đường Huỳnh Tấn Phát", "chết máy", water_depth_cm=55.0, timestamp="2026-10-28 17:40:00"
+        "3001_0_0", "chết máy", water_depth_cm=55.0, timestamp="2026-10-28 17:40:00", routing_eligible=True
     )
     assert f3["consensus_reached"] is True
     assert f3["recent_matching_reports"] == 3
@@ -826,10 +826,10 @@ def test_community_feedback_consensus_updates_h_e_only_when_3_in_same_hour(tmp_p
 
     # 4. Kiểm tra hàm tổng hợp theo lô aggregate_community_feedback_consensus()
     agg_report = db.aggregate_community_feedback_consensus(consensus_threshold=3)
-    assert agg_report["total_groups_evaluated"] == 4
+    assert agg_report["total_groups_evaluated"] == 1
     assert agg_report["qualified_consensus_groups"] == 1
-    assert agg_report["skipped_below_threshold_groups"] == 3
-    assert agg_report["updated_groups"][0]["edge_sub_id"] == "Đường Huỳnh Tấn Phát"
+    assert agg_report["skipped_below_threshold_groups"] == 0
+    assert agg_report["updated_groups"][0]["edge_sub_id"] == "3001_0_0"
     assert agg_report["updated_groups"][0]["report_count"] == 3
     assert agg_report["updated_groups"][0]["updated_h_e"] == 0.88
 
