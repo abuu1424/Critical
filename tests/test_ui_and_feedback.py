@@ -310,7 +310,8 @@ def test_stage4_sticky_header_and_pill_tabs():
 
     header_src = inspect.getsource(render_hero_header)
     assert "fa-header-right" in header_src
-    assert "Quận 7, Quận 8 &amp; Nhà Bè (2.256 tuyến)" in header_src
+    assert "Quận 7, Quận 8 &amp; Nhà Bè{street_chip_suffix}" in header_src
+    assert "2.256" not in header_src  # số tuyến phải đếm từ dữ liệu, không ghi cứng
 
 
 def test_fix_dark_mode_header_contrast_and_pipeline_stepper_attributes():

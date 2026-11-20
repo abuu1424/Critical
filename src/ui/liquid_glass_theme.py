@@ -126,7 +126,7 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
     """
     Hiển thị Header Giai đoạn 4 (Sticky trên cùng, nền kính mờ backdrop-filter: blur, gọn 1 dòng):
     - Bên trái: Logo FloodAware + Tên thương hiệu + Phụ đề ngắn gọn.
-    - Bên phải: Gom nhóm nhỏ gồm chip "Quận 7, Quận 8 & Nhà Bè (2.256 tuyến)" và trạng thái thời tiết.
+    - Bên phải: Gom nhóm nhỏ gồm chip "Quận 7, Quận 8 & Nhà Bè (N tuyến)", N đếm từ dữ liệu và trạng thái thời tiết.
     """
     rain_badge_map = {
         RainLevel.NONE: ("☀️", "Khô ráo"),
@@ -135,6 +135,13 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         RainLevel.HEAVY: ("🌧️", "Mưa lớn"),
     }
     w_icon, w_text = rain_badge_map.get(active_rain, ("🌧️", "Mưa lớn"))
+    try:
+        from src.ui.address_autocomplete import get_autocomplete_service
+
+        street_label = get_autocomplete_service().street_count_label()
+    except Exception:
+        street_label = ""
+    street_chip_suffix = f" ({street_label} tuyến)" if street_label else ""
 
     header_html = (
         f'<div class="fa-header" role="region" aria-label="Thanh đầu trang FloodAware" style="background:#FFFFFF; border:1px solid #E2E8F0; color:#0F172A;">'
@@ -145,7 +152,7 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         f'<span class="fa-brand-subtitle" style="color:#334155; font-weight:600;">Tìm đường tránh ngập · Quận 7, Quận 8, Nhà Bè</span>'
         f'</div>'
         f'<div class="fa-header-right">'
-        f'<span class="chip fa-header-chip" style="background:#F1F5F9; color:#0F172A; border:1px solid #E2E8F0;">📍 Quận 7, Quận 8 &amp; Nhà Bè (2.256 tuyến)</span>'
+        f'<span class="chip fa-header-chip" style="background:#F1F5F9; color:#0F172A; border:1px solid #E2E8F0;">📍 Quận 7, Quận 8 &amp; Nhà Bè{street_chip_suffix}</span>'
         f'<span class="chip active fa-header-chip" style="background:#0F766E; color:#FFFFFF; border:1px solid #0F766E;">{w_icon} {w_text}</span>'
         f'</div>'
         f'</div>'

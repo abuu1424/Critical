@@ -620,7 +620,16 @@ def _render_page_map(
             preset_triggered = False
             preset_tide_level: Optional[float] = None
             preset_dep_time: Optional[str] = None
-            with st.expander("Tuyến mẫu & danh bạ 2.256 đường", icon=":material/bolt:", expanded=False):
+            ac_svc = get_autocomplete_service()
+            dir_just_used = bool(st.session_state.pop("ui_directory_just_used", False))
+            dir_notice = st.session_state.pop("ui_directory_notice", None)
+            if dir_notice:
+                st.toast(dir_notice, icon=":material/check_circle:")
+            with st.expander(
+                f"Tuyến mẫu & danh bạ {ac_svc.street_count_label()} đường",
+                icon=":material/bolt:",
+                expanded=dir_just_used,
+            ):
                 p_col1, p_col2 = st.columns(2)
                 with p_col1:
                     if st.button("Lotte Q7 ➔ ĐH TĐT", width="stretch"):
@@ -668,16 +677,11 @@ def _render_page_map(
                         preset_dep_time = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.departure_time
                         preset_triggered = True
 
-                ac_svc = get_autocomplete_service()
-                all_catalog_labels = [
-                    f"{name} ({sub})" for name, sub, _, _, _, _ in ac_svc._landmark_catalog
-                ] + [
-                    f"{rd} — {dist}" for rd, dist, _, _, _, _ in ac_svc._street_catalog[:300]
-                ]
                 picked_entry = st.selectbox(
                     "Tra cứu danh bạ đường:",
-                    options=all_catalog_labels,
+                    options=ac_svc.directory_labels(),
                     key="ui_directory_picker",
+                    help="Gõ để lọc trong toàn bộ danh bạ rồi bấm Đặt Điểm đi / Điểm đến.",
                 )
                 clean_picked = picked_entry.split(" (")[0].split(" — ")[0].strip()
                 d_col1, d_col2 = st.columns(2)
@@ -685,11 +689,15 @@ def _render_page_map(
                     if st.button("🟢 Đặt Điểm đi", width="stretch", key="btn_dir_set_orig"):
                         st.session_state["origin_input"] = clean_picked
                         st.session_state.pop("ui_origin_field", None)
+                        st.session_state["ui_directory_just_used"] = True
+                        st.session_state["ui_directory_notice"] = f"Đã đặt Điểm đi: {clean_picked}"
                         st.rerun()
                 with d_col2:
                     if st.button("🔴 Đặt Điểm đến", width="stretch", key="btn_dir_set_dest"):
                         st.session_state["dest_input"] = clean_picked
                         st.session_state.pop("ui_dest_field", None)
+                        st.session_state["ui_directory_just_used"] = True
+                        st.session_state["ui_directory_notice"] = f"Đã đặt Điểm đến: {clean_picked}"
                         st.rerun()
 
             if search_clicked or preset_triggered:

@@ -7,7 +7,8 @@ Giai đoạn 3:
 - Thanh chú giải độ sâu ngập gom gọn thành 1 thanh nhỏ nổi ở góc dưới bản đồ (`.map-floating-legend`).
 """
 
-from typing import List, Tuple
+import math
+from typing import List, Optional, Sequence, Tuple
 import folium
 from folium.plugins import Fullscreen
 import streamlit as st
@@ -49,6 +50,88 @@ def _render_folium_component(m: folium.Map, height: int = 580, map_key: str = "f
         st_folium(m, use_container_width=True, height=height, returned_objects=[], key=map_key)
     else:
         st.write("Bản đồ Folium đã được khởi tạo.")
+
+
+def _polyline_cumulative_m(coords: Sequence[Tuple[float, float]]) -> List[float]:
+    """Chiều dài cộng dồn (mét) dọc đường gấp khúc [(lat, lon), ...]; phần tử đầu = 0."""
+    cum = [0.0]
+    for (lat1, lon1), (lat2, lon2) in zip(coords, coords[1:]):
+        dy = (lat2 - lat1) * 111_320.0
+        dx = (lon2 - lon1) * 111_320.0 * math.cos(math.radians((lat1 + lat2) / 2.0))
+        cum.append(cum[-1] + math.hypot(dx, dy))
+    return cum
+
+
+def _point_at_fraction(
+    coords: Sequence[Tuple[float, float]], cum: Sequence[float], fraction: float
+) -> Tuple[float, float]:
+    """Điểm nằm ở `fraction` (0..1) chiều dài của đường gấp khúc, nội suy trong từng đoạn."""
+    if not coords:
+        raise ValueError("coords rỗng")
+    total = cum[-1]
+    if total <= 0.0 or len(coords) == 1:
+        return coords[0]
+    target = min(max(fraction, 0.0), 1.0) * total
+    for i in range(1, len(coords)):
+        if cum[i] >= target:
+            seg = cum[i] - cum[i - 1]
+            t = 0.0 if seg <= 0.0 else (target - cum[i - 1]) / seg
+            return (
+                coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * t,
+                coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * t,
+            )
+    return coords[-1]
+
+
+def profile_positions(path) -> List[Tuple[float, float, object]]:
+    """
+    Gắn mỗi điểm mặt cắt độ cao với vị trí thật trên tuyến: [(lat, lon, ElevationPoint), ...].
+
+    `elevation_profile` có MỘT điểm cho mỗi cạnh, còn `coordinates` có nhiều điểm hơn (hình học cong của
+    đường). Ghép theo chỉ số làm cột ngập/nền đường dồn về đầu tuyến khi tuyến đi quanh co, nên ghép theo
+    khoảng cách cộng dồn: điểm đặt ở GIỮA mỗi cạnh.
+    """
+    coords = list(path.coordinates)
+    profile = list(path.elevation_profile)
+    if not coords or not profile:
+        return []
+    cum = _polyline_cumulative_m(coords)
+    total_profile = float(profile[-1].cumulative_distance_m)
+    result: List[Tuple[float, float, object]] = []
+    prev_end = 0.0
+    for pt in profile:
+        end = float(pt.cumulative_distance_m)
+        mid = (prev_end + end) / 2.0
+        frac = (mid / total_profile) if total_profile > 0.0 else 0.0
+        lat, lon = _point_at_fraction(coords, cum, frac)
+        result.append((lat, lon, pt))
+        prev_end = end
+    return result
+
+
+def fit_view_state(
+    points: Sequence[Tuple[float, float]],
+    map_height: int = 580,
+    map_width: int = 900,
+    pitch: float = 54.0,
+    bearing: float = -16.0,
+) -> dict:
+    """
+    Tâm và mức zoom bao trọn mọi điểm (cả hai tuyến + điểm đi/đến). Tuyến đi vòng càng xa thì zoom càng
+    nhỏ để không bị cắt khỏi khung nhìn; giới hạn 12,5–16,5.
+    """
+    lats = [p[0] for p in points]
+    lons = [p[1] for p in points]
+    lat_c, lon_c = (min(lats) + max(lats)) / 2.0, (min(lons) + max(lons)) / 2.0
+    span_lat = max(max(lats) - min(lats), 1e-5)
+    span_lon = max(max(lons) - min(lons), 1e-5)
+    cos_lat = max(math.cos(math.radians(lat_c)), 0.1)
+    # Cạnh nghiêng (pitch) làm khung nhìn thấp đi, cộng thêm lề 1,6 lần để tuyến không sát mép.
+    pad = 1.6
+    zoom_w = math.log2(360.0 * map_width / (512.0 * span_lon * pad))
+    zoom_h = math.log2(360.0 * map_height * math.cos(math.radians(pitch * 0.5)) / (512.0 * (span_lat / cos_lat) * pad))
+    zoom = max(12.5, min(16.5, min(zoom_w, zoom_h)))
+    return {"latitude": lat_c, "longitude": lon_c, "zoom": round(zoom, 2), "pitch": pitch, "bearing": bearing}
 
 
 def _make_rect_polygon(lat: float, lon: float, dlat: float, dlon: float) -> List[List[float]]:
@@ -281,37 +364,33 @@ def render_3d_map(
 
     if show_water:
         road_terrain_blocks = []
-        for i, pt in enumerate(safe_profiles):
-            if i + 1 < len(safe_coords):
-                lat, lon = safe_coords[i + 1]
-                road_terrain_blocks.append(
-                    {
-                        "name": "🟢 Cốt nền cao an toàn (P_safe)",
-                        "label": f"Cao độ: {pt.elevation_m:.2f}m (< 10cm)",
-                        "lon": lon,
-                        "lat": lat,
-                        "height": 12.0,
-                        "color": [37, 99, 235, 195],
-                    }
-                )
+        for lat, lon, pt in profile_positions(computation.flood_aware_path):
+            road_terrain_blocks.append(
+                {
+                    "name": "🟢 Cốt nền cao an toàn (P_safe)",
+                    "label": f"Cao độ: {pt.elevation_m:.2f}m (< 10cm)",
+                    "lon": lon,
+                    "lat": lat,
+                    "height": 12.0,
+                    "color": [37, 99, 235, 195],
+                }
+            )
 
         flood_water_columns = []
-        for i, pt in enumerate(short_profiles):
-            if i + 1 < len(short_coords):
-                lat, lon = short_coords[i + 1]
-                depth_cm = round(pt.sink_depth_m * 100.0, 0)
-                if pt.sink_depth_m >= 0.3:
-                    col_color = [220, 38, 38, 215] if depth_cm >= 100 else [249, 115, 22, 205]
-                    flood_water_columns.append(
-                        {
-                            "name": f"🟥 Ngập sâu ~{depth_cm:.0f} cm (P_short)",
-                            "label": f"Cao độ: {pt.elevation_m:.2f}m • Nguy hiểm",
-                            "lon": lon,
-                            "lat": lat,
-                            "height": max(24.0, pt.sink_depth_m * 42.0),
-                            "color": col_color,
-                        }
-                    )
+        for lat, lon, pt in profile_positions(computation.shortest_path):
+            depth_cm = round(pt.sink_depth_m * 100.0, 0)
+            if pt.sink_depth_m >= 0.3:
+                col_color = [220, 38, 38, 215] if depth_cm >= 100 else [249, 115, 22, 205]
+                flood_water_columns.append(
+                    {
+                        "name": f"🟥 Ngập sâu ~{depth_cm:.0f} cm (P_short)",
+                        "label": f"Cao độ: {pt.elevation_m:.2f}m • Nguy hiểm",
+                        "lon": lon,
+                        "lat": lat,
+                        "height": max(24.0, pt.sink_depth_m * 42.0),
+                        "color": col_color,
+                    }
+                )
 
         safe_roadbed_layer = pdk.Layer(
             "ColumnLayer",
@@ -356,6 +435,8 @@ def render_3d_map(
                 get_color="color",
                 width_scale=8,
                 width_min_pixels=5,
+                joint_rounded=True,
+                cap_rounded=True,
                 pickable=True,
             )
             active_layers.append(short_layer)
@@ -375,6 +456,8 @@ def render_3d_map(
                 get_color="color",
                 width_scale=12,
                 width_min_pixels=9,
+                joint_rounded=True,
+                cap_rounded=True,
                 pickable=True,
             )
             active_layers.append(safe_layer)
@@ -396,13 +479,11 @@ def render_3d_map(
     )
     active_layers.append(beacon_layer)
 
-    view_state = pdk.ViewState(
-        latitude=(orig_coords[0] + dest_coords[0]) / 2.0,
-        longitude=(orig_coords[1] + dest_coords[1]) / 2.0,
-        zoom=14.3,
-        pitch=54,
-        bearing=-16,
+    fit = fit_view_state(
+        list(short_coords) + list(safe_coords) + [tuple(orig_coords), tuple(dest_coords)],
+        map_height=map_height,
     )
+    view_state = pdk.ViewState(**fit)
 
     deck = pdk.Deck(
         layers=active_layers,
