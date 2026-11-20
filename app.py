@@ -461,7 +461,8 @@ def _render_map_ai_fab(orchestrator: FloodPipelineOrchestrator) -> None:
         with st.popover("Hỏi trợ lý", icon=":material/chat_bubble:"):
             st.markdown(
                 '<div class="fab-marker"></div>'
-                '<div class="popover-title">Hỏi trợ lý</div>',
+                '<div class="popover-title">Hỏi trợ lý FloodAware</div>'
+                '<div class="popover-sub">Hỏi đường tránh ngập, mưa hiện tại hoặc cách báo ngập.</div>',
                 unsafe_allow_html=True,
             )
             # Khung trả lời nằm trên ô soạn (như một cuộc chat); điền sau khi xử lý nút bấm bên dưới.
