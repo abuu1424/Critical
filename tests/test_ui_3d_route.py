@@ -88,3 +88,41 @@ def test_directory_count_is_computed_not_hardcoded(tmp_path):
     app_src = (root / "app.py").read_text(encoding="utf-8")
     assert "2.256" not in app_src
     assert "_street_catalog[:300]" not in app_src
+
+
+def test_directory_pick_updates_input_boxes(monkeypatch):
+    """Bấm 'Đặt Điểm đến' trong danh bạ phải đổi chữ trong ô Điểm đến ở lượt vẽ kế tiếp.
+
+    Lỗi cũ: xóa khóa ô rồi rerun, trình duyệt gửi lại giá trị cũ nên ô vẫn trống.
+    """
+    import app
+    import streamlit as st
+
+    state = {"origin_input": "", "dest_input": "", "vehicle_select": "car", "rain_select": "auto",
+             "ui_origin_field": "", "ui_dest_field": "", "ui_veh_segmented": "car", "ui_rain_segmented": "auto"}
+    monkeypatch.setattr(st, "session_state", state)
+
+    # Lượt 1: người dùng chọn trong danh bạ và bấm "Đặt Điểm đến".
+    state["dest_input"] = "Hẻm 412 Huỳnh Tấn Phát"
+    app._sync_route_field("ui_dest_field")
+    # Lượt 2: trước khi vẽ ô nhập.
+    app._apply_route_field_sync()
+    assert state["ui_dest_field"] == "Hẻm 412 Huỳnh Tấn Phát"
+    assert state["ui_origin_field"] == ""  # ô không được hẹn thì giữ nguyên chữ người dùng đang gõ
+
+    # Kịch bản mẫu đổi xe và mưa: hai ô chọn phải hiện theo.
+    state["vehicle_select"], state["rain_select"] = "scooter", "heavy"
+    app._sync_route_field("ui_veh_segmented")
+    app._sync_route_field("ui_rain_segmented")
+    app._apply_route_field_sync()
+    assert state["ui_veh_segmented"] == "scooter"
+    assert state["ui_rain_segmented"] == "heavy"
+    assert "_route_field_sync" not in state
+
+
+def test_route_inputs_no_longer_reset_by_popping_widget_keys():
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+    assert 'pop("ui_origin_field"' not in src and 'pop("ui_dest_field"' not in src
+    assert src.index("_apply_route_field_sync()\n            with st.container(key=\"route_inputs\")") > 0

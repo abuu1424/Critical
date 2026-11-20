@@ -59,6 +59,7 @@ from src.ui.charts import (
 )
 from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
+from src.ui.flood_data_explainer import render_flood_data_explainer
 from src.ui.route_depth import path_max_water_depth_cm
 from src.ui.vn_time import now_vn, tide_now
 from src.ui.liquid_glass_theme import (
@@ -335,16 +336,47 @@ def _handle_user_chat_submit(
             st.session_state["chat_context"] = replace(understood.context, pending=True)
         if new_trace.intent.origin:
             st.session_state["origin_input"] = new_trace.intent.origin
-            st.session_state.pop("ui_origin_field", None)
+            _sync_route_field("ui_origin_field")
         if new_trace.intent.destination:
             st.session_state["dest_input"] = new_trace.intent.destination
-            st.session_state.pop("ui_dest_field", None)
+            _sync_route_field("ui_dest_field")
         if understood.kind == ChatKind.ROUTE and new_trace.computation is not None:
             saved = route_to_store(st.session_state["chat_context"])
             if saved is not None:
                 st.session_state["chat_memory_request_id"] += 1
                 st.session_state["chat_memory_command"] = "save"
                 st.session_state["chat_memory_route"] = saved
+
+
+ROUTE_FIELD_STATE = {
+    "ui_origin_field": "origin_input",
+    "ui_dest_field": "dest_input",
+    "ui_veh_segmented": "vehicle_select",
+    "ui_rain_segmented": "rain_select",
+}
+
+
+def _sync_route_field(widget_key: str) -> None:
+    """Hẹn cập nhật ô Điểm đi/Điểm đến ở lượt chạy sau (ô đã vẽ thì không gán trực tiếp được).
+
+    Trước đây code xóa khóa của ô rồi st.rerun(); nhưng trình duyệt gửi lại giá trị cũ của ô nên
+    ô vẫn trống/cũ dù đã bấm "Đặt Điểm đến" trong danh bạ. Giờ đặt cờ, rồi
+    `_apply_route_field_sync` ghi giá trị mới vào ô TRƯỚC khi ô được vẽ.
+    """
+    pending = set(st.session_state.get("_route_field_sync", ()))
+    pending.add(widget_key)
+    st.session_state["_route_field_sync"] = sorted(pending)
+
+
+def _apply_route_field_sync() -> None:
+    """Gọi trước khi vẽ hai ô nhập: chép origin_input/dest_input vào ô đang được hẹn cập nhật."""
+    for widget_key in st.session_state.pop("_route_field_sync", []) or []:
+        state_key = ROUTE_FIELD_STATE.get(widget_key)
+        if state_key:
+            st.session_state[widget_key] = st.session_state.get(state_key, "")
+    for widget_key, state_key in ROUTE_FIELD_STATE.items():
+        if widget_key not in st.session_state:
+            st.session_state[widget_key] = st.session_state.get(state_key, "")
 
 
 def _render_address_autocomplete_suggestions(
@@ -382,7 +414,7 @@ def _render_address_autocomplete_suggestions(
             width="stretch",
         ):
             st.session_state[state_key] = sug.display_text
-            st.session_state.pop(widget_key, None)
+            _sync_route_field(widget_key)
             st.rerun()
 
 
@@ -511,12 +543,12 @@ def _render_page_map(
 
             # KHỐI (1): Điểm đi / Điểm đến trong một khung có key (CSS .st-key-route_inputs vẽ đường nối dọc).
             # Trước đây khung mở/đóng bằng hai st.markdown riêng nên Streamlit vẽ một thanh rỗng phía trên.
+            _apply_route_field_sync()
             with st.container(key="route_inputs"):
                 orig_col, orig_clr_col = st.columns([5.6, 1.0], vertical_alignment="bottom")
                 with orig_col:
                     origin_val = st.text_input(
                         "Điểm xuất phát",
-                        value=st.session_state["origin_input"],
                         placeholder="Số nhà, tên đường hoặc địa điểm",
                         key="ui_origin_field",
                     )
@@ -524,7 +556,7 @@ def _render_page_map(
                 with orig_clr_col:
                     if st.button("✕", key="btn_clear_orig", help="Xóa điểm đi", width="stretch"):
                         st.session_state["origin_input"] = ""
-                        st.session_state.pop("ui_origin_field", None)
+                        _sync_route_field("ui_origin_field")
                         st.rerun()
 
                 _render_address_autocomplete_suggestions(
@@ -538,7 +570,6 @@ def _render_page_map(
                 with dest_col:
                     dest_val = st.text_input(
                         "Điểm đến",
-                        value=st.session_state["dest_input"],
                         placeholder="VD: ĐH Tôn Đức Thắng",
                         key="ui_dest_field",
                     )
@@ -549,13 +580,13 @@ def _render_page_map(
                             st.session_state["dest_input"],
                             st.session_state["origin_input"],
                         )
-                        st.session_state.pop("ui_origin_field", None)
-                        st.session_state.pop("ui_dest_field", None)
+                        _sync_route_field("ui_origin_field")
+                        _sync_route_field("ui_dest_field")
                         st.rerun()
                 with dest_clr_col:
                     if st.button("✕", key="btn_clear_dest", help="Xóa điểm đến", width="stretch"):
                         st.session_state["dest_input"] = ""
-                        st.session_state.pop("ui_dest_field", None)
+                        _sync_route_field("ui_dest_field")
                         st.rerun()
 
                 _render_address_autocomplete_suggestions(
@@ -574,7 +605,6 @@ def _render_page_map(
                     selected_veh_key = st.selectbox(
                         "Phương tiện",
                         options=veh_keys,
-                        index=veh_keys.index(st.session_state["vehicle_select"]),
                         format_func=lambda k: vehicle_options[k][0],
                         key="ui_veh_segmented",
                         help="Số trong ngoặc là mực nước tối đa xe đi qua an toàn.",
@@ -583,7 +613,6 @@ def _render_page_map(
                     selected_rain_key = st.selectbox(
                         "Thời tiết",
                         options=rain_keys,
-                        index=rain_keys.index(st.session_state["rain_select"]),
                         format_func=lambda k: rain_options[k][0],
                         key="ui_rain_segmented",
                         help="“Tự động” lấy mưa hiện tại từ Open-Meteo. Xem chi tiết ở trang Dự báo thời tiết.",
@@ -650,6 +679,8 @@ def _render_page_map(
                         st.session_state["rain_select"] = "none"
                         st.session_state["rain_preset_pending"] = "none"
                         st.session_state["vehicle_select"] = "scooter"
+                        _sync_route_field("ui_veh_segmented")
+                        _sync_route_field("ui_rain_segmented")
                         current_vehicle_enum = SCENARIO_1_DRY_WEATHER.vehicle_type
                         preset_tide_level = SCENARIO_1_DRY_WEATHER.tide_hon_dau_m
                         preset_dep_time = SCENARIO_1_DRY_WEATHER.departure_time
@@ -661,6 +692,8 @@ def _render_page_map(
                         st.session_state["rain_select"] = "heavy"
                         st.session_state["rain_preset_pending"] = "heavy"
                         st.session_state["vehicle_select"] = "scooter"
+                        _sync_route_field("ui_veh_segmented")
+                        _sync_route_field("ui_rain_segmented")
                         current_vehicle_enum = SCENARIO_2_HEAVY_RAIN.vehicle_type
                         preset_tide_level = SCENARIO_2_HEAVY_RAIN.tide_hon_dau_m
                         preset_dep_time = SCENARIO_2_HEAVY_RAIN.departure_time
@@ -672,6 +705,8 @@ def _render_page_map(
                         st.session_state["rain_select"] = "heavy"
                         st.session_state["rain_preset_pending"] = "heavy"
                         st.session_state["vehicle_select"] = "scooter"
+                        _sync_route_field("ui_veh_segmented")
+                        _sync_route_field("ui_rain_segmented")
                         current_vehicle_enum = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.vehicle_type
                         preset_tide_level = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.tide_hon_dau_m
                         preset_dep_time = SCENARIO_3_HEAVY_RAIN_HIGH_TIDE.departure_time
@@ -688,22 +723,22 @@ def _render_page_map(
                 with d_col1:
                     if st.button("🟢 Đặt Điểm đi", width="stretch", key="btn_dir_set_orig"):
                         st.session_state["origin_input"] = clean_picked
-                        st.session_state.pop("ui_origin_field", None)
+                        _sync_route_field("ui_origin_field")
                         st.session_state["ui_directory_just_used"] = True
                         st.session_state["ui_directory_notice"] = f"Đã đặt Điểm đi: {clean_picked}"
                         st.rerun()
                 with d_col2:
                     if st.button("🔴 Đặt Điểm đến", width="stretch", key="btn_dir_set_dest"):
                         st.session_state["dest_input"] = clean_picked
-                        st.session_state.pop("ui_dest_field", None)
+                        _sync_route_field("ui_dest_field")
                         st.session_state["ui_directory_just_used"] = True
                         st.session_state["ui_directory_notice"] = f"Đã đặt Điểm đến: {clean_picked}"
                         st.rerun()
 
             if search_clicked or preset_triggered:
                 if preset_triggered:
-                    st.session_state.pop("ui_origin_field", None)
-                    st.session_state.pop("ui_dest_field", None)
+                    _sync_route_field("ui_origin_field")
+                    _sync_route_field("ui_dest_field")
                 cta_status_slot.markdown(
                     """
                     <div class="btn-primary" style="width:100%; min-height:40px; opacity:0.92;">
@@ -753,6 +788,17 @@ def _render_page_map(
                 short_water_cm=short_water_cm,
                 safe_water_cm=safe_water_cm,
             )
+            if active_computation is not None and trace is not None:
+                intent_for_info = getattr(trace, "intent", None)
+                rain_for_info = getattr(intent_for_info, "rain_level", None)
+                render_flood_data_explainer(
+                    rain_key=getattr(rain_for_info, "value", None) or "medium",
+                    tide_level=getattr(intent_for_info, "tide_level", None),
+                    clearance_cm=current_vehicle_enum.safe_clearance_m * 100.0,
+                    short_water_cm=short_water_cm,
+                    safe_water_cm=safe_water_cm,
+                    departure_time=getattr(intent_for_info, "departure_time", None),
+                )
             if trace is not None and active_computation is None and getattr(trace, "final_response", None):
                 msg_txt = getattr(trace.final_response, "natural_language_answer", "")
                 if msg_txt:

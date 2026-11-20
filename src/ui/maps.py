@@ -151,7 +151,7 @@ def render_flood_depth_scale_bar() -> None:
     st.markdown(
         '<div class="map-floating-legend-wrap">'
         '<div class="map-floating-legend">'
-        '<span class="map-legend-title">📐 Độ sâu ngập:</span>'
+        '<span class="map-legend-title" title="Ước tính từ địa hình, mưa và triều; không phải số đo cảm biến">📐 Độ sâu ngập (ước tính):</span>'
         '<span class="badge-risk-safe">🟦 &lt;10cm An toàn</span>'
         '<span class="badge-risk-low">🟨 10–30cm Nhẹ</span>'
         '<span class="badge-risk-mid">🟧 30–100cm Cảnh báo</span>'
