@@ -397,13 +397,15 @@ class SpatialService:
     DEFAULT_SQLITE_PATH = "data/processed/flood_route.db"
     _SQLITE_STREET_CACHE: Dict[str, List[Tuple[str, Tuple[float, float]]]] = {}
     _SQLITE_EXACT_MAP: Dict[str, Dict[str, Tuple[float, float]]] = {}
+    _SQLITE_HOUSE_CACHE: Dict[str, Dict[str, List[Tuple[int, str, Tuple[float, float]]]]] = {}
+    _SQLITE_ROAD_POLYLINE_CACHE: Dict[str, Dict[str, List[Tuple[float, float]]]] = {}
     _NOMINATIM_CACHE: Dict[str, Optional[Tuple[float, float]]] = {}
 
     @classmethod
     def _get_sqlite_cache(
         cls, db_path: str
     ) -> Tuple[List[Tuple[str, Tuple[float, float]]], Dict[str, Tuple[float, float]]]:
-        """Nạp danh mục đường từ SQLite vào bộ nhớ đệm RAM 1 lần duy nhất (< 0.05ms cho các lần tra cứu sau)."""
+        """Nạp danh mục đường, số nhà & POI từ SQLite vào bộ nhớ đệm RAM 1 lần duy nhất (< 0.05ms cho các lần tra cứu sau)."""
         if db_path in cls._SQLITE_STREET_CACHE and db_path in cls._SQLITE_EXACT_MAP:
             return cls._SQLITE_STREET_CACHE[db_path], cls._SQLITE_EXACT_MAP[db_path]
 
@@ -412,6 +414,8 @@ class SpatialService:
 
         street_list: List[Tuple[str, Tuple[float, float]]] = []
         exact_map: Dict[str, Tuple[float, float]] = {}
+        house_map: Dict[str, List[Tuple[int, str, Tuple[float, float]]]] = {}
+        polyline_map: Dict[str, List[Tuple[float, float]]] = {}
         grouped_pts: Dict[str, List[Tuple[float, float]]] = {}
 
         try:
@@ -453,13 +457,132 @@ class SpatialService:
                     short_norm = _SHORT_ROAD_PREFIX_RE.sub("", road_norm).strip()
                     if short_norm and short_norm not in exact_map:
                         exact_map[short_norm] = rep_coords
+
+                    unique_poly = list(dict.fromkeys(coord_list))
+                    if len(unique_poly) >= 2:
+                        lat_span = max(c[0] for c in unique_poly) - min(c[0] for c in unique_poly)
+                        lon_span = max(c[1] for c in unique_poly) - min(c[1] for c in unique_poly)
+                        ordered_poly = (
+                            sorted(unique_poly, key=lambda c: (-c[0], c[1]))
+                            if lat_span >= lon_span
+                            else sorted(unique_poly, key=lambda c: (c[1], c[0]))
+                        )
+                        polyline_map[road_norm] = ordered_poly
+                        if short_norm and short_norm not in polyline_map:
+                            polyline_map[short_norm] = ordered_poly
+
+                has_places = cursor.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='places'"
+                ).fetchone()
+                if has_places:
+                    cursor.execute(
+                        "SELECT norm_name, house_number, norm_street, lat, lon, category, source FROM places "
+                        "WHERE lat IS NOT NULL AND lon IS NOT NULL"
+                    )
+                    house_buckets: Dict[str, Dict[int, Tuple[str, Tuple[float, float], Tuple[int, int]]]] = {}
+                    for norm_name, house_num_val, norm_street_val, p_lat, p_lon, p_cat, p_src in cursor.fetchall():
+                        coords = (float(p_lat), float(p_lon))
+                        n_name = str(norm_name or "").strip()
+                        h_raw = str(house_num_val or "").strip().lower()
+                        s_raw = str(norm_street_val or "").strip()
+                        src_s = str(p_src or "")
+                        if (
+                            n_name
+                            and n_name not in exact_map
+                            and n_name not in POI_COORDINATES
+                            and not (src_s == "osm_linear_interpolated" and h_raw)
+                        ):
+                            exact_map[n_name] = coords
+                        if h_raw and s_raw:
+                            m_h = re.match(r"^(\d+)", h_raw)
+                            if m_h:
+                                h_int = int(m_h.group(1))
+                                s_core = _SHORT_ROAD_PREFIX_RE.sub("", s_raw).strip()
+                                rank = (
+                                    2 if src_s == "osm_verified_address" else (1 if src_s == "osm_curated_poi" else 0),
+                                    1 if str(p_cat or "") == "house_number" else 0,
+                                )
+                                for key in (s_raw, s_core):
+                                    if key:
+                                        bucket = house_buckets.setdefault(key, {})
+                                        prev = bucket.get(h_int)
+                                        if prev is None or rank > prev[2]:
+                                            bucket[h_int] = (h_raw, coords, rank)
+                    for key, bucket in house_buckets.items():
+                        house_map[key] = sorted(
+                            ((num, raw_h, coords) for num, (raw_h, coords, _) in bucket.items()),
+                            key=lambda item: item[0],
+                        )
         except Exception:
             return [], {}
 
         street_list.sort(key=lambda item: len(item[0]), reverse=True)
         cls._SQLITE_STREET_CACHE[db_path] = street_list
         cls._SQLITE_EXACT_MAP[db_path] = exact_map
+        cls._SQLITE_HOUSE_CACHE[db_path] = house_map
+        cls._SQLITE_ROAD_POLYLINE_CACHE[db_path] = polyline_map
         return street_list, exact_map
+
+    @classmethod
+    def _interpolate_house_on_street(
+        cls,
+        house_num: str,
+        street_norm: str,
+        db_path: Optional[str] = None,
+    ) -> Optional[Tuple[float, float]]:
+        """Nội suy tuyến tính tọa độ (lat, lon) cho bất kỳ số nhà nào dựa trên bảng `places` hoặc trục đường."""
+        target_db = db_path or cls.DEFAULT_SQLITE_PATH
+        cls._get_sqlite_cache(target_db)
+        house_map = cls._SQLITE_HOUSE_CACHE.get(target_db, {})
+        polyline_map = cls._SQLITE_ROAD_POLYLINE_CACHE.get(target_db, {})
+
+        clean_h = (house_num or "").strip().lower()
+        clean_s = (street_norm or "").strip()
+        if not clean_h or not clean_s:
+            return None
+        st_core = _SHORT_ROAD_PREFIX_RE.sub("", clean_s).strip() or clean_s
+
+        pts = house_map.get(st_core) or house_map.get(clean_s)
+        if not pts and len(st_core) >= 4:
+            for k, v in house_map.items():
+                if st_core in k or (len(k) >= 4 and k in st_core):
+                    pts = v
+                    break
+
+        m_target = re.match(r"^(\d+)", clean_h)
+        target_num = int(m_target.group(1)) if m_target else None
+
+        if pts:
+            for _, raw_h, coords in pts:
+                if raw_h == clean_h:
+                    return coords
+            if target_num is not None:
+                if len(pts) == 1 or target_num <= pts[0][0]:
+                    return pts[0][2]
+                if target_num >= pts[-1][0]:
+                    return pts[-1][2]
+                for (n_low, _, c_low), (n_high, _, c_high) in zip(pts[:-1], pts[1:]):
+                    if n_low <= target_num <= n_high:
+                        if n_high == n_low:
+                            return c_low
+                        t = float(target_num - n_low) / float(n_high - n_low)
+                        return (
+                            round(c_low[0] + t * (c_high[0] - c_low[0]), 6),
+                            round(c_low[1] + t * (c_high[1] - c_low[1]), 6),
+                        )
+
+        poly = polyline_map.get(st_core) or polyline_map.get(clean_s)
+        if poly and len(poly) >= 2 and target_num is not None:
+            frac = min(0.96, max(0.04, float(target_num) / 600.0))
+            pos = frac * (len(poly) - 1)
+            idx = min(len(poly) - 2, int(pos))
+            local_t = pos - idx
+            p0, p1 = poly[idx], poly[idx + 1]
+            return (
+                round(p0[0] + local_t * (p1[0] - p0[0]), 6),
+                round(p0[1] + local_t * (p1[1] - p0[1]), 6),
+            )
+        return None
 
     @classmethod
     def geocode(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
@@ -580,6 +703,11 @@ class SpatialService:
             ):
                 if alley_cand in exact_road_map:
                     return exact_road_map[alley_cand]
+
+            # Nếu không phải con hẻm trùng tên -> tra cứu & nội suy tuyến tính số nhà dọc trục đường (places / polyline)
+            house_coords = cls._interpolate_house_on_street(house_num, cleaned_norm)
+            if house_coords is not None:
+                return house_coords
 
         # Bước 1b (Exact POI Match trên chuỗi đã làm sạch khi không trùng tên đường SQLite)
         if admin_stripped not in exact_road_map:

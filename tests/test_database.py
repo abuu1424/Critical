@@ -1218,9 +1218,37 @@ def test_osm_places_ingestor_fts5_and_linear_house_interpolation(tmp_path, monke
     assert any("Trần Xuân Soạn" in hit["street_name"] for hit in fts_hits)
 
     p15 = db_mgr.lookup_place_by_house_and_street("15", "Trần Xuân Soạn")
+    p350 = db_mgr.lookup_place_by_house_and_street("350", "Trần Xuân Soạn")
     p800 = db_mgr.lookup_place_by_house_and_street("800", "Trần Xuân Soạn")
-    assert p15 is not None and p800 is not None
+    assert p15 is not None and p350 is not None and p800 is not None
     assert _haversine_m(p15["lat"], p15["lon"], p800["lat"], p800["lon"]) > 300.0
+    assert (p15["lat"], p15["lon"]) != (p350["lat"], p350["lon"]) != (p800["lat"], p800["lon"])
+
+    from src.deterministic.spatial_utils import SpatialService
+    from src.ui.address_autocomplete import AddressAutocompleteService
+
+    monkeypatch.setattr(SpatialService, "DEFAULT_SQLITE_PATH", str(db_path))
+    monkeypatch.setattr(SpatialService, "_SQLITE_STREET_CACHE", {})
+    monkeypatch.setattr(SpatialService, "_SQLITE_EXACT_MAP", {})
+    monkeypatch.setattr(SpatialService, "_SQLITE_HOUSE_CACHE", {})
+    monkeypatch.setattr(SpatialService, "_SQLITE_ROAD_POLYLINE_CACHE", {})
+
+    c15 = SpatialService.geocode_offline("15 Trần Xuân Soạn")
+    c350 = SpatialService.geocode_offline("350 Trần Xuân Soạn")
+    c800 = SpatialService.geocode_offline("800 Trần Xuân Soạn")
+    c15_ui = SpatialService.geocode_offline("15 Đường Trần Xuân Soạn, Quận 7")
+    c800_ui = SpatialService.geocode_offline("800 Đường Trần Xuân Soạn, Quận 7")
+    assert c15 == c15_ui and c800 == c800_ui
+    assert c15 is not None and c350 is not None and c800 is not None
+    assert c15 != c350 and c350 != c800 and c15 != c800
+    assert SpatialService.haversine_distance_m(c15, c800) > 2000.0
+    assert SpatialService.geocode_offline("469 Nguyễn Hữu Thọ") == (10.740447, 106.700887)
+    assert SpatialService.geocode_offline("19 Nguyễn Hữu Thọ") == (10.733051, 106.699864)
+
+    ac = AddressAutocompleteService(db_path=str(db_path))
+    sug_15 = ac.suggest("15 Trần Xuân Soạn", limit=2)[0]
+    sug_800 = ac.suggest("800 Trần Xuân Soạn", limit=2)[0]
+    assert SpatialService.haversine_distance_m((sug_15.lat, sug_15.lon), (sug_800.lat, sug_800.lon)) > 2000.0
 
     assert infer_south_saigon_district(10.742, 106.670) == "Quận 8"
     assert infer_south_saigon_district(10.690, 106.730) == "Huyện Nhà Bè"

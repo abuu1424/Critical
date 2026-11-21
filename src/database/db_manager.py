@@ -1851,7 +1851,13 @@ class DatabaseManager:
                     """
                     SELECT * FROM places
                     WHERE LOWER(house_number) = ? AND norm_street LIKE ?
-                    ORDER BY CASE category WHEN 'house_number' THEN 0 ELSE 1 END
+                    ORDER BY
+                        CASE source
+                            WHEN 'osm_verified_address' THEN 0
+                            WHEN 'osm_curated_poi' THEN 1
+                            ELSE 2
+                        END,
+                        CASE category WHEN 'house_number' THEN 0 ELSE 1 END
                     LIMIT 1
                     """,
                     (clean_house, f"%{norm_street}%"),
@@ -1859,7 +1865,7 @@ class DatabaseManager:
                 if row:
                     return dict(row)
 
-            # Fallback sang ban ghi co so nha gan nhat theo khoang so hoc
+            # Nội suy tuyến tính giữa 2 mốc số nhà kẹp hai bên (nếu có >= 2 mốc) để mọi số nhà tách tọa độ mượt
             m_target = re.match(r"^(\d+)", clean_house)
             if m_target:
                 target_num = int(m_target.group(1))
@@ -1870,18 +1876,48 @@ class DatabaseManager:
                     """,
                     (f"%{norm_street}%",),
                 ).fetchall()
-                best_row = None
-                best_diff = 10**9
+                milestones_by_num: Dict[int, Tuple[Tuple[int, int], Dict[str, Any]]] = {}
                 for r in candidates:
-                    m_cand = re.match(r"^(\d+)", str(r["house_number"]))
+                    m_cand = re.match(r"^(\d+)", str(r["house_number"]).strip())
                     if not m_cand:
                         continue
-                    diff = abs(int(m_cand.group(1)) - target_num)
-                    if diff < best_diff:
-                        best_diff = diff
-                        best_row = dict(r)
-                if best_row is not None:
-                    return best_row
+                    num_val = int(m_cand.group(1))
+                    row_dict = dict(r)
+                    src = str(row_dict.get("source") or "")
+                    rank = (
+                        2 if src == "osm_verified_address" else (1 if src == "osm_curated_poi" else 0),
+                        1 if str(row_dict.get("category") or "") == "house_number" else 0,
+                    )
+                    existing = milestones_by_num.get(num_val)
+                    if existing is None or rank > existing[0]:
+                        milestones_by_num[num_val] = (rank, row_dict)
+
+                if not milestones_by_num:
+                    return None
+
+                milestones = sorted(((k, v[1]) for k, v in milestones_by_num.items()), key=lambda item: item[0])
+                if len(milestones) == 1 or target_num <= milestones[0][0]:
+                    return milestones[0][1]
+                if target_num >= milestones[-1][0]:
+                    return milestones[-1][1]
+
+                for (n_low, r_low), (n_high, r_high) in zip(milestones[:-1], milestones[1:]):
+                    if n_low <= target_num <= n_high:
+                        if n_high == n_low:
+                            return r_low
+                        t = float(target_num - n_low) / float(n_high - n_low)
+                        interp_lat = float(r_low["lat"]) + t * (float(r_high["lat"]) - float(r_low["lat"]))
+                        interp_lon = float(r_low["lon"]) + t * (float(r_high["lon"]) - float(r_low["lon"]))
+                        street_disp = r_low.get("street_name") or street_name
+                        clean_h_disp = house_number.strip()
+                        return {
+                            **r_low,
+                            "name": f"{clean_h_disp} {street_disp}",
+                            "house_number": clean_h_disp,
+                            "lat": round(interp_lat, 6),
+                            "lon": round(interp_lon, 6),
+                            "source": "osm_linear_interpolated",
+                        }
             return None
         finally:
             conn.close()

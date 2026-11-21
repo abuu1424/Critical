@@ -381,6 +381,92 @@ def render_chat_history(
                 f'{_render_route_details(msg.details)}</details>'
                 if msg.details else ""
             )
+
+            flood_cards_html = ""
+            records = getattr(msg, "flood_records", None) or []
+            if records:
+                card_rows = []
+                for rec in records[:4]:
+                    road_lbl = html.escape(str(rec.get("road_name", "")))
+                    dist_lbl = html.escape(str(rec.get("district", "")))
+                    seg_lbl = html.escape(str(rec.get("segment_desc", "")))
+                    cause_lbl = html.escape(str(rec.get("cause_label") or rec.get("cause_type", "")))
+                    typ_cm = rec.get("typical_depth_cm", 0)
+                    max_cm = rec.get("max_depth_cm", 0)
+                    win_lbl = html.escape(str(rec.get("active_time_window", "")))
+                    src_lbl = html.escape(str(rec.get("source_name", "")))
+                    period_lbl = html.escape(str(rec.get("recorded_period", "2022-2026")))
+                    card_rows.append(
+                        '<div style="border:1px solid rgba(148,163,184,0.35); border-radius:10px; '
+                        'padding:8px 10px; margin-top:6px; background:rgba(248,250,252,0.85);">'
+                        f'<div style="font-weight:700; font-size:13px; color:#0F172A;">📍 {road_lbl} ({dist_lbl})</div>'
+                        f'<div style="font-size:12px; color:#334155; margin-top:2px;">{seg_lbl}</div>'
+                        f'<div style="font-size:12px; color:#1E293B; margin-top:4px;">'
+                        f'🌊 Ngập TB: <b>{float(typ_cm):.0f} cm</b> (Cực đại <b>{float(max_cm):.0f} cm</b>) • '
+                        f'⚡ Nguyên nhân: <b>{cause_lbl}</b></div>'
+                        f'<div style="font-size:11.5px; color:#475569; margin-top:2px;">🕒 {win_lbl}</div>'
+                        f'<div style="font-size:11px; color:#64748B; margin-top:2px;">📚 Nguồn: {src_lbl} ({period_lbl})</div>'
+                        '</div>'
+                    )
+                flood_cards_html = (
+                    '<div style="margin-top:8px;">'
+                    '<div style="font-size:12.5px; font-weight:700; color:#0F172A;">📊 Hồ sơ điểm ngập lịch sử</div>'
+                    f'{"".join(card_rows)}'
+                    '</div>'
+                )
+
+            media_html = ""
+            media_items = getattr(msg, "media_items", None) or []
+            if media_items:
+                media_cards = []
+                for item in media_items[:3]:
+                    data_uri = str(item.get("data_uri", ""))
+                    if not data_uri.startswith("data:image/"):
+                        continue
+                    title_lbl = html.escape(str(item.get("title", "Tư liệu điểm ngập")))
+                    cap_lbl = html.escape(str(item.get("caption", "")))
+                    src_lbl = html.escape(str(item.get("source", "")))
+                    per_lbl = html.escape(str(item.get("recorded_period", "")))
+                    media_cards.append(
+                        '<div style="margin-top:8px; border:1px solid rgba(56,189,248,0.35); '
+                        'border-radius:10px; overflow:hidden; background:#0F172A;">'
+                        f'<img src="{html.escape(data_uri, quote=True)}" alt="{title_lbl}" '
+                        'style="width:100%; height:auto; display:block;" />'
+                        f'<div style="padding:6px 10px; font-size:11.5px; color:#E2E8F0;">'
+                        f'<b>{title_lbl}</b><br>{cap_lbl}'
+                        f'<div style="color:#94A3B8; margin-top:2px;">Nguồn: {src_lbl} ({per_lbl})</div>'
+                        '</div>'
+                        '</div>'
+                    )
+                if media_cards:
+                    media_html = f'<div style="margin-top:8px;">{"".join(media_cards)}</div>'
+
+            analysis_html = ""
+            ai_analysis = getattr(msg, "ai_analysis", None)
+            if ai_analysis:
+                safe_analysis = html.escape(str(ai_analysis)).replace("\n", "<br>")
+                while "**" in safe_analysis:
+                    safe_analysis = safe_analysis.replace("**", "<b>", 1).replace("**", "</b>", 1)
+                analysis_html = (
+                    '<div style="margin-top:8px; padding:8px 10px; border-radius:10px; '
+                    'background:rgba(15,23,42,0.04); border:1px solid rgba(148,163,184,0.3); '
+                    'font-size:12.5px; color:#1E293B;">'
+                    '<div style="font-weight:700; color:#0F172A; margin-bottom:4px;">'
+                    '🧠 Phân tích lộ trình &amp; Rủi ro từ Agent</div>'
+                    f'<div>{safe_analysis}</div>'
+                    '</div>'
+                )
+
+            clarify_html = ""
+            clarify_q = getattr(msg, "clarification_question", None)
+            if clarify_q:
+                clarify_html = (
+                    '<div style="margin-top:8px; padding:8px 10px; border-left:3px solid #2563EB; '
+                    'background:rgba(37,99,235,0.08); border-radius:0 8px 8px 0; font-size:12.5px; color:#1E293B;">'
+                    f'💡 <b>Agent gợi ý hỏi thêm:</b> {html.escape(str(clarify_q))}'
+                    '</div>'
+                )
+
             bubbles_html.append(
                 f'<div class="chat-row assistant">'
                 f'<div class="chat-bubble assistant">'
@@ -388,7 +474,11 @@ def render_chat_history(
                 f'<span>🤖 FloodAware AI</span><span>{msg.timestamp}</span>'
                 f"</div>"
                 f"{answer_html}"
+                f"{analysis_html}"
                 f"{details_html}"
+                f"{flood_cards_html}"
+                f"{media_html}"
+                f"{clarify_html}"
                 f"</div>"
                 f"</div>"
             )
