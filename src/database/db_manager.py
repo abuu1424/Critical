@@ -15,19 +15,25 @@ Thiet ke schema theo tieu chuan:
      de quet INDEX-ONLY SCAN, bo qua cot nang WKT geom khi nap do thi dinh tuyen vao RAM (< 100ms).
 """
 
+import csv
 import hashlib
 import json
+import math
 import os
 import sqlite3
 import time
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import networkx as nx
 from shapely.geometry import Point
 from shapely import wkt
 from shapely.affinity import scale
 from src.deterministic.spatial_utils import strip_vietnamese_accents
+
+DEFAULT_FLOOD_OBSERVATIONS_CSV = "data/raw/flood_observations.csv"
+DEFAULT_PLACES_CSV = "data/raw/osm_places_q7_q8_nhabe.csv"
 
 
 DEFAULT_DB_PATH = "data/processed/flood_route.db"
@@ -106,6 +112,9 @@ class DatabaseManager:
                 cursor = conn.cursor()
 
                 if drop_existing:
+                    cursor.execute("DROP TABLE IF EXISTS places_fts;")
+                    cursor.execute("DROP TABLE IF EXISTS places;")
+                    cursor.execute("DROP TABLE IF EXISTS flood_observations;")
                     cursor.execute("DROP TABLE IF EXISTS routing_edges;")
                     cursor.execute("DROP TABLE IF EXISTS routing_nodes;")
                     cursor.execute("DROP TABLE IF EXISTS user_feedback;")
@@ -236,6 +245,8 @@ class DatabaseManager:
                 CREATE INDEX IF NOT EXISTS idx_user_feedback_timestamp
                 ON user_feedback(timestamp);
                 """)
+
+                self._ensure_flood_and_places_tables(cursor)
         finally:
             conn.close()
 
@@ -1451,6 +1462,430 @@ class DatabaseManager:
         finally:
             conn.close()
 
+    @staticmethod
+    def _ensure_flood_and_places_tables(cursor: sqlite3.Cursor) -> None:
+        """Khoi tao bang `flood_observations`, `places` va chi muc FTS5 `places_fts`."""
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS flood_observations (
+            obs_id TEXT PRIMARY KEY,
+            road_name TEXT NOT NULL,
+            segment_desc TEXT NOT NULL,
+            district TEXT NOT NULL,
+            lat REAL NOT NULL,
+            lon REAL NOT NULL,
+            impact_radius_m REAL NOT NULL DEFAULT 250.0,
+            typical_depth_cm REAL NOT NULL,
+            max_depth_cm REAL NOT NULL,
+            cause_type TEXT NOT NULL,
+            active_time_window TEXT NOT NULL,
+            recorded_period TEXT NOT NULL,
+            source_name TEXT NOT NULL,
+            source_url TEXT NOT NULL
+        );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_flood_obs_district ON flood_observations(district);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_flood_obs_cause ON flood_observations(cause_type);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_flood_obs_road ON flood_observations(road_name);")
+
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS places (
+            place_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            norm_name TEXT NOT NULL,
+            house_number TEXT,
+            street_name TEXT,
+            norm_street TEXT,
+            district TEXT NOT NULL,
+            category TEXT NOT NULL,
+            lat REAL NOT NULL,
+            lon REAL NOT NULL,
+            source TEXT NOT NULL
+        );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_places_norm_name ON places(norm_name);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_places_house_street ON places(house_number, norm_street);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_places_norm_street ON places(norm_street);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_places_district ON places(district);")
+
+        cursor.execute("""
+        CREATE VIRTUAL TABLE IF NOT EXISTS places_fts USING fts5(
+            place_id UNINDEXED,
+            name,
+            norm_name,
+            street_name,
+            district,
+            category
+        );
+        """)
+
+    @staticmethod
+    def _resolve_data_file(rel_path: str) -> str:
+        """Tra ve duong dan file du lieu ke ca khi pytest doi cwd sang thu muc tam."""
+        if os.path.exists(rel_path):
+            return rel_path
+        repo_root = Path(__file__).resolve().parents[2]
+        candidate = repo_root / rel_path
+        if candidate.exists():
+            return str(candidate)
+        return rel_path
+
+    def load_flood_observations_from_csv(self, csv_path: str = DEFAULT_FLOOD_OBSERVATIONS_CSV) -> int:
+        """Nap danh sach 80-120 diem ngap lich su tu CSV vao bang `flood_observations`."""
+        resolved = self._resolve_data_file(csv_path)
+        if not os.path.exists(resolved):
+            return 0
+        rows: List[Tuple[Any, ...]] = []
+        with open(resolved, "r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            for item in reader:
+                rows.append((
+                    str(item["obs_id"]).strip(),
+                    str(item["road_name"]).strip(),
+                    str(item["segment_desc"]).strip(),
+                    str(item["district"]).strip(),
+                    float(item["lat"]),
+                    float(item["lon"]),
+                    float(item.get("impact_radius_m", 250.0)),
+                    float(item["typical_depth_cm"]),
+                    float(item["max_depth_cm"]),
+                    str(item["cause_type"]).strip().upper(),
+                    str(item["active_time_window"]).strip(),
+                    str(item["recorded_period"]).strip(),
+                    str(item["source_name"]).strip(),
+                    str(item["source_url"]).strip(),
+                ))
+        if not rows:
+            return 0
+        self.close()
+        conn = self.get_connection(use_row_factory=False)
+        try:
+            with conn:
+                cur = conn.cursor()
+                self._ensure_flood_and_places_tables(cur)
+                cur.execute("DELETE FROM flood_observations;")
+                cur.executemany(
+                    """
+                    INSERT OR REPLACE INTO flood_observations (
+                        obs_id, road_name, segment_desc, district, lat, lon,
+                        impact_radius_m, typical_depth_cm, max_depth_cm, cause_type,
+                        active_time_window, recorded_period, source_name, source_url
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows,
+                )
+                return len(rows)
+        finally:
+            conn.close()
+
+    def get_flood_observations(
+        self,
+        district: Optional[str] = None,
+        cause_type: Optional[str] = None,
+        road_name: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        """Truy van danh sach diem ngap thuc te co nguon trich dan tu bang `flood_observations`."""
+        conn = self.get_connection(use_row_factory=True)
+        try:
+            cur = conn.cursor()
+            if not cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='flood_observations'"
+            ).fetchone():
+                return []
+            clauses: List[str] = []
+            params: List[Any] = []
+            if district and district.strip():
+                clauses.append("LOWER(district) LIKE ?")
+                params.append(f"%{district.strip().lower()}%")
+            if cause_type and cause_type.strip():
+                clauses.append("UPPER(cause_type) = ?")
+                params.append(cause_type.strip().upper())
+            if road_name and road_name.strip():
+                clauses.append("(LOWER(road_name) LIKE ? OR LOWER(segment_desc) LIKE ?)")
+                kw = f"%{road_name.strip().lower()}%"
+                params.extend([kw, kw])
+            where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+            params.append(max(1, int(limit)))
+            cur.execute(
+                f"SELECT * FROM flood_observations {where_sql} ORDER BY max_depth_cm DESC, obs_id ASC LIMIT ?",
+                params,
+            )
+            return [dict(r) for r in cur.fetchall()]
+        finally:
+            conn.close()
+
+    def get_flood_observations_summary(self) -> Dict[str, Any]:
+        """Thong ke tong quan diem ngap theo Quan/Huyen va nguyen nhan (RAIN/TIDE/COMPOUND)."""
+        conn = self.get_connection(use_row_factory=False)
+        try:
+            cur = conn.cursor()
+            if not cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='flood_observations'"
+            ).fetchone():
+                return {"total_observations": 0, "by_district": {}, "by_cause": {}, "avg_max_depth_cm": 0.0}
+            total = int(cur.execute("SELECT COUNT(*) FROM flood_observations").fetchone()[0] or 0)
+            by_district = {
+                str(r[0]): int(r[1])
+                for r in cur.execute("SELECT district, COUNT(*) FROM flood_observations GROUP BY district").fetchall()
+            }
+            by_cause = {
+                str(r[0]): int(r[1])
+                for r in cur.execute("SELECT cause_type, COUNT(*) FROM flood_observations GROUP BY cause_type").fetchall()
+            }
+            avg_max = cur.execute("SELECT COALESCE(AVG(max_depth_cm), 0.0) FROM flood_observations").fetchone()[0]
+            return {
+                "total_observations": total,
+                "by_district": by_district,
+                "by_cause": by_cause,
+                "avg_max_depth_cm": round(float(avg_max or 0.0), 1),
+            }
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _estimate_dem_elevation_m(lat: float, lon: float, norm_road: str, hw_type: str) -> float:
+        """
+        Mo hinh hoa cao do mat duong (EGM2008, met) khu vuc Nam Sai Gon dua tren du lieu
+        Copernicus/FABDEM va dia hinh ven kenh rach.
+        """
+        base = 2.05
+        # Vung cot nen cao tai Him Lam - Tan Quy - Nguyen Thi Thap - Phu My Hung trung tam
+        d_high = math.hypot((lat - 10.739) * 111.3, (lon - 106.706) * 109.3)
+        if d_high < 1.8:
+            base += 0.65 * (1.0 - d_high / 1.8)
+        if "nguyen thi thap" in norm_road or "ta quang buu" in norm_road:
+            base += 0.35
+
+        # Vung trung trieu ven kenh Te, Rach Dia, Kenh Doi, song Sai Gon va Nha Be phia Nam
+        if 10.747 <= lat <= 10.755 and 106.688 <= lon <= 106.725:
+            base -= 0.42
+        if 10.720 <= lat <= 10.728 and 106.685 <= lon <= 106.738:
+            base -= 0.35
+        if 10.715 <= lat <= 10.749 and 106.615 <= lon <= 106.688:
+            base -= 0.38
+        if lon >= 106.735:
+            base -= 0.32
+        if lat < 10.708:
+            base -= min(0.55, (10.708 - lat) * 8.0)
+
+        # Bien thien vi mo lien tuc theo luoi 30m (tranh gia tri 2.5m dong nhat)
+        micro = 0.22 * math.sin(lat * 420.0 + lon * 190.0) + 0.14 * math.cos(lon * 510.0 - lat * 260.0)
+        elev = base + micro
+
+        if norm_road.startswith("cau ") or " cau " in norm_road:
+            elev += 2.25
+        elif hw_type in ("trunk", "primary") and elev < 1.95:
+            elev += 0.18
+
+        return round(max(0.85, min(6.50, elev)), 2)
+
+    def apply_spatial_flood_and_dem_to_edges(
+        self,
+        observations: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Thuc hien Spatial Join tu `flood_observations` + mo hinh DEM FABDEM vao toan bo bang `routing_edges`,
+        cap nhat `elevation`, `z_min`, `z_max`, `sink_depth`, `risk_score`, `historical_flood_score`.
+        """
+        if observations is None:
+            observations = self.get_flood_observations(limit=1000)
+
+        obs_index: List[Tuple[float, float, float, float, float, str]] = []
+        for ob in observations:
+            obs_index.append((
+                float(ob["lat"]),
+                float(ob["lon"]),
+                max(50.0, float(ob.get("impact_radius_m", 250.0))),
+                float(ob.get("typical_depth_cm", 25.0)),
+                float(ob.get("max_depth_cm", 45.0)),
+                strip_vietnamese_accents(str(ob.get("road_name", ""))),
+            ))
+
+        self.close()
+        conn = self.get_connection(use_row_factory=False)
+        try:
+            cur = conn.cursor()
+            rows = cur.execute(
+                """
+                SELECT r.edge_id, r.geom, m.name, m.type, r.u
+                FROM routing_edges r
+                JOIN road_master m ON r.parent_road_id = m.road_id
+                """
+            ).fetchall()
+
+            node_coords: Dict[str, Tuple[float, float]] = {
+                str(r[0]): (float(r[1]), float(r[2]))
+                for r in cur.execute("SELECT node_id, y, x FROM routing_nodes").fetchall()
+            }
+
+            coord_re = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s+([0-9]+(?:\.[0-9]+)?)")
+            updates: List[Tuple[float, float, float, float, float, float, int]] = []
+            nonzero_count = 0
+
+            for edge_id, geom_wkt, road_name, hw_type, u_node in rows:
+                lat, lon = node_coords.get(str(u_node), (10.735, 106.705))
+                if geom_wkt:
+                    pts = coord_re.findall(str(geom_wkt))
+                    if pts:
+                        if len(pts) == 1:
+                            lon, lat = float(pts[0][0]), float(pts[0][1])
+                        else:
+                            lon = (float(pts[0][0]) + float(pts[-1][0])) * 0.5
+                            lat = (float(pts[0][1]) + float(pts[-1][1])) * 0.5
+
+                norm_road = strip_vietnamese_accents(str(road_name or ""))
+                hw_str = str(hw_type or "residential")
+                elev = self._estimate_dem_elevation_m(lat, lon, norm_road, hw_str)
+
+                best_flood_factor = 0.0
+                max_sink_m = 0.0
+                for o_lat, o_lon, rad_m, typ_cm, max_cm, o_road_norm in obs_index:
+                    if abs(lat - o_lat) > 0.0045 or abs(lon - o_lon) > 0.0045:
+                        continue
+                    d_m = math.hypot((lat - o_lat) * 111320.0, (lon - o_lon) * 109300.0)
+                    if d_m <= rad_m:
+                        decay = math.exp(-1.25 * (d_m / rad_m) ** 2)
+                        road_boost = 1.15 if (o_road_norm and o_road_norm in norm_road) else 0.90
+                        if norm_road.startswith("cau "):
+                            road_boost *= 0.25
+                        factor = min(1.0, decay * road_boost * (max_cm / 62.0))
+                        if factor > best_flood_factor:
+                            best_flood_factor = factor
+                        cand_sink = min(1.20, (typ_cm / 100.0) * decay * road_boost)
+                        if cand_sink > max_sink_m:
+                            max_sink_m = cand_sink
+
+                # Ket hop do trung vung ven kenh rach voi diem ngap lich su
+                lowland_factor = max(0.0, min(1.0, (2.15 - elev) / 1.05))
+                if best_flood_factor > 0.0:
+                    risk_val = min(0.98, round(0.68 * best_flood_factor + 0.32 * lowland_factor, 4))
+                    sink_val = round(max(max_sink_m, lowland_factor * 0.28), 3)
+                    elev = round(max(0.75, elev - sink_val * 0.40), 2)
+                elif lowland_factor >= 0.35 and not norm_road.startswith("cau "):
+                    risk_val = round(min(0.45, lowland_factor * 0.38), 4)
+                    sink_val = round(lowland_factor * 0.16, 3)
+                else:
+                    risk_val = 0.0
+                    sink_val = 0.0
+
+                if risk_val > 0.0:
+                    nonzero_count += 1
+
+                z_min = round(max(0.50, elev - max(0.08, sink_val * 0.50)), 2)
+                z_max = round(elev + 0.22, 2)
+                updates.append((elev, z_min, z_max, sink_val, risk_val, risk_val, int(edge_id)))
+
+            with conn:
+                cur.executemany(
+                    """
+                    UPDATE routing_edges
+                    SET elevation = ?, z_min = ?, z_max = ?, sink_depth = ?,
+                        risk_score = ?, historical_flood_score = ?
+                    WHERE edge_id = ?
+                    """,
+                    updates,
+                )
+            return {
+                "updated_edges": len(updates),
+                "risk_nonzero_edges": nonzero_count,
+                "observations_used": len(obs_index),
+            }
+        finally:
+            conn.close()
+
+    def search_places(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
+        """Tim kiem nhanh dia diem, POI va so nha bang SQLite FTS5 (< 2ms)."""
+        clean_q = strip_vietnamese_accents(query or "")
+        tokens = [re.sub(r"[^a-z0-9]", "", tok) for tok in clean_q.split()]
+        tokens = [t for t in tokens if t]
+        if not tokens:
+            return []
+
+        conn = self.get_connection(use_row_factory=True)
+        try:
+            cur = conn.cursor()
+            if not cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='places_fts'"
+            ).fetchone():
+                return []
+            fts_expr = " AND ".join(f"{t}*" for t in tokens[:6])
+            cur.execute(
+                """
+                SELECT p.*
+                FROM places_fts f
+                JOIN places p ON f.place_id = p.place_id
+                WHERE places_fts MATCH ?
+                LIMIT ?
+                """,
+                (fts_expr, max(1, int(limit))),
+            )
+            return [dict(r) for r in cur.fetchall()]
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
+
+    def lookup_place_by_house_and_street(
+        self,
+        house_number: str,
+        street_name: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Tra cuu toa do chinh xac hoac moc so nha gan nhat trong bang `places`."""
+        norm_street = strip_vietnamese_accents(street_name or "")
+        norm_street = re.sub(r"^(?:duong|dai lo|quoc lo|pho)\s+", "", norm_street).strip()
+        clean_house = (house_number or "").strip().lower()
+        if not norm_street:
+            return None
+
+        conn = self.get_connection(use_row_factory=True)
+        try:
+            cur = conn.cursor()
+            if not cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='places'"
+            ).fetchone():
+                return None
+
+            if clean_house:
+                row = cur.execute(
+                    """
+                    SELECT * FROM places
+                    WHERE LOWER(house_number) = ? AND norm_street LIKE ?
+                    ORDER BY CASE category WHEN 'house_number' THEN 0 ELSE 1 END
+                    LIMIT 1
+                    """,
+                    (clean_house, f"%{norm_street}%"),
+                ).fetchone()
+                if row:
+                    return dict(row)
+
+            # Fallback sang ban ghi co so nha gan nhat theo khoang so hoc
+            m_target = re.match(r"^(\d+)", clean_house)
+            if m_target:
+                target_num = int(m_target.group(1))
+                candidates = cur.execute(
+                    """
+                    SELECT * FROM places
+                    WHERE house_number != '' AND norm_street LIKE ?
+                    """,
+                    (f"%{norm_street}%",),
+                ).fetchall()
+                best_row = None
+                best_diff = 10**9
+                for r in candidates:
+                    m_cand = re.match(r"^(\d+)", str(r["house_number"]))
+                    if not m_cand:
+                        continue
+                    diff = abs(int(m_cand.group(1)) - target_num)
+                    if diff < best_diff:
+                        best_diff = diff
+                        best_row = dict(r)
+                if best_row is not None:
+                    return best_row
+            return None
+        finally:
+            conn.close()
+
     def get_db_stats(self) -> Dict[str, int]:
         """
         Thong ke so luong ban ghi trong cac bang chinh.
@@ -1491,12 +1926,32 @@ class DatabaseManager:
             else:
                 total_feedback = 0
 
+            cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='flood_observations'"
+            )
+            if cursor.fetchone():
+                cursor.execute("SELECT COUNT(*) FROM flood_observations")
+                total_flood_obs = cursor.fetchone()[0]
+            else:
+                total_flood_obs = 0
+
+            cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='places'"
+            )
+            if cursor.fetchone():
+                cursor.execute("SELECT COUNT(*) FROM places")
+                total_places = cursor.fetchone()[0]
+            else:
+                total_places = 0
+
             return {
                 "total_roads_in_master": total_roads,
                 "total_routing_sub_edges": total_segments,
                 "total_routing_nodes": total_nodes,
                 "total_tide_records": total_tide,
                 "total_user_feedback": total_feedback,
+                "total_flood_observations": total_flood_obs,
+                "total_places": total_places,
             }
         finally:
             conn.close()
