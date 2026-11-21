@@ -44,6 +44,7 @@ if __name__ == "__main__":
 import streamlit as st
 
 from src.ai.conversation_context import ChatContext, ChatKind, PendingTask, understand_chat_turn
+from src.ai.question_bank import get_question_categories
 from src.database.demo_scenarios import (
     SCENARIO_1_DRY_WEATHER,
     SCENARIO_2_HEAVY_RAIN,
@@ -152,6 +153,12 @@ def _init_session_state() -> None:
                 content="Xin chào! Mình giúp tìm đường, xem mưa và báo ngập.",
                 timestamp=now_vn().strftime("%H:%M"),
                 branch_code="WELCOME",
+                follow_up_prompts=[
+                    "Từ Cầu Kênh Tẻ đến ĐH RMIT đi xe tay ga, đường nào ít ngập?",
+                    "Đường Huỳnh Tấn Phát ngập thế nào? Cho xem dữ liệu và hình ảnh lịch sử",
+                    "Web FloodAware có những tab nào và xem bản đồ 3D ở đâu?",
+                    "Hôm nay cộng đồng đã báo ngập những tuyến đường nào?",
+                ],
             )
         ]
     if "chat_context" not in st.session_state:
@@ -344,6 +351,10 @@ def _handle_user_chat_submit(
             model_choice=active_model,
             groq_api_key=groq_k,
         )
+        recent_hist = [
+            {"role": m.role, "content": m.content}
+            for m in st.session_state.get("chat_messages", [])[-7:-1]
+        ]
         assistant_msg, new_trace = process_user_chat_turn(
             raw_query=cleaned,
             orchestrator=orchestrator,
@@ -351,9 +362,15 @@ def _handle_user_chat_submit(
             model_choice=active_model,
             groq_api_key=groq_k,
             understanding=understood,
+            prior_trace=st.session_state.get("last_trace"),
+            recent_history=recent_hist,
         )
     st.session_state["chat_context"] = understood.context
-    if understood.source == "rule_based_fallback" and understood.kind not in (ChatKind.HELP, ChatKind.SOCIAL):
+    if (
+        understood.source == "rule_based_fallback"
+        and understood.kind not in (ChatKind.HELP, ChatKind.SOCIAL)
+        and assistant_msg.branch_code not in ("FLOOD_HISTORY", "ROUTE_EXPLANATION", "TIDE_ADVISOR", "AGENT_TOOL")
+    ):
         assistant_msg.content += "\nĐang dùng chế độ dự phòng."
     st.session_state["chat_messages"].append(assistant_msg)
     if new_trace is not None:
@@ -505,6 +522,17 @@ def _render_map_ai_fab(orchestrator: FloodPipelineOrchestrator) -> None:
                         f"{text}</div>",
                         unsafe_allow_html=True,
                     )
+                    fab_followups = (getattr(last_answer, "follow_up_prompts", None) or [])[:2]
+                    if fab_followups:
+                        st.caption("Gợi ý hỏi tiếp:")
+                        for f_idx, f_prompt in enumerate(fab_followups):
+                            if st.button(f"💡 {f_prompt}", key=f"btn_fab_followup_{f_idx}", width="stretch"):
+                                _handle_user_chat_submit(
+                                    user_text=f_prompt,
+                                    orchestrator=orchestrator,
+                                    force_offline=False,
+                                )
+                                st.rerun()
 
 
 # =============================================================================
@@ -989,6 +1017,51 @@ def _render_page_ai_and_crowdsourcing(
                 show_typing_indicator=False,
             )
 
+            quick_chat_prompt: Optional[str] = None
+            last_assistant_msg = next(
+                (m for m in reversed(st.session_state.get("chat_messages", [])) if m.role == "assistant"),
+                None,
+            )
+            ui_actions = (getattr(last_assistant_msg, "ui_actions", None) or [])[:3] if last_assistant_msg else []
+            if ui_actions:
+                st.caption("⚡ Điều hướng & Thao tác nhanh trên Web:")
+                act_cols = st.columns(len(ui_actions), gap="small")
+                for a_idx, act in enumerate(ui_actions):
+                    with act_cols[a_idx]:
+                        if st.button(
+                            act["label"],
+                            key=f"btn_agent_ui_action_{len(st.session_state['chat_messages'])}_{a_idx}",
+                            width="stretch",
+                        ):
+                            act_type = act.get("action_type")
+                            target_page = act.get("page")
+                            if act_type == "open_map_mode" and act.get("map_mode"):
+                                st.session_state["active_map_mode"] = act["map_mode"]
+                                st.session_state.pop("ui_map_mode_radio", None)
+                            if act_type == "open_weather_area" and act.get("wx_area"):
+                                st.session_state["wx_area"] = act["wx_area"]
+                                st.session_state.pop("ui_wx_area", None)
+                            if act_type == "prefill_report" and act.get("report_road"):
+                                st.session_state["report_road_input"] = act["report_road"]
+                                st.session_state.pop("ui_report_road_field", None)
+                            if target_page and target_page != st.session_state.get("active_page"):
+                                st.session_state["page_pending"] = target_page
+                            st.rerun()
+
+            follow_ups = (getattr(last_assistant_msg, "follow_up_prompts", None) or [])[:4] if last_assistant_msg else []
+            if follow_ups:
+                st.caption("💡 Gợi ý hỏi tiếp từ Agent (1 chạm):")
+                fu_col1, fu_col2 = st.columns(2, gap="small")
+                for fu_idx, fu_text in enumerate(follow_ups):
+                    target_col = fu_col1 if fu_idx % 2 == 0 else fu_col2
+                    with target_col:
+                        if st.button(
+                            fu_text,
+                            key=f"btn_agent_followup_{len(st.session_state['chat_messages'])}_{fu_idx}",
+                            width="stretch",
+                        ):
+                            quick_chat_prompt = fu_text
+
             # Gợi ý nhanh đồng bộ kích thước, không lệch dòng
             qa1, qa2, qa3 = st.columns(3, vertical_alignment="center")
             quick_chat_topic: Optional[str] = None
@@ -1002,6 +1075,22 @@ def _render_page_ai_and_crowdsourcing(
                 if st.button("📍 Cách báo ngập", width="stretch"):
                     quick_chat_topic = "report"
 
+            with st.expander("📚 Ngân hàng 42 Câu hỏi Gợi ý Chi tiết (6 Chủ đề)", expanded=False):
+                categories = get_question_categories()
+                cat_names = list(categories.keys())
+                chosen_cat = st.selectbox(
+                    "Chọn nhóm câu hỏi:",
+                    options=cat_names,
+                    key="ui_question_bank_cat",
+                )
+                for q_idx, q_text in enumerate(categories.get(chosen_cat, [])):
+                    if st.button(
+                        f"💬 {q_text}",
+                        key=f"btn_qbank_{cat_names.index(chosen_cat)}_{q_idx}",
+                        width="stretch",
+                    ):
+                        quick_chat_prompt = q_text
+
             chat_text = st.chat_input("Hỏi thời tiết Quận 7/8/Nhà Bè, tìm đường hoặc báo ngập...")
 
         if quick_chat_topic:
@@ -1010,9 +1099,9 @@ def _render_page_ai_and_crowdsourcing(
 
         # Câu soạn từ nút "Hỏi AI" trên bản đồ → gửi ngay khi mở tab này.
         pending_prompt = st.session_state.pop("chat_pending_prompt", None)
-        if chat_text or pending_prompt:
+        if quick_chat_prompt or chat_text or pending_prompt:
             _handle_user_chat_submit(
-                user_text=chat_text or pending_prompt,
+                user_text=quick_chat_prompt or chat_text or pending_prompt,
                 orchestrator=orchestrator,
                 force_offline=False,
             )
