@@ -110,6 +110,8 @@ class ChatTurnResult:
     corrections: tuple[tuple[str, str], ...] = ()
     reason_code: Optional[str] = None
     provider: Optional[str] = None
+    follow_up_questions: tuple[str, ...] = ()
+    queried_flood_road: Optional[str] = None
 
 
 class SemanticConflict(ValueError):

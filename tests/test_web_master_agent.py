@@ -1,0 +1,228 @@
+"""Kiểm thử toàn diện FloodAware Web Master Agent (8 Web Tools, Kho tri thức Web & UI Actions)."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from src.ai.conversation_context import ChatContext, ChatKind, ChatTurnResult
+from src.ai.flood_agent import FloodAwareWebAgent
+from src.ai.web_knowledge import (
+    WEB_TABS_GUIDE,
+    get_provenance_summary,
+    match_weather_ward_area,
+    query_web_knowledge,
+)
+from src.ai.web_tools import WebMasterToolkit
+from src.database.db_manager import DatabaseManager
+from src.schemas.pipeline_schemas import RainLevel, RouteStatus, VehicleType
+from src.ui.chat_assistant import process_user_chat_turn
+from src.weather.forecast_service import CurrentWeather, DayPoint, Forecast, HourPoint, clear_cache
+
+
+def test_web_knowledge_covers_4_tabs_11_wards_algorithms_and_provenance() -> None:
+    """Kho tri thức Web cung cấp đủ 4 Tab, 4 chế độ bản đồ, 11 phường/xã 2025 và provenance."""
+    assert set(WEB_TABS_GUIDE.keys()) == {"PAGE_MAP", "PAGE_AI_REPORT", "PAGE_HYDROLOGY", "PAGE_WEATHER"}
+    assert set(WEB_TABS_GUIDE["PAGE_MAP"]["map_modes"].keys()) == {"2D", "3D", "ORS", "DEM3D"}
+
+    ward_tan_my = match_weather_ward_area("Dự báo thời tiết 24h tới ở Phường Tân Mỹ Quận 7 thế nào?")
+    assert ward_tan_my is not None and ward_tan_my.key == "tan_my"
+
+    ward_chanh_hung = match_weather_ward_area("Phường Chánh Hưng Quận 8 chiều nay có mưa không?")
+    assert ward_chanh_hung is not None and ward_chanh_hung.key == "chanh_hung"
+
+    ward_hiep_phuoc = match_weather_ward_area("Xã Hiệp Phước tuần tới mưa sao?")
+    assert ward_hiep_phuoc is not None and ward_hiep_phuoc.key == "hiep_phuoc"
+
+    prov = get_provenance_summary()
+    assert prov["status"] == "ok" and len(prov["datasets"]) >= 3
+
+    wk_all = query_web_knowledge("Web FloodAware có những tab nào và thuật toán ra sao?")
+    assert "tabs_and_modes" in wk_all
+    assert "algorithms_and_ct" in wk_all
+
+
+def test_tool_web_knowledge_and_stats_reads_temp_sqlite_db(tmp_path: Path) -> None:
+    """tool_web_knowledge_and_stats đọc thật get_db_stats() từ SQLite và provenance.json."""
+    db_file = tmp_path / "test_web_stats.db"
+    db = DatabaseManager(db_path=str(db_file))
+    db.init_db()
+
+    toolkit = WebMasterToolkit()
+    res = toolkit.tool_web_knowledge_and_stats(
+        "CSDL của hệ thống hiện có bao nhiêu tuyến đường và dữ liệu lấy từ đâu?",
+        db_manager=db,
+    )
+    assert "database_stats" in res
+    assert "total_roads_in_master" in res["database_stats"]
+    assert res["historical_hotspot_stats"]["total_points"] == 20
+    assert res["provenance"]["status"] == "ok"
+
+
+def test_tool_community_reports_reads_user_feedback_from_temp_sqlite(tmp_path: Path) -> None:
+    """tool_community_reports đọc thật bảng user_feedback trên SQLite và đính kèm quy tắc EWMA."""
+    db = DatabaseManager(db_path=str(tmp_path / "test_feedback.db"))
+    db.init_db()
+    conn = db.get_connection()
+    try:
+        conn.execute(
+            """
+            INSERT INTO user_feedback (edge_sub_id, reported_status, water_depth_cm, timestamp)
+            VALUES (?, ?, ?, ?)
+            """,
+            ("seg_htp_01", "deep", 48.0, "2026-11-21T18:45:00+07:00"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    toolkit = WebMasterToolkit()
+    res = toolkit.tool_community_reports("Hôm nay cộng đồng đã báo ngập những tuyến đường nào?", db_manager=db)
+    assert res["status"] == "live_db"
+    assert res["total_returned"] == 1
+    assert res["reports"][0]["road_or_segment"] == "seg_htp_01"
+    assert res["reports"][0]["water_depth_cm"] == pytest.approx(48.0)
+    assert res["ewma_consensus_rule"]["ewma_alpha"] == pytest.approx(0.35)
+    assert res["ewma_consensus_rule"]["consensus_reports_required"] == 3
+
+
+def test_tool_compare_vehicles_runs_3_vehicle_types_and_formats_table() -> None:
+    """tool_compare_vehicles chạy Dijkstra cho đủ 3 loại xe và Web Agent trả bảng so sánh."""
+    seen_vehicles: list[VehicleType] = []
+
+    def fake_compute_routes(orig_c, dest_c, *, rain_level, vehicle_type, tide_level=None):
+        seen_vehicles.append(vehicle_type)
+        overhead = {VehicleType.SCOOTER: 600.0, VehicleType.MOTORBIKE: 300.0, VehicleType.CAR: 0.0}[vehicle_type]
+        risk_red = {VehicleType.SCOOTER: 78.0, VehicleType.MOTORBIKE: 65.0, VehicleType.CAR: 25.0}[vehicle_type]
+        return SimpleNamespace(
+            route_status=RouteStatus.MEETS_THRESHOLD,
+            shortest_path=SimpleNamespace(total_length_m=2400.0, average_risk_score=0.7, turn_by_turn_steps=["Nguyễn Hữu Thọ"]),
+            flood_aware_path=SimpleNamespace(total_length_m=2400.0 + overhead, average_risk_score=0.2, turn_by_turn_steps=["Lê Văn Lương"]),
+            distance_overhead_m=overhead,
+            distance_overhead_percent=round(overhead / 2400.0 * 100.0, 1),
+            risk_reduction_percent=risk_red,
+        )
+
+    orchestrator = SimpleNamespace(
+        pathfinder=SimpleNamespace(compute_routes=fake_compute_routes),
+        spatial=None,
+        run=lambda **_: pytest.fail("route orchestrator.run must not be called when comparing 3 vehicles directly"),
+    )
+    agent = FloodAwareWebAgent()
+    res = agent.run_autonomous_agent_turn(
+        "So sánh giúp mình đi từ Cầu Kênh Tẻ đến RMIT bằng xe tay ga vs ô tô",
+        orchestrator=orchestrator,
+        force_fallback=True,
+    )
+    assert seen_vehicles == [VehicleType.SCOOTER, VehicleType.MOTORBIKE, VehicleType.CAR]
+    assert "tool_compare_vehicles" in res["tools_executed"]
+    assert "| Xe tay ga |" in res["content"] or "**Xe tay ga**" in res["content"]
+    assert "15 cm" in res["content"] and "25 cm" in res["content"] and "45 cm" in res["content"]
+    assert any(a["action_type"] == "open_map_mode" for a in res["ui_actions"])
+
+
+def test_ward_weather_24h_forecast_and_ui_action(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hỏi dự báo 24h tại Phường Tân Mỹ dùng get_forecast và trả về nút mở Tab Thời tiết cho đúng phường."""
+    clear_cache()
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    monkeypatch.setenv("WEATHER_LIVE_ENABLED", "1")
+
+    zone = ZoneInfo("Asia/Ho_Chi_Minh")
+    t0 = datetime(2026, 11, 21, 19, 0, tzinfo=zone)
+    ward_obj = match_weather_ward_area("Phường Tân Mỹ")
+    assert ward_obj is not None
+
+    fake_forecast = Forecast(
+        provider="open_meteo",
+        provider_label="Open-Meteo",
+        model="best_match",
+        model_label="Best Match",
+        area=ward_obj,
+        latitude=ward_obj.latitude,
+        longitude=ward_obj.longitude,
+        elevation_m=3.0,
+        fetched_at=t0,
+        provider_updated_at=t0,
+        current=CurrentWeather(
+            time=t0, temperature_c=28.4, apparent_c=31.0, humidity_pct=82.0,
+            rain_rate_mm_h=3.2, cloud_cover_pct=75.0, wind_kmh=11.0, wind_dir_deg=180.0,
+            gust_kmh=18.0, is_day=False, label="Mưa vừa", icon="rain",
+        ),
+        hourly=[
+            HourPoint(time=t0 + timedelta(hours=h), temperature_c=27.0 + (h % 5), precipitation_mm=4.5 if h == 2 else 0.4, precipitation_probability=70.0, label="Mưa rào", icon="rain")
+            for h in range(24)
+        ],
+        daily=[
+            DayPoint(day=date(2026, 11, 21) + timedelta(days=d), label="Mưa rào", icon="rain", temp_max_c=32.0, temp_min_c=25.0, precipitation_sum_mm=12.4, precipitation_probability_max=80.0)
+            for d in range(7)
+        ],
+    )
+    monkeypatch.setattr("src.ai.web_tools.get_forecast", lambda area, provider="open_meteo", model="best_match": fake_forecast)
+
+    orchestrator = SimpleNamespace(run=lambda **_: pytest.fail("route pipeline must not run"))
+    understood = ChatTurnResult(ChatKind.WEATHER, ChatContext(), area="quan 7", source="llm")
+
+    msg, trace = process_user_chat_turn(
+        "Dự báo thời tiết 24h tới ở Phường Tân Mỹ Quận 7 thế nào?",
+        orchestrator,
+        force_fallback=False,
+        model_choice="offline",
+        understanding=understood,
+    )
+    assert trace is None
+    assert msg.branch_code == "AGENT_TOOL"
+    assert "Tân Mỹ" in msg.content
+    assert "28.4°C" in msg.content
+    assert msg.ui_actions and any(a.get("wx_area") == "tan_my" for a in msg.ui_actions)
+
+
+def test_web_features_and_community_routing_respects_help_contract() -> None:
+    """Câu hỏi về 4 Tab/3D/cộng đồng đi vào AGENT_TOOL, còn câu hỏi cách báo ngập giữ nguyên HELP không chạm DB."""
+    fake_db = SimpleNamespace(
+        get_recent_user_feedback=lambda limit=8: [
+            {"feedback_id": 12, "road_name": "Đường Trần Xuân Soạn", "reported_status": "deep", "water_depth_cm": 45.0, "timestamp": "18:30"}
+        ],
+        get_db_stats=lambda: {"total_roads_in_master": 8620, "total_routing_sub_edges": 19400, "total_tide_records": 3000, "total_user_feedback": 5},
+    )
+    orchestrator = SimpleNamespace(db_manager=fake_db, run=lambda **_: pytest.fail("pipeline must not run"))
+
+    msg_tabs, _ = process_user_chat_turn(
+        "Web FloodAware có những tab nào và xem bản đồ 3D ở đâu?",
+        orchestrator,
+        force_fallback=True,
+        understanding=ChatTurnResult(ChatKind.UNSUPPORTED, ChatContext(), source="rule_based_fallback"),
+    )
+    assert msg_tabs.branch_code == "AGENT_TOOL"
+    assert "Bản đồ & Tìm đường" in msg_tabs.content
+    assert "3D" in msg_tabs.content
+    assert msg_tabs.ui_actions and any(a.get("map_mode") == "3D" for a in msg_tabs.ui_actions)
+
+    msg_reports, _ = process_user_chat_turn(
+        "Hôm nay cộng đồng đã báo ngập những tuyến đường nào?",
+        orchestrator,
+        force_fallback=True,
+        understanding=ChatTurnResult(ChatKind.UNSUPPORTED, ChatContext(), source="rule_based_fallback"),
+    )
+    assert msg_reports.branch_code == "AGENT_TOOL"
+    assert "Trần Xuân Soạn" in msg_reports.content
+    assert "0.35" in msg_reports.content
+    assert msg_reports.ui_actions and any(a.get("action_type") == "prefill_report" for a in msg_reports.ui_actions)
+
+    # Bảo vệ hợp đồng HELP từ test_help_prompt_does_not_touch_database_or_pipeline
+    failing_db = SimpleNamespace(
+        get_recent_user_feedback=lambda **_: pytest.fail("HELP must not touch DB"),
+        get_db_stats=lambda **_: pytest.fail("HELP must not touch DB"),
+    )
+    help_orch = SimpleNamespace(db_manager=failing_db, run=lambda **_: pytest.fail("HELP must not run pipeline"))
+    msg_help, _ = process_user_chat_turn(
+        "Mình muốn báo một chỗ đang ngập, cần cung cấp gì?",
+        help_orch,
+        force_fallback=True,
+        understanding=ChatTurnResult(ChatKind.HELP, ChatContext(), source="llm"),
+    )
+    assert msg_help.branch_code == "HELP"
+    assert "chỉ ghi báo cáo" in msg_help.content
