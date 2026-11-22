@@ -120,6 +120,7 @@ def render_map_ai_fab(
                 st.rerun()
             if ask_now:
                 before = st.session_state.get("last_trace")
+                st.session_state["chat_ui_surface"] = "map_fab"
                 handle_chat_submit_fn(
                     user_text=draft,
                     orchestrator=orchestrator,
@@ -151,6 +152,7 @@ def render_map_ai_fab(
                         st.caption("Gợi ý hỏi tiếp:")
                         for f_idx, f_prompt in enumerate(fab_followups):
                             if st.button(f"💡 {f_prompt}", key=f"btn_fab_followup_{f_idx}", width="stretch"):
+                                st.session_state["chat_ui_surface"] = "map_fab"
                                 handle_chat_submit_fn(
                                     user_text=f_prompt,
                                     orchestrator=orchestrator,

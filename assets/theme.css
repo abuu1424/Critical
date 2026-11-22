@@ -937,6 +937,87 @@ div.element-container:has(.fa-header) {
     font-size: 12px;
 }
 
+.chat-md-heading {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--heading);
+    margin: 10px 0 4px;
+}
+
+.chat-table-wrap {
+    overflow-x: auto;
+    margin: 8px 0;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+    background: var(--surface, #FFFFFF);
+}
+
+.chat-md-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.chat-md-table th,
+.chat-md-table td {
+    padding: 8px 11px;
+    text-align: left;
+    border-bottom: 1px solid var(--border-color);
+    vertical-align: top;
+}
+
+.chat-md-table th {
+    background: var(--surface-subtle, #F1F5F9);
+    color: var(--heading);
+    font-weight: 700;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.chat-md-table td {
+    white-space: normal;
+}
+
+.chat-md-table td:first-child {
+    min-width: 125px;
+    font-weight: 600;
+}
+
+.chat-md-table td.num,
+.chat-md-table th.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.chat-md-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.chat-md-table tbody tr:hover td {
+    background: rgba(14, 165, 233, 0.05);
+}
+
+.chat-table-pill-ok {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.14);
+    color: #047857;
+    font-weight: 700;
+    font-size: 11.5px;
+}
+
+.chat-table-pill-warn {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.16);
+    color: #B45309;
+    font-weight: 700;
+    font-size: 11.5px;
+}
+
 .chat-route-details {
     margin-top: 10px;
     padding-top: 8px;

@@ -28,7 +28,7 @@ from src.ai.guardrails import (
 )
 from src.ai.llm_provider import execute_llm_request
 from src.ai.location_status import render_street_status
-from src.ai.conversation_context import ChatKind, ChatTurnResult
+from src.ai.conversation_context import ChatKind, ChatTurnResult, _fallback_turn
 from src.ai.web_knowledge import is_specific_ward_key, match_weather_ward_area
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator, PipelineExecutionTrace
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch, VehicleType
@@ -45,14 +45,39 @@ class ChatMessage:
     route_summary: Optional[str] = None
     details: Optional[str] = None
     flood_records: Optional[List[Dict[str, Any]]] = None
+    articles: Optional[List[Dict[str, Any]]] = None
     media_items: Optional[List[Dict[str, str]]] = None
     follow_up_prompts: Optional[List[str]] = None
     clarification_question: Optional[str] = None
     ai_analysis: Optional[str] = None
+    response_depth: str = "concise"
     ui_actions: Optional[List[Dict[str, Any]]] = None
 
 
 _WEB_AGENT = FloodAwareWebAgent()
+
+
+def _agent_result_to_message(
+    res: Dict[str, Any],
+    *,
+    timestamp: str,
+    branch_code: str,
+) -> ChatMessage:
+    """Chuyển dict kết quả từ FloodAwareWebAgent thành ChatMessage chuẩn."""
+    return ChatMessage(
+        role="assistant",
+        content=res["content"],
+        timestamp=timestamp,
+        badge=res.get("badge"),
+        branch_code=branch_code,
+        flood_records=res.get("flood_records"),
+        articles=res.get("articles"),
+        media_items=res.get("media_items"),
+        follow_up_prompts=res.get("follow_up_prompts"),
+        clarification_question=res.get("clarification_question"),
+        response_depth=res.get("response_depth", "concise"),
+        ui_actions=res.get("ui_actions"),
+    )
 
 
 def _attach_agent_enrichment(
@@ -65,6 +90,7 @@ def _attach_agent_enrichment(
     enable_llm: bool = False,
     model_choice: str = "auto",
     groq_api_key: Optional[str] = None,
+    ui_surface: str = "tab_chat",
 ) -> ChatMessage:
     """Bổ sung câu hỏi gợi ý kiểu Gemini, phân tích sâu và tư liệu cảnh báo ngập mà không làm thay đổi content gốc."""
     branch = msg.branch_code or "CHAT"
@@ -77,13 +103,17 @@ def _attach_agent_enrichment(
         enable_llm=enable_llm,
         model_choice=model_choice,
         groq_api_key=groq_api_key,
+        ui_surface=ui_surface,
     )
     msg.clarification_question = enriched.get("clarification_question")
     msg.follow_up_prompts = enriched.get("follow_up_prompts")
+    msg.response_depth = enriched.get("response_depth", msg.response_depth)
     if enriched.get("ai_analysis") and not msg.ai_analysis:
         msg.ai_analysis = enriched.get("ai_analysis")
     if enriched.get("flood_records") and not msg.flood_records:
         msg.flood_records = enriched.get("flood_records")
+    if enriched.get("articles") and not msg.articles:
+        msg.articles = enriched.get("articles")
     if enriched.get("media_items") and not msg.media_items:
         msg.media_items = enriched.get("media_items")
     if enriched.get("ui_actions") and not msg.ui_actions:
@@ -243,7 +273,7 @@ def process_user_chat_turn(
             None,
         )
 
-    if understanding is not None and understanding.source in ("ai_unavailable", "ai_uncertain"):
+    if understanding is not None and understanding.source == "ai_unavailable":
         return ChatMessage(
             role="assistant", content=understanding.clarification or "Trợ lý AI tạm chưa phản hồi.",
             timestamp=now_str, badge=understanding.source, branch_code="CLARIFY",
@@ -251,7 +281,17 @@ def process_user_chat_turn(
 
     # Nhánh Web Master Agent: câu hỏi chuyên sâu về lộ trình, so sánh xe, triều, lịch sử, báo cáo cộng đồng & tính năng Web
     norm_for_agent = normalize_for_security(raw_query)
-    if known_intent is None and (understanding is None or understanding.kind not in (ChatKind.REPORT, ChatKind.HELP)):
+    is_confirmed_report = (
+        understanding is not None
+        and understanding.kind == ChatKind.REPORT
+        and understanding.intent is not None
+    )
+    is_confirmed_route = (
+        understanding is not None
+        and understanding.kind == ChatKind.ROUTE
+        and understanding.intent is not None
+    )
+    if known_intent is None and not is_confirmed_report and (understanding is None or understanding.kind != ChatKind.HELP):
         if (understanding is None or understanding.intent is None) and FloodAwareWebAgent.is_route_explanation_query(raw_query):
             exp_res = _WEB_AGENT.handle_route_explanation_query(
                 raw_query,
@@ -260,21 +300,7 @@ def process_user_chat_turn(
                 model_choice=model_choice,
                 groq_api_key=groq_api_key,
             )
-            return (
-                ChatMessage(
-                    role="assistant",
-                    content=exp_res["content"],
-                    timestamp=now_str,
-                    badge=exp_res["badge"],
-                    branch_code="ROUTE_EXPLANATION",
-                    flood_records=exp_res.get("flood_records"),
-                    media_items=exp_res.get("media_items"),
-                    follow_up_prompts=exp_res.get("follow_up_prompts"),
-                    clarification_question=exp_res.get("clarification_question"),
-                    ui_actions=exp_res.get("ui_actions"),
-                ),
-                None,
-            )
+            return _agent_result_to_message(exp_res, timestamp=now_str, branch_code="ROUTE_EXPLANATION"), None
 
         if (
             FloodAwareWebAgent.is_vehicle_comparison_query(raw_query)
@@ -290,21 +316,7 @@ def process_user_chat_turn(
                 model_choice=model_choice,
                 groq_api_key=groq_api_key,
             )
-            return (
-                ChatMessage(
-                    role="assistant",
-                    content=agent_res["content"],
-                    timestamp=now_str,
-                    badge=agent_res["badge"],
-                    branch_code="AGENT_TOOL",
-                    flood_records=agent_res.get("flood_records"),
-                    media_items=agent_res.get("media_items"),
-                    follow_up_prompts=agent_res.get("follow_up_prompts"),
-                    clarification_question=agent_res.get("clarification_question"),
-                    ui_actions=agent_res.get("ui_actions"),
-                ),
-                None,
-            )
+            return _agent_result_to_message(agent_res, timestamp=now_str, branch_code="AGENT_TOOL"), None
 
         # Chặn trường hợp bộ hiểu ý định hiểu nhầm "24h tới" / "7 ngày tới" ở phường là điểm đến tìm đường
         ward_precheck = match_weather_ward_area(raw_query)
@@ -332,23 +344,9 @@ def process_user_chat_turn(
                 model_choice=model_choice,
                 groq_api_key=groq_api_key,
             )
-            return (
-                ChatMessage(
-                    role="assistant",
-                    content=agent_res["content"],
-                    timestamp=now_str,
-                    badge=agent_res["badge"],
-                    branch_code="AGENT_TOOL",
-                    flood_records=agent_res.get("flood_records"),
-                    media_items=agent_res.get("media_items"),
-                    follow_up_prompts=agent_res.get("follow_up_prompts"),
-                    clarification_question=agent_res.get("clarification_question"),
-                    ui_actions=agent_res.get("ui_actions"),
-                ),
-                None,
-            )
+            return _agent_result_to_message(agent_res, timestamp=now_str, branch_code="AGENT_TOOL"), None
 
-        if (understanding is None or understanding.kind != ChatKind.ROUTE) and FloodAwareWebAgent.is_tide_time_query(raw_query):
+        if not is_confirmed_route and FloodAwareWebAgent.is_tide_time_query(raw_query):
             tide_res = _WEB_AGENT.handle_tide_time_query(
                 raw_query,
                 db_manager=getattr(orchestrator, "db_manager", None),
@@ -356,39 +354,14 @@ def process_user_chat_turn(
                 model_choice=model_choice,
                 groq_api_key=groq_api_key,
             )
-            return (
-                ChatMessage(
-                    role="assistant",
-                    content=tide_res["content"],
-                    timestamp=now_str,
-                    badge=tide_res["badge"],
-                    branch_code="TIDE_ADVISOR",
-                    flood_records=tide_res.get("flood_records"),
-                    media_items=tide_res.get("media_items"),
-                    follow_up_prompts=tide_res.get("follow_up_prompts"),
-                    clarification_question=tide_res.get("clarification_question"),
-                    ui_actions=tide_res.get("ui_actions"),
-                ),
-                None,
-            )
+            return _agent_result_to_message(tide_res, timestamp=now_str, branch_code="TIDE_ADVISOR"), None
 
-        if (understanding is None or understanding.kind != ChatKind.ROUTE) and FloodAwareWebAgent.is_flood_history_query(raw_query):
-            flood_res = _WEB_AGENT.handle_flood_history_query(raw_query)
-            return (
-                ChatMessage(
-                    role="assistant",
-                    content=flood_res["content"],
-                    timestamp=now_str,
-                    badge=flood_res["badge"],
-                    branch_code="FLOOD_HISTORY",
-                    flood_records=flood_res.get("flood_records"),
-                    media_items=flood_res.get("media_items"),
-                    follow_up_prompts=flood_res.get("follow_up_prompts"),
-                    clarification_question=flood_res.get("clarification_question"),
-                    ui_actions=flood_res.get("ui_actions"),
-                ),
-                None,
+        if not is_confirmed_route and FloodAwareWebAgent.is_flood_history_query(raw_query):
+            flood_res = _WEB_AGENT.handle_flood_history_query(
+                raw_query,
+                force_fallback=force_fallback,
             )
+            return _agent_result_to_message(flood_res, timestamp=now_str, branch_code="FLOOD_HISTORY"), None
 
     observation = bool(re.search(
         r"\b(?:dang|bi) ngap\b|\bngap (?:toi|den|ngang|qua|nua|sau|nhe)\b",
@@ -407,6 +380,30 @@ def process_user_chat_turn(
             return ChatMessage(
                 role="assistant", content=reply, timestamp=now_str,
                 badge=badge, branch_code="AREA_STATUS",
+            ), None
+
+    if understanding is not None and understanding.source == "ai_uncertain":
+        rescued = _fallback_turn(raw_query, understanding.context)
+        if (
+            (rescued.kind == ChatKind.ROUTE and rescued.intent is not None
+             and ((rescued.intent.origin and rescued.intent.destination)
+                  or rescued.intent.asks_absolute_guarantee))
+            or (rescued.kind == ChatKind.ROUTE
+                and bool(rescued.context.origin or rescued.context.destination)
+                and bool(rescued.clarification))
+            or rescued.kind in (ChatKind.HELP, ChatKind.SOCIAL)
+            or (rescued.kind == ChatKind.REPORT and rescued.intent is not None
+                and rescued.intent.report_location and rescued.intent.report_flood_status)
+            or (rescued.kind == ChatKind.WEATHER and rescued.area)
+        ):
+            understanding = rescued
+        else:
+            return ChatMessage(
+                role="assistant",
+                content=understanding.clarification or "Mình chưa hiểu chắc ý bạn. Bạn thử diễn đạt lại câu hỏi nhé.",
+                timestamp=now_str,
+                badge=understanding.source,
+                branch_code="CLARIFY",
             ), None
 
     if understanding is not None:
@@ -453,21 +450,7 @@ def process_user_chat_turn(
                     model_choice=model_choice,
                     groq_api_key=groq_api_key,
                 )
-                return (
-                    ChatMessage(
-                        role="assistant",
-                        content=agent_res["content"],
-                        timestamp=now_str,
-                        badge=agent_res["badge"],
-                        branch_code="AGENT_TOOL",
-                        flood_records=agent_res.get("flood_records"),
-                        media_items=agent_res.get("media_items"),
-                        follow_up_prompts=agent_res.get("follow_up_prompts"),
-                        clarification_question=agent_res.get("clarification_question"),
-                        ui_actions=agent_res.get("ui_actions"),
-                    ),
-                    None,
-                )
+                return _agent_result_to_message(agent_res, timestamp=now_str, branch_code="AGENT_TOOL"), None
             msg = ChatMessage(
                 role="assistant", timestamp=now_str, branch_code="REFUSE",
                 content="Mình hỗ trợ tìm đường, xem mưa và báo ngập ở Quận 7, Quận 8 và Nhà Bè.",
@@ -498,21 +481,7 @@ def process_user_chat_turn(
                     model_choice=model_choice,
                     groq_api_key=groq_api_key,
                 )
-                return (
-                    ChatMessage(
-                        role="assistant",
-                        content=agent_res["content"],
-                        timestamp=now_str,
-                        badge=agent_res["badge"],
-                        branch_code="AGENT_TOOL",
-                        flood_records=agent_res.get("flood_records"),
-                        media_items=agent_res.get("media_items"),
-                        follow_up_prompts=agent_res.get("follow_up_prompts"),
-                        clarification_question=agent_res.get("clarification_question"),
-                        ui_actions=agent_res.get("ui_actions"),
-                    ),
-                    None,
-                )
+                return _agent_result_to_message(agent_res, timestamp=now_str, branch_code="AGENT_TOOL"), None
             if reference is None:
                 msg = ChatMessage(
                     role="assistant", timestamp=now_str, branch_code="AREA_STATUS",

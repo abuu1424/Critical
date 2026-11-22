@@ -91,8 +91,13 @@ def resolve_place(span: str, proposed: str) -> PlaceResolution:
 
     # A shortened name such as "Tân Thuận" may denote several distinct places.
     limit = 1 if len(source) <= 7 else 2
-    ranked = [(name, coords, _distance(source, norm)) for name, norm, coords in candidates
-              if abs(len(source) - len(norm)) <= limit]
+    src_digits = tuple(c for c in source if c.isdigit())
+    ranked = [
+        (name, coords, _distance(source, norm))
+        for name, norm, coords in candidates
+        if abs(len(source) - len(norm)) <= limit
+        and (not src_digits or src_digits == tuple(c for c in norm if c.isdigit()))
+    ]
     if not ranked:
         return PlaceResolution(value=span) if locatable_as_written else PlaceResolution()
     best = min(score for _, _, score in ranked)

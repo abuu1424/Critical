@@ -336,6 +336,12 @@ class StaticFallbackExtractor:
             reported_places = cls.report_location_mentions(norm_query)
             if len(reported_places) == 1:
                 report_loc = reported_places[0]
+            elif len(reported_places) > 1 and not re.search(r"\b(?:hay|hoac|or)\b", norm_query):
+                # Ví dụ "đường Huỳnh Tấn Phát gần KCX Tân Thuận": chọn trục chính xuất hiện trước
+                report_loc = min(
+                    reported_places,
+                    key=lambda p: norm_query.find(strip_vietnamese_accents(p.lower())),
+                )
             if not report_loc:
                 report_loc = origin or destination
 
