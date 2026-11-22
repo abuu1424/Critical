@@ -44,6 +44,7 @@ CURATED_LANDMARKS: List[Tuple[str, str, str, float, float]] = [
     ("Học viện Cảnh sát nhân dân", "Đường Nguyễn Hữu Thọ, P. Tân Phong, Quận 7", "🎓", 10.735800, 106.695200),
     ("Crescent Mall", "101 Tôn Dật Tiên, Phú Mỹ Hưng, Quận 7", "🏢", 10.729720, 106.720830),
     ("Công viên Hồ Bán Nguyệt", "Khu Hồ Bán Nguyệt, Phú Mỹ Hưng, Quận 7", "🌳", 10.725542, 106.717058),
+    ("Công viên Saigon Wonderland", "Đại lộ Nguyễn Văn Linh, Phú Mỹ Hưng, Quận 7", "🌳", 10.728750, 106.711500),
     ("Vietopia", "Số 2–4 Đường số 9, KDC Him Lam, Quận 7", "🎡", 10.741850, 106.699350),
     ("SC VivoCity", "1058 Nguyễn Văn Linh, P. Tân Phong, Quận 7", "🏢", 10.730250, 106.703250),
     ("Sunrise City", "23–27 Nguyễn Hữu Thọ, P. Tân Hưng, Quận 7", "🏢", 10.740850, 106.701650),

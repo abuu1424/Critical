@@ -369,3 +369,27 @@ def test_3d_terrain_figure_origin_zero_and_true_curve_no_constant_y() -> None:
     assert set(round(float(y), 1) for y in safe_trace.y) != {120.0}
     assert len({round(float(y), 1) for y in short_trace.y}) > 5
     assert len({round(float(y), 1) for y in safe_trace.y}) > 5
+
+
+def test_saigon_wonderland_and_random_non_fixed_places_geocoding() -> None:
+    """
+    Kiểm chứng:
+    1. 'Công viên saigonWonderland' và 'Công viên Saigon Wonderland' định vị đúng về Đại lộ Nguyễn Văn Linh
+       (10.72875, 106.7115), tuyệt đối không bị cắt nhầm hậu tố 'Saigon' thành 'cong vien' rồi nhảy sang
+       Công viên Hồ Bán Nguyệt.
+    2. Địa điểm lạ kèm tên Quận/Huyện không bị khớp nhầm về tâm hành chính Quận 7 / Quận 8 / Nhà Bè.
+    """
+    for q in ("Công viên saigonWonderland", "Công viên Saigon Wonderland", "Công viên Sài Gòn Wonderland"):
+        res = SpatialService.geocode_offline_with_metadata(q)
+        assert res is not None
+        assert res.matched_name != "cong vien ho ban nguyet"
+        assert res.coords == pytest.approx((10.72875, 106.7115), abs=1e-4)
+
+    res_ssr = SpatialService.geocode_offline_with_metadata("Chung cư Saigon South Residences")
+    assert res_ssr is not None
+    assert res_ssr.matched_name != "chung cu hoang anh thanh binh"
+    assert res_ssr.coords == pytest.approx((10.720704, 106.70364), abs=1e-4)
+
+    # Địa danh hoàn toàn lạ kèm ', Quận 7' phải trả về None ở tầng offline (để chuyển sang Nominatim/ArcGIS),
+    # không được bắt nhầm vào tâm 'quan 7'
+    assert SpatialService.geocode_offline_with_metadata("Quán Cà Phê Ảo Không Tồn Tại XYZ, Quận 7") is None

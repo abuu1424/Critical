@@ -34,8 +34,10 @@ _HOUSE_NUM_RE = re.compile(
 )
 _PREFIX_RE = re.compile(r"^(?:duong|pho|tuyen|khu vuc|dia diem|o|tai)\s+")
 _ADMIN_SUFFIX_RE = re.compile(
-    r"\s*(?:,|\s+)\b(?:quan\s*7|q\.?\s*7|quan\s*8|q\.?\s*8|quan\s*4|q\.?\s*4|huyen\s*nha\s*be|nha\s*be|tp\.?\s*hcm|sai\s*gon)\b.*$"
+    r"\s*(?:,|\s+)\b(?:quan\s*7|q\.?\s*7|quan\s*8|q\.?\s*8|quan\s*4|q\.?\s*4|huyen\s*nha\s*be|nha\s*be|tp\.?\s*hcm)\b.*$"
+    r"|\s*,\s*\bsai\s*gon\b.*$"
 )
+_CAMEL_SPLIT_RE = re.compile(r"([a-zđ])([A-ZĐ])")
 _SHORT_ROAD_PREFIX_RE = re.compile(r"^(?:duong|pho|tuyen)\s+")
 _WKT_PT_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s+([0-9]+(?:\.[0-9]+)?)")
 _DIGIT_DASH_RE = re.compile(r"(?<=\d)\s*[–—]\s*(?=\d)")
@@ -65,6 +67,7 @@ def strip_vietnamese_accents(text: str) -> str:
     """Xóa dấu tiếng Việt và chuyển về chữ thường để tìm kiếm bất biến."""
     if not text:
         return ""
+    text = _CAMEL_SPLIT_RE.sub(r"\1 \2", text)
     text = text.replace("đ", "d").replace("Đ", "D")
     text = unicodedata.normalize("NFD", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Mn")
@@ -299,6 +302,38 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "trung tam hoi cho va trien lam sai gon": (10.731800, 106.723800),
     "ubnd quan 7": (10.734500, 106.730500),
     "cong vien canh doi": (10.726000, 106.722000),
+    "cong vien saigon wonderland": (10.728750, 106.711500),
+    "cong vien sai gon wonderland": (10.728750, 106.711500),
+    "cong vien wonderland": (10.728750, 106.711500),
+    "saigon wonderland": (10.728750, 106.711500),
+    "khu vui choi saigon wonderland": (10.728750, 106.711500),
+    "cong vien huong tram": (10.744200, 106.721800),
+    "cong vien phu xuan": (10.695800, 106.737500),
+    "cong vien ta quang buu": (10.739400, 106.681200),
+    "truong thpt nam sai gon": (10.729500, 106.718500),
+    "thpt nam sai gon": (10.729500, 106.718500),
+    "truong thpt luong van can": (10.739954, 106.668936),
+    "thpt luong van can": (10.739954, 106.668936),
+    "truong tieu hoc vo thi sau": (10.740800, 106.709500),
+    "tieu hoc vo thi sau": (10.740800, 106.709500),
+    "truong tieu hoc le van tam": (10.736200, 106.719200),
+    "tieu hoc le van tam": (10.736200, 106.719200),
+    "chua long hoa": (10.717753, 106.735645),
+    "chua phap vo": (10.684067, 106.745318),
+    "nha tho tan quy": (10.742900, 106.706800),
+    "giao xu tan quy": (10.742900, 106.706800),
+    "nha tho binh xuyen": (10.734600, 106.665800),
+    "giao xu binh xuyen": (10.734600, 106.665800),
+    "chung cu saigon south residences": (10.720704, 106.703640),
+    "chung cu sai gon south residences": (10.720704, 106.703640),
+    "saigon south residences": (10.720704, 106.703640),
+    "chung cu hoang anh gia lai 3": (10.712500, 106.700800),
+    "hoang anh gia lai 3": (10.712500, 106.700800),
+    "chung cu belleza": (10.707098, 106.727053),
+    "belleza": (10.707098, 106.727053),
+    "cho phu xuan": (10.691200, 106.741800),
+    "coopmart phu my hung": (10.729500, 106.712500),
+    "co.opmart phu my hung": (10.729500, 106.712500),
     "cong vien ho ban nguyet": (10.725542, 106.717058),
     "cong vien ban nguyet": (10.725542, 106.717058),
     "ho ban nguyet": (10.725542, 106.717058),
@@ -1180,6 +1215,38 @@ class SpatialService:
         except Exception:
             pass
 
+        arcgis_params = urllib.parse.urlencode(
+            {
+                "SingleLine": query_str,
+                "f": "json",
+                "maxLocations": 3,
+                "searchExtent": "106.6100,10.6200,106.7850,10.7680",
+            }
+        )
+        arcgis_req = urllib.request.Request(
+            f"https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?{arcgis_params}",
+            headers={"User-Agent": "FloodAwareRouteAssistant/1.0 (HCMUS-CSC10014)"},
+        )
+        try:
+            with urllib.request.urlopen(arcgis_req, timeout=2.5) as resp:
+                arc_data = json.loads(resp.read().decode("utf-8"))
+                for cand in arc_data.get("candidates", []):
+                    score = float(cand.get("score", 0.0))
+                    loc = cand.get("location", {})
+                    addr_norm = strip_vietnamese_accents(str(cand.get("address", "")))
+                    if score >= 82.0 and "lat" not in loc and "y" in loc and "x" in loc:
+                        lat_a, lon_a = float(loc["y"]), float(loc["x"])
+                        if (
+                            10.620 <= lat_a <= 10.768
+                            and 106.610 <= lon_a <= 106.785
+                            and addr_norm not in ("ho chi minh", "thanh pho ho chi minh", "quan 7", "quan 8", "nha be")
+                        ):
+                            coords = (round(lat_a, 6), round(lon_a, 6))
+                            cls._NOMINATIM_CACHE[norm_key] = coords
+                            return coords
+        except Exception:
+            pass
+
         cls._NOMINATIM_CACHE[norm_key] = None
         return None
 
@@ -1311,11 +1378,17 @@ class SpatialService:
             )
 
         # Bước 3 (Word-Boundary POI Match)
+        _district_only_keys = {"quan 7", "quan 8", "nha be", "quan 4", "quan 1", "thu duc"}
+        _has_non_district_words = bool(
+            cleaned_norm and cleaned_norm not in _district_only_keys and len(cleaned_norm) >= 4
+        )
         if not raw_norm.startswith(("hem ", "ngo ")):
             for candidate in (cleaned_norm, admin_stripped, raw_norm):
                 if not candidate or len(candidate) < 3:
                     continue
                 for poi_key, poi_pat, coords in _SORTED_POI_BOUNDARIES:
+                    if _has_non_district_words and poi_key in _district_only_keys:
+                        continue
                     if poi_pat.search(candidate):
                         return GeocodeResult(
                             coords=coords,
@@ -1336,8 +1409,15 @@ class SpatialService:
         for candidate in (cleaned_norm, raw_norm):
             if not candidate or len(candidate) < 3:
                 continue
+            cand_has_distinctive = any(
+                t not in _GENERIC_LOC_TOKENS and len(t) >= 3 for t in candidate.split()
+            )
             for poi_name, coords in _SORTED_POIS:
-                if poi_name in candidate or (len(candidate) >= 4 and candidate in poi_name):
+                if _has_non_district_words and poi_name in _district_only_keys:
+                    continue
+                if poi_name in candidate or (
+                    cand_has_distinctive and len(candidate) >= 4 and candidate in poi_name
+                ):
                     return GeocodeResult(coords=coords, confidence=cls._poi_confidence(poi_name), matched_name=poi_name)
 
         # Bước 5 (Non-Contiguous Token-Subset Match)
