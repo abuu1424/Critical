@@ -852,3 +852,49 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 }
 .wx-notice-info { background: #F0F9FF; border-color: #BAE6FD; color: #0C4A6E; }
 .wx-notice-warn { background: #FFFBEB; border-color: #FDE68A; color: #78350F; }
+
+/* ---------------------------------------------------------------- bố cục gọn: vừa một màn hình
+   Các khối rỗng (thẻ <style>, script chạy ngầm, thẻ mở/đóng .tab-view-enter) vẫn chiếm một khoảng gap 16px
+   trong cột dọc của Streamlit → đưa ra khỏi luồng bố cục. */
+[data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"] > style:only-child),
+[data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"] > .tab-view-enter:empty),
+[data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"]:empty),
+[data-testid="stLayoutWrapper"]:has(> .st-key-fa_hidden_js) {
+    position: absolute !important;
+    width: 0 !important;
+    height: 0 !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+    pointer-events: none;
+}
+
+[data-testid="stMainBlockContainer"], .block-container {
+    padding-top: .5rem !important;
+    padding-bottom: .75rem !important;
+}
+
+[data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] {
+    gap: .6rem !important;
+}
+
+/* cột trái trang Bản đồ: khoảng cách giữa các ô nhập */
+.st-key-route_inputs [data-testid="stVerticalBlock"] { gap: .35rem !important; }
+.st-key-route_inputs [data-testid="stWidgetLabel"] { margin-bottom: 2px !important; min-height: 0 !important; }
+[data-testid="stSlider"] { padding-bottom: 0 !important; margin-bottom: -6px; }
+.empty-state-box { padding: 10px 12px !important; margin-top: 0 !important; }
+
+/* ===== Khung "Số liệu ngập này từ đâu?" dưới thẻ kết quả ===== */
+.flood-explainer { font-size: 13px; line-height: 1.5; color: #334155; }
+.flood-explainer .fx-title { font-weight: 700; color: #0F172A; margin: 8px 0 4px; font-size: 13px; }
+.flood-explainer .fx-title:first-child { margin-top: 0; }
+.flood-explainer .fx-row { display: grid; grid-template-columns: 112px 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px dashed #E2E8F0; }
+.flood-explainer .fx-row:last-of-type { border-bottom: 0; }
+.flood-explainer .fx-key { font-weight: 700; color: #0F766E; }
+.flood-explainer .fx-formula { background: #F1F5F9; border-radius: 8px; padding: 6px 10px; color: #0F172A; }
+.flood-explainer .fx-sources { margin: 6px 0 4px 18px; padding: 0; }
+.flood-explainer .fx-sources li { margin: 2px 0; }
+.flood-explainer .fx-counts { color: #475569; font-size: 12px; margin-top: 4px; }
+.flood-explainer .fx-limit { margin-top: 6px; font-size: 12px; color: #92400E; background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 8px; padding: 6px 10px; }
+.flood-explainer .fx-warn { margin-bottom: 8px; font-size: 12px; color: #B91C1C; background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; padding: 6px 10px; }
+.flood-explainer .fx-sources li, .flood-explainer .fx-sources li p { font-size: 13px !important; line-height: 1.45; }
+[data-testid="stMarkdownContainer"] .flood-explainer ul.fx-sources li { font-size: 13px !important; line-height: 1.45 !important; margin: 2px 0 !important; }
