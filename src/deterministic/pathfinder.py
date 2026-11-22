@@ -126,16 +126,7 @@ class _MergedNbrMap(Mapping):
 class _OverlayAdjMap(Mapping):
     """Danh sách kề read-only O(1) theo truy vấn, không sao chép hay làm biến đổi đồ thị gốc."""
 
-    __slots__ = (
-        "_base_adj",
-        "_extra_adj",
-        "_extra_nodes",
-        "_use_fast_raw",
-        "_raw_adj",
-        "_node_ok",
-        "_edge_ok",
-        "_nbr_cache",
-    )
+    __slots__ = ("_base_adj", "_extra_adj", "_extra_nodes")
 
     def __init__(
         self,
@@ -146,93 +137,15 @@ class _OverlayAdjMap(Mapping):
         self._base_adj = base_graph._adj
         self._extra_adj = extra_adj
         self._extra_nodes = extra_nodes
-        self._nbr_cache: Dict[Any, Mapping] = {}
-
-        if not base_graph.is_multigraph() and hasattr(base_graph, "_graph"):
-            node_filters = []
-            edge_filters = []
-            cur = base_graph
-            while hasattr(cur, "_graph"):
-                nf = getattr(cur, "_NODE_OK", None)
-                ef = getattr(cur, "_EDGE_OK", None)
-                if nf is not None and nf is not nx.classes.filters.no_filter and getattr(nf, "__name__", "") != "no_filter":
-                    node_filters.append(nf)
-                if ef is not None and ef is not nx.classes.filters.no_filter and getattr(ef, "__name__", "") != "no_filter":
-                    edge_filters.append(ef)
-                cur = cur._graph
-            self._use_fast_raw = True
-            self._raw_adj = cur._adj
-            if not node_filters:
-                self._node_ok = None
-            elif len(node_filters) == 1:
-                self._node_ok = node_filters[0]
-            else:
-                self._node_ok = lambda n, _nfs=tuple(node_filters): all(f(n) for f in _nfs)
-            if not edge_filters:
-                self._edge_ok = None
-            elif len(edge_filters) == 1:
-                self._edge_ok = edge_filters[0]
-            else:
-                self._edge_ok = lambda u, v, _efs=tuple(edge_filters): all(f(u, v) for f in _efs)
-        else:
-            self._use_fast_raw = False
-            self._raw_adj = self._base_adj
-            self._node_ok = None
-            self._edge_ok = None
 
     def __contains__(self, u: Any) -> bool:
-        if u in self._extra_adj or u in self._extra_nodes:
-            return True
-        if self._use_fast_raw:
-            return u in self._raw_adj and (self._node_ok is None or self._node_ok(u))
-        return u in self._base_adj
+        return u in self._extra_adj or u in self._extra_nodes or u in self._base_adj
 
     def __getitem__(self, u: Any) -> Mapping:
-        cached = self._nbr_cache.get(u)
-        if cached is not None:
-            return cached
-
-        if self._use_fast_raw:
-            in_extra = u in self._extra_adj
-            in_raw = u in self._raw_adj and (self._node_ok is None or self._node_ok(u))
-            if not in_extra and not in_raw:
-                if u in self._extra_nodes:
-                    return {}
-                raise KeyError(u)
-            nok = self._node_ok
-            eok = self._edge_ok
-            if in_raw and not in_extra and nok is None and eok is None:
-                res = self._raw_adj[u]
-                self._nbr_cache[u] = res
-                return res
-            nbrs: Dict[Any, Any] = {}
-            if in_raw:
-                raw_u = self._raw_adj[u]
-                if nok is None and eok is None:
-                    nbrs.update(raw_u)
-                elif eok is None:
-                    for v, d in raw_u.items():
-                        if nok(v):
-                            nbrs[v] = d
-                elif nok is None:
-                    for v, d in raw_u.items():
-                        if eok(u, v):
-                            nbrs[v] = d
-                else:
-                    for v, d in raw_u.items():
-                        if nok(v) and eok(u, v):
-                            nbrs[v] = d
-            if in_extra:
-                nbrs.update(self._extra_adj[u])
-            self._nbr_cache[u] = nbrs
-            return nbrs
-
         in_extra = u in self._extra_adj
         in_base = u in self._base_adj
         if in_extra and in_base:
-            res = _MergedNbrMap(self._base_adj[u], self._extra_adj[u])
-            self._nbr_cache[u] = res
-            return res
+            return _MergedNbrMap(self._base_adj[u], self._extra_adj[u])
         if in_extra:
             return self._extra_adj[u]
         if in_base:
@@ -821,6 +734,9 @@ class FloodAwarePathfinder:
             dh = SpatialService.haversine_distance_m(u_coords, v_coords)
             if dh > 1.0:
                 min_h_ratio = min(min_h_ratio, eff_len_m / dh)
+            ed["_oriented_coords"] = tuple(
+                (round(float(lat_v), 6), round(float(lon_v), 6)) for lon_v, lat_v in line.coords
+            )
             geoms.append(line)
             records.append((u, v, key, line, length_m))
 
@@ -833,6 +749,7 @@ class FloodAwarePathfinder:
                 coords_list.append((nid, yf, xf))
         self._node_coords_yx = coords_yx
         self._node_coords_list = coords_list
+        self._snap_cand_cache: Dict[Tuple[Tuple[float, float], float, int], List[Dict[str, Any]]] = {}
         self._edge_records = records
         self._edge_strtree = STRtree(geoms) if geoms else None
         self._edge_strtree_graph_id = id(self.graph)
@@ -1465,6 +1382,8 @@ class FloodAwarePathfinder:
                 data["water_depth_m"] = round((1.0 - alpha) * old_depth_m + alpha * reported_depth_m, 3)
                 updated_count += 1
 
+        if updated_count > 0 and hasattr(self, "_snap_cand_cache"):
+            self._snap_cand_cache.clear()
         return updated_count
 
     # // Pattern A3: Tide + Rain — Hàm tính độ sâu ngập kết hợp đỉnh triều > 1.35m và lượng mưa
@@ -1670,6 +1589,17 @@ class FloodAwarePathfinder:
         if self._edge_strtree is None or not self._edge_records:
             return []
 
+        snap_cache_key = (
+            (round(float(coords[0]), 7), round(float(coords[1]), 7)),
+            float(max_radius_m),
+            int(top_k),
+        )
+        snap_cache = getattr(self, "_snap_cand_cache", None)
+        if edge_filter_fn is None and isinstance(snap_cache, dict):
+            cached_cands = snap_cache.get(snap_cache_key)
+            if cached_cands is not None:
+                return cached_cands
+
         lat0, lon0 = float(coords[0]), float(coords[1])
         cos_lat = max(1e-6, math.cos(math.radians(lat0)))
         dlat = max_radius_m / 111320.0
@@ -1814,7 +1744,10 @@ class FloodAwarePathfinder:
                     selected.append(cand)
                     used_edges.add(edge_id)
 
-        return selected[:top_k]
+        result_cands = selected[:top_k]
+        if edge_filter_fn is None and isinstance(snap_cache, dict):
+            snap_cache[snap_cache_key] = result_cands
+        return result_cands
 
     def split_edge_at_point(
         self,
@@ -1878,6 +1811,9 @@ class FloodAwarePathfinder:
         seg1_attrs["sub_edge_id"] = f"{base_sub_id}__split_a"
         seg1_attrs["parent_sub_edge_id"] = base_sub_id
         seg1_attrs["geometry"] = seg1_geom.wkt
+        seg1_attrs["_oriented_coords"] = tuple(
+            (round(float(lat_v), 6), round(float(lon_v), 6)) for lon_v, lat_v in seg1_geom.coords
+        )
         seg1_attrs["is_virtual_split"] = True
 
         seg2_attrs = dict(edge_data)
@@ -1887,6 +1823,9 @@ class FloodAwarePathfinder:
         seg2_attrs["sub_edge_id"] = f"{base_sub_id}__split_b"
         seg2_attrs["parent_sub_edge_id"] = base_sub_id
         seg2_attrs["geometry"] = seg2_geom.wkt
+        seg2_attrs["_oriented_coords"] = tuple(
+            (round(float(lat_v), 6), round(float(lon_v), 6)) for lon_v, lat_v in seg2_geom.coords
+        )
         seg2_attrs["is_virtual_split"] = True
 
         return seg1_attrs, seg2_attrs, snap_coords, ratio
@@ -1916,23 +1855,19 @@ class FloodAwarePathfinder:
         if getattr(self, "_edge_strtree_graph_id", -1) != id(self.graph):
             self._rebuild_edge_spatial_index()
 
-        if target_graph is self.graph and hasattr(self, "_node_coords_list"):
-            allowed_nodes = {
-                nid
-                for nid, y, x in self._node_coords_list
-                if lat_min <= y <= lat_max and lon_min <= x <= lon_max
-            }
-            return nx.subgraph_view(target_graph, filter_node=allowed_nodes.__contains__)
-
-        nodes_map = target_graph._node
-
-        def _in_corridor(nid: Any) -> bool:
-            nd = nodes_map.get(nid)
-            if nd is None or "y" not in nd or "x" not in nd:
-                return False
-            return lat_min <= float(nd["y"]) <= lat_max and lon_min <= float(nd["x"]) <= lon_max
-
-        return nx.subgraph_view(target_graph, filter_node=_in_corridor)
+        coords_list = (
+            self._node_coords_list
+            if target_graph is self.graph
+            else [
+                (nid, float(nd["y"]), float(nd["x"]))
+                for nid, nd in target_graph._node.items()
+                if "y" in nd and "x" in nd
+            ]
+        )
+        allowed_nodes = {
+            nid for nid, y, x in coords_list if lat_min <= y <= lat_max and lon_min <= x <= lon_max
+        }
+        return nx.subgraph_view(target_graph, filter_node=allowed_nodes.__contains__)
 
     def _make_astar_heuristic(
         self,
@@ -1956,25 +1891,21 @@ class FloodAwarePathfinder:
         ty, tx = float(t_data["y"]), float(t_data["x"])
         lat_scale = 111000.0
         lon_scale = 111000.0 * math.cos(math.radians(ty))
-        coords_yx = getattr(self, "_node_coords_yx", {})
-        nodes_map = graph_ref._node
+        coords_yx = dict(getattr(self, "_node_coords_yx", {}))
+        for ex_id, ex_nd in getattr(graph_ref, "_extra_nodes", {}).items():
+            if "y" in ex_nd and "x" in ex_nd:
+                coords_yx[ex_id] = (float(ex_nd["y"]), float(ex_nd["x"]))
         cache = h_cache if h_cache is not None else {}
 
         def _heuristic(u: Any, _v: Any) -> float:
             val = cache.get(u)
             if val is None:
                 yx = coords_yx.get(u)
-                if yx is not None:
-                    val = eff_scale * math.hypot((yx[0] - ty) * lat_scale, (yx[1] - tx) * lon_scale)
-                else:
-                    nd = nodes_map.get(u)
-                    if nd is None or "y" not in nd or "x" not in nd:
-                        val = 0.0
-                    else:
-                        val = eff_scale * math.hypot(
-                            (float(nd["y"]) - ty) * lat_scale,
-                            (float(nd["x"]) - tx) * lon_scale,
-                        )
+                val = (
+                    eff_scale * math.hypot((yx[0] - ty) * lat_scale, (yx[1] - tx) * lon_scale)
+                    if yx is not None
+                    else 0.0
+                )
                 cache[u] = val
             return val
 
@@ -1995,6 +1926,11 @@ class FloodAwarePathfinder:
         """
         if not origin_cands or not dest_cands:
             return None
+        if edge_filter_fn is not None:
+            if not any(edge_filter_fn(c["edge_data"]) for c in origin_cands) or not any(
+                edge_filter_fn(c["edge_data"]) for c in dest_cands
+            ):
+                return None
 
         is_dir = base_graph.is_directed()
         is_multi = base_graph.is_multigraph()
@@ -2072,6 +2008,8 @@ class FloodAwarePathfinder:
         for idx, cand in enumerate(origin_cands):
             u, v, key, ratio = cand["u"], cand["v"], cand["key"], cand["ratio"]
             ed = cand["edge_data"]
+            if edge_filter_fn is not None and not edge_filter_fn(ed):
+                continue
             if ratio <= 1e-4 or ratio >= 1.0 - 1e-4:
                 snap_node = u if ratio <= 1e-4 else v
                 if snap_node not in base_adj:
@@ -2093,18 +2031,22 @@ class FloodAwarePathfinder:
             if v not in base_adj and (is_dir or u not in base_adj):
                 continue
 
-            seg1, seg2, snap_xy, _ = self.split_edge_at_point(
-                u=u,
-                v=v,
-                coords=origin_coords,
-                key=key,
-                line=cand["line"],
-                d_proj=cand["d_proj"],
-                ratio=ratio,
-            )
+            split_cached = cand.get("_split_tuple")
+            if split_cached is None:
+                split_cached = self.split_edge_at_point(
+                    u=u,
+                    v=v,
+                    coords=origin_coords,
+                    key=key,
+                    line=cand["line"],
+                    d_proj=cand["d_proj"],
+                    ratio=ratio,
+                )
+                cand["_split_tuple"] = split_cached
+            seg1, seg2, snap_xy, _ = split_cached
             seg2_ok = v in base_adj and (edge_filter_fn is None or edge_filter_fn(seg2))
             seg1_ok = (not is_dir) and (u in base_adj) and (edge_filter_fn is None or edge_filter_fn(seg1))
-            if not seg2_ok and not seg1_ok and not dest_cands:
+            if not seg2_ok and not seg1_ok:
                 continue
 
             v_snap_o = f"__V_SNAP_O_{idx}__"
@@ -2123,6 +2065,8 @@ class FloodAwarePathfinder:
         for idx, cand in enumerate(dest_cands):
             u, v, key, ratio = cand["u"], cand["v"], cand["key"], cand["ratio"]
             ed = cand["edge_data"]
+            if edge_filter_fn is not None and not edge_filter_fn(ed):
+                continue
             if ratio <= 1e-4 or ratio >= 1.0 - 1e-4:
                 snap_node = u if ratio <= 1e-4 else v
                 if snap_node not in base_adj:
@@ -2144,17 +2088,23 @@ class FloodAwarePathfinder:
             if u not in base_adj and (is_dir or v not in base_adj):
                 continue
 
-            seg1, seg2, snap_xy, _ = self.split_edge_at_point(
-                u=u,
-                v=v,
-                coords=dest_coords,
-                key=key,
-                line=cand["line"],
-                d_proj=cand["d_proj"],
-                ratio=ratio,
-            )
+            split_cached = cand.get("_split_tuple")
+            if split_cached is None:
+                split_cached = self.split_edge_at_point(
+                    u=u,
+                    v=v,
+                    coords=dest_coords,
+                    key=key,
+                    line=cand["line"],
+                    d_proj=cand["d_proj"],
+                    ratio=ratio,
+                )
+                cand["_split_tuple"] = split_cached
+            seg1, seg2, snap_xy, _ = split_cached
             seg1_ok = u in base_adj and (edge_filter_fn is None or edge_filter_fn(seg1))
             seg2_ok = (not is_dir) and (v in base_adj) and (edge_filter_fn is None or edge_filter_fn(seg2))
+            if not seg1_ok and not seg2_ok:
+                continue
 
             v_snap_d = f"__V_SNAP_D_{idx}__"
             extra_nodes[v_snap_d] = {"y": snap_xy[0], "x": snap_xy[1], "is_virtual_snap": True}
@@ -2417,18 +2367,13 @@ class FloodAwarePathfinder:
         """
         t_start = time.perf_counter()
 
-        # Điều hướng từ đồ thị hành lang thưa sang đồ thị chi tiết SQLite khi điểm cách xa giao lộ > 60m
+        origin_cands = self._find_snap_candidate_edges(origin_coords)
+        dest_cands = self._find_snap_candidate_edges(dest_coords)
+
+        # Điều hướng từ đồ thị hành lang thưa sang đồ thị chi tiết SQLite khi điểm cách xa cạnh hành lang > 60m
         if self._is_corridor_graph and os.environ.get("PYTHON_DOTENV_DISABLED") != "1":
-            near_o = self.find_nearest_node(origin_coords)
-            near_d = self.find_nearest_node(dest_coords)
-            o_node_data = self.graph.nodes.get(near_o, {})
-            d_node_data = self.graph.nodes.get(near_d, {})
-            o_gap = SpatialService.haversine_distance_m(
-                origin_coords, (float(o_node_data.get("y", 0.0)), float(o_node_data.get("x", 0.0)))
-            )
-            d_gap = SpatialService.haversine_distance_m(
-                dest_coords, (float(d_node_data.get("y", 0.0)), float(d_node_data.get("x", 0.0)))
-            )
+            o_gap = float(origin_cands[0]["snap_dist_m"]) if origin_cands else float("inf")
+            d_gap = float(dest_cands[0]["snap_dist_m"]) if dest_cands else float("inf")
             if o_gap > 60.0 or d_gap > 60.0:
                 detail_pf = self._get_sqlite_detail_pathfinder()
                 if detail_pf is not None:
@@ -2456,8 +2401,6 @@ class FloodAwarePathfinder:
                 )
             return float(d.get("effective_length_m", d.get("length_m", d.get("length", 100.0))))
 
-        origin_cands = self._find_snap_candidate_edges(origin_coords)
-        dest_cands = self._find_snap_candidate_edges(dest_coords)
         use_snap_edge = bool(origin_cands and dest_cands)
 
         use_corridor_clipping = (not self._is_corridor_graph) and self.graph.number_of_nodes() > 500
@@ -2592,7 +2535,14 @@ class FloodAwarePathfinder:
                             max_detour_ratio=max_detour_ratio,
                         )
                     except (nx.NetworkXNoPath, nx.NodeNotFound):
-                        pass
+                        extra_a = getattr(search_g, "_extra_adj", None)
+                        if isinstance(extra_a, dict):
+                            orig_out = extra_a.get(self.VIRTUAL_ORIGIN, {})
+                            dest_in_cnt = sum(
+                                1 for u_k, nbrs in extra_a.items() if u_k != self.VIRTUAL_ORIGIN and self.VIRTUAL_DEST in nbrs
+                            )
+                            if len(orig_out) <= 1 and dest_in_cnt <= 1:
+                                raise
             return self.calibrate_beta_and_gamma(
                 start_node=p1_start,
                 end_node=p1_end,
@@ -2791,21 +2741,31 @@ class FloodAwarePathfinder:
         Dijkstra tìm đồng thời 2 tuyến P_short và P_safe qua nhiều lần chạy lặp.
         Mục tiêu SLA: thời gian trung bình < 50ms.
         """
+        import gc
+
         runs = max(1, int(iterations))
         latencies_ms: List[float] = []
         last_result: Optional[ComputationResult] = None
 
-        for _ in range(runs):
-            t0 = time.perf_counter()
-            last_result = self.compute_routes(
-                origin_coords=origin_coords,
-                dest_coords=dest_coords,
-                rain_level=rain_level,
-                vehicle_type=vehicle_type,
-                tide_level=tide_level,
-            )
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            latencies_ms.append(elapsed_ms)
+        gc_was_enabled = gc.isenabled()
+        gc.collect()
+        if gc_was_enabled:
+            gc.disable()
+        try:
+            for _ in range(runs):
+                t0 = time.perf_counter()
+                last_result = self.compute_routes(
+                    origin_coords=origin_coords,
+                    dest_coords=dest_coords,
+                    rain_level=rain_level,
+                    vehicle_type=vehicle_type,
+                    tide_level=tide_level,
+                )
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                latencies_ms.append(elapsed_ms)
+        finally:
+            if gc_was_enabled:
+                gc.enable()
 
         avg_ms = sum(latencies_ms) / len(latencies_ms)
         max_ms = max(latencies_ms)
@@ -2955,19 +2915,19 @@ class FloodAwarePathfinder:
             edge_data = self._get_single_edge_dict(prev_node, node_id, graph_ref=g_ref)
 
             # 1. Trích xuất toàn bộ điểm uốn (waypoints) dọc theo WKT LineString của đoạn đường / đoạn tách ảo
-            line_geom = EdgeSplitter._orient_linestring(
-                edge_data.get("geometry"), prev_coord, curr_coord
-            )
-            if line_geom is not None:
-                for lon_val, lat_val in line_geom.coords:
-                    pt = (round(float(lat_val), 6), round(float(lon_val), 6))
-                    if not coords or coords[-1] != pt:
-                        coords.append(pt)
-            else:
-                if not coords or coords[-1] != prev_coord:
-                    coords.append(prev_coord)
-                if not coords or coords[-1] != curr_coord:
-                    coords.append(curr_coord)
+            oriented_pts = edge_data.get("_oriented_coords")
+            if oriented_pts is None:
+                line_geom = EdgeSplitter._orient_linestring(
+                    edge_data.get("geometry"), prev_coord, curr_coord
+                )
+                oriented_pts = (
+                    tuple((round(float(lat_v), 6), round(float(lon_v), 6)) for lon_v, lat_v in line_geom.coords)
+                    if line_geom is not None
+                    else (prev_coord, curr_coord)
+                )
+            for pt in oriented_pts:
+                if not coords or coords[-1] != pt:
+                    coords.append(pt)
 
             # 2. Cộng dồn chiều dài, rủi ro và mặt cắt độ cao 3D
             edge_len = float(edge_data.get("length_m", edge_data.get("length", 100.0)))

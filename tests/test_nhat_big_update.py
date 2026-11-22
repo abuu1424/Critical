@@ -135,9 +135,13 @@ def test_real_sqlite_house_number_linear_interpolation(
     assert htp_q7.coords[0] > 10.73 and htp_nb.coords[0] < 10.72
     assert SpatialService.haversine_distance_m(htp_q7.coords, htp_nb.coords) > 1000.0
 
-    # Hẻm mang đúng số nhà trong SQLite trả về exact_housenumber
+    # Hẻm mang đúng số nhà trong SQLite trả về exact_housenumber + kiểm chứng _interpolate_house_on_street đầy đủ nhánh
     r_alley = SpatialService.geocode_offline_with_metadata("517 Lê Văn Lương")
     assert r_alley is not None and r_alley.confidence == "exact_housenumber"
+    assert SpatialService._interpolate_house_on_street("702", "nguyen van linh") is not None
+    assert SpatialService._interpolate_house_on_street("1", "tran xuan soan") is not None
+    assert SpatialService._interpolate_house_on_street("350", "tran xuan soan") is not None
+    assert SpatialService._interpolate_house_on_street("9999", "tran xuan soan") is not None
 
 
 def test_sqlite_places_and_backbone_interpolation_variants(
@@ -218,9 +222,11 @@ def test_sqlite_places_and_backbone_interpolation_variants(
     assert r_one_low is not None and r_one_high is not None
     assert r_one_low.coords[1] < r_one_high.coords[1]
 
-    # 5. Nhánh WKT lỗi -> không crash
+    # 5. Nhánh WKT lỗi -> không crash + kiểm thử _interpolate_house_on_street trực tiếp
     assert SpatialService.geocode_offline_with_metadata("12 Đường Vỡ Hình") is None
     assert SpatialService.geocode_with_metadata("") is None
+    assert SpatialService._interpolate_house_on_street("", "duong thu don", db_path=str(db_file)) is None
+    assert SpatialService._interpolate_house_on_street("120", "duong dao neo", db_path=str(db_file)) is None
 
     # 6. AddressAutocompleteService đọc được cả bảng `places` của SQLite
     ac = AddressAutocompleteService(db_path=str(db_file))

@@ -690,42 +690,29 @@ class SpatialService:
                     cols = {r[1] for r in cur.execute("PRAGMA table_info(places)").fetchall()}
                     if {"lat", "lon"}.issubset(cols):
                         c_name = "name" if "name" in cols else "''"
-                        c_num = (
-                            "house_number"
-                            if "house_number" in cols
-                            else ("housenumber" if "housenumber" in cols else ("addr_housenumber" if "addr_housenumber" in cols else "''"))
-                        )
-                        c_st = (
-                            "street_name"
-                            if "street_name" in cols
-                            else ("norm_street" if "norm_street" in cols else ("street" if "street" in cols else ("addr_street" if "addr_street" in cols else "''")))
-                        )
-                        c_src = "source" if "source" in cols else "''"
+                        c_num = next((c for c in ("house_number", "housenumber", "addr_housenumber") if c in cols), "''")
+                        c_st = next((c for c in ("street_name", "norm_street", "street", "addr_street") if c in cols), "''")
+                        has_src = "source" in cols
+                        where_src = " AND COALESCE(source, '') != 'osm_linear_interpolated'" if has_src else ""
                         order_clause = (
-                            " ORDER BY CASE COALESCE(source, '') "
-                            "WHEN 'osm_verified_address' THEN 0 "
-                            "WHEN 'osm_curated_poi' THEN 1 "
-                            "ELSE 2 END"
-                            if "source" in cols
+                            " ORDER BY CASE COALESCE(source, '') WHEN 'osm_verified_address' THEN 0 WHEN 'osm_curated_poi' THEN 1 ELSE 2 END"
+                            if has_src
                             else ""
                         )
-                        where_src = " AND COALESCE(source, '') != 'osm_linear_interpolated'" if "source" in cols else ""
-                        for raw_name, raw_num, raw_st, lat_v, lon_v, _src_v in cur.execute(
-                            f"SELECT COALESCE({c_name}, ''), COALESCE({c_num}, ''), COALESCE({c_st}, ''), lat, lon, COALESCE({c_src}, '') "
+                        for raw_name, raw_num, raw_st, lat_v, lon_v in cur.execute(
+                            f"SELECT COALESCE({c_name}, ''), COALESCE({c_num}, ''), COALESCE({c_st}, ''), lat, lon "
                             f"FROM places WHERE lat IS NOT NULL AND lon IS NOT NULL{where_src}{order_clause}"
                         ).fetchall():
                             coords = (float(lat_v), float(lon_v))
                             n_str = str(raw_name).strip()
                             hn_str = strip_vietnamese_accents(str(raw_num))
-                            st_str = _SHORT_ROAD_PREFIX_RE.sub("", strip_vietnamese_accents(str(raw_st))).strip()
-                            st_str = _ADMIN_SUFFIX_RE.sub("", st_str).strip(" ,")
-                            if n_str and not hn_str:
-                                poi_by_name.setdefault(strip_vietnamese_accents(n_str), (coords, n_str))
-                            elif n_str and hn_str and str(_src_v) != "osm_linear_interpolated":
+                            st_str = _ADMIN_SUFFIX_RE.sub(
+                                "", _SHORT_ROAD_PREFIX_RE.sub("", strip_vietnamese_accents(str(raw_st))).strip()
+                            ).strip(" ,")
+                            if n_str:
                                 poi_by_name.setdefault(strip_vietnamese_accents(n_str), (coords, n_str))
                             if hn_str and st_str:
-                                label = f"{raw_num} {raw_st}".strip()
-                                by_housenumber.setdefault((hn_str, st_str), (coords, label))
+                                by_housenumber.setdefault((hn_str, st_str), (coords, f"{raw_num} {raw_st}".strip()))
         except Exception:
             cls._SQLITE_PLACES_CACHE[db_path] = (poi_by_name, by_housenumber)
             return poi_by_name, by_housenumber
@@ -821,20 +808,6 @@ class SpatialService:
             best_end = parent[best_end]
         seq.reverse()
         return seq
-
-    @classmethod
-    def _has_house_milestones_for_street(cls, street_norm: str, db_path: Optional[str] = None) -> bool:
-        target_db = db_path or cls.DEFAULT_SQLITE_PATH
-        cls._get_sqlite_cache(target_db)
-        house_map = cls._SQLITE_HOUSE_CACHE.get(target_db, {})
-        st_core = _SHORT_ROAD_PREFIX_RE.sub("", (street_norm or "").strip()).strip() or (street_norm or "").strip()
-        if not st_core:
-            return False
-        if house_map.get(st_core) or house_map.get(street_norm):
-            return True
-        if len(st_core) >= 4:
-            return any(st_core in k or (len(k) >= 4 and k in st_core) for k in house_map)
-        return False
 
     @classmethod
     def _interpolate_house_on_street(
