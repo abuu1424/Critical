@@ -6,11 +6,13 @@ Kiểm thử toàn diện 3 nâng cấp kỹ thuật trọng tâm của Nguyễn
 3. Mô hình Địa hình 3D DEM uốn lượn theo đường cong thật (origin = (0, 0), không còn y hằng số -110 / +120).
 """
 
+import json
 import os
 from pathlib import Path
 import shutil
 import sys
 import time
+import urllib.request
 
 import networkx as nx
 import pytest
@@ -393,3 +395,78 @@ def test_saigon_wonderland_and_random_non_fixed_places_geocoding() -> None:
     # Địa danh hoàn toàn lạ kèm ', Quận 7' phải trả về None ở tầng offline (để chuyển sang Nominatim/ArcGIS),
     # không được bắt nhầm vào tâm 'quan 7'
     assert SpatialService.geocode_offline_with_metadata("Quán Cà Phê Ảo Không Tồn Tại XYZ, Quận 7") is None
+
+
+def test_geocode_nominatim_and_arcgis_bounded_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Kiểm thử offline nhánh dự phòng Nominatim + ArcGIS World Geocoder giới hạn Nam Sài Gòn
+    (mock urllib.request.urlopen): chấp nhận kết quả cụ thể trong khung Q7/Q8/Nhà Bè, dùng cache
+    ở lần gọi lặp và loại bỏ kết quả chung chung cỡ thành phố/quận.
+    """
+    monkeypatch.setattr(SpatialService, "_NOMINATIM_CACHE", {})
+    calls: list[str] = []
+
+    class _FakeResponse:
+        def __init__(self, payload: object) -> None:
+            self._raw = json.dumps(payload).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self) -> "_FakeResponse":
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> bool:
+            return False
+
+    def _fake_urlopen(req, timeout: float = 2.5):
+        del timeout
+        url = req.full_url
+        calls.append(url)
+        if "nominatim.openstreetmap.org" in url:
+            if "Dia+Diem+Chung+Chung" in url:
+                raise OSError("network disabled in unit test")
+            return _FakeResponse([])
+        if "geocode.arcgis.com" in url:
+            if "Dia+Diem+Chung+Chung" in url:
+                return _FakeResponse(
+                    {
+                        "candidates": [
+                            {
+                                "address": "Hồ Chí Minh",
+                                "score": 85.0,
+                                "location": {"y": 10.72, "x": 106.72},
+                            }
+                        ]
+                    }
+                )
+            return _FakeResponse(
+                {
+                    "candidates": [
+                        {
+                            "address": "Long Hoa Cổ Tự",
+                            "score": 88.0,
+                            "location": {"y": 10.717753, "x": 106.735645},
+                        }
+                    ]
+                }
+            )
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+
+    # Ca 1: Nominatim rỗng -> ArcGIS trả về địa danh hợp lệ & cache lần 2 không gọi lại urlopen
+    coords_ok = SpatialService._geocode_nominatim_bounded("Chùa Long Hoa Mới")
+    assert coords_ok == pytest.approx((10.717753, 106.735645), abs=1e-6)
+    calls_after_first = len(calls)
+    assert calls_after_first == 2
+    assert SpatialService._geocode_nominatim_bounded("Chùa Long Hoa Mới") == coords_ok
+    assert len(calls) == calls_after_first
+
+    # Ca 2: Nominatim lỗi kết nối & ArcGIS trả về tâm 'Hồ Chí Minh' -> bị lọc loại, trả None
+    assert SpatialService._geocode_nominatim_bounded("Dia Diem Chung Chung") is None
+
+    # Ca 3: Chuỗi ngắn < 3 ký tự -> trả None ngay không gọi mạng
+    calls_before_short = len(calls)
+    assert SpatialService._geocode_nominatim_bounded("ab") is None
+    assert len(calls) == calls_before_short
