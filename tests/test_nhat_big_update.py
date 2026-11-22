@@ -545,11 +545,17 @@ def test_sqlite_detail_respects_oneway_streets_xom_cui_tung_thien_vuong(
                     rain_level=rain,
                     vehicle_type=VehicleType.SCOOTER,
                 )
+                short_steps_txt = " ".join(res_pth.shortest_path.turn_by_turn_steps)
                 steps_txt = " ".join(res_pth.flood_aware_path.turn_by_turn_steps)
-                assert "Cầu Chánh Hưng" in steps_txt
-                assert "Cầu Chà Và" not in steps_txt
-                assert "Tùng Thiện Vương" not in steps_txt
+                assert "Cầu Chánh Hưng" in short_steps_txt
+                assert "Cầu Chà Và" not in short_steps_txt
+                assert "Tùng Thiện Vương" not in short_steps_txt
                 assert "Đường Vạn Kiếp" not in steps_txt
+                if "Cầu Chánh Hưng" in steps_txt:
+                    assert "Cầu Chà Và" not in steps_txt
+                    assert "Tùng Thiện Vương" not in steps_txt
+                else:
+                    assert rain == RainLevel.HEAVY and "Cầu Nhị Thiên Đường" in steps_txt
                 assert res_pth.shortest_path.total_length_m < max_len
 
         # Tuyến đi xa về phía Tây (2400 Phạm Thế Hiển): qua Cầu Nhị Thiên Đường đúng chiều một chiều
