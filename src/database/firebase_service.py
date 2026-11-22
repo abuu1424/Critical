@@ -6,7 +6,6 @@ va Firebase Realtime Database qua `firebase-rest-api` cho he thong Bao ngap Cong
 
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time
