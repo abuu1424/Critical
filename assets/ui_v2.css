@@ -394,19 +394,19 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 .stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"],
 .stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"]:hover,
 .stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"][aria-expanded="true"] {
-    min-height: 48px !important;
-    padding: 0 20px 0 16px !important;
+    min-height: 46px !important;
+    padding: 0 18px 0 14px !important;
     border-radius: 999px !important;
-    border: 0 !important;
+    border: 1px solid #0B5F59 !important;
     color: #FFFFFF !important;
-    background: linear-gradient(135deg, #0F766E 0%, #0E7490 100%) !important;
-    box-shadow: 0 8px 24px rgba(15, 118, 110, 0.35), 0 2px 6px rgba(15, 23, 42, 0.12) !important;
-    transition: transform .18s var(--v2-ease), box-shadow .18s var(--v2-ease) !important;
+    background: #0F766E !important;   /* màu đặc, không gradient/quầng sáng */
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18) !important;
+    transition: transform .15s var(--v2-ease), background-color .15s var(--v2-ease) !important;
 }
 
 .stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"]:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 12px 28px rgba(15, 118, 110, 0.42), 0 2px 6px rgba(15, 23, 42, 0.12) !important;
+    transform: translateY(-1px);
+    background: #115E59 !important;
 }
 
 .st-key-map_ai_fab button[data-testid="stPopoverButton"] p,
@@ -416,9 +416,36 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     font-size: 15px !important;
 }
 
+/* Khung "Hỏi trợ lý": cột dọc hẹp (~344px) thay vì ngang ~700px che bản đồ. Nhận diện bằng .fab-marker vì
+   thân popover được Streamlit vẽ ngoài .st-key-map_ai_fab. Popover "Lớp hiển thị" không bị ảnh hưởng. */
+[data-testid="stPopoverBody"]:has(.fab-marker) {
+    width: 344px !important;
+    min-width: 0 !important;
+    max-width: calc(100vw - 32px) !important;
+    max-height: min(600px, calc(100vh - 150px)) !important;
+    overflow-y: auto !important;
+}
+
+.fab-marker {
+    display: none;
+}
+
+.fab-question {
+    margin: 10px 0 6px auto;
+    max-width: 88%;
+    width: fit-content;
+    padding: 8px 12px;
+    border-radius: 12px 12px 4px 12px;
+    background: #0F766E;
+    color: #FFFFFF;
+    font-size: 13.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
 .fab-answer {
-    margin-top: 10px;
-    max-height: 240px;
+    margin: 0 0 10px;
+    max-height: 176px;
     overflow-y: auto;
     padding: 10px 12px;
     border-radius: 10px;
@@ -427,6 +454,7 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     font-size: 13.5px;
     line-height: 1.55;
     color: var(--v2-fg);
+    overflow-wrap: anywhere;
 }
 
 .fab-answer-meta {
@@ -468,11 +496,110 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     padding: 22px 24px;
     border-radius: 20px;
     color: #FFFFFF;
-    background:
-        radial-gradient(120% 140% at 0% 0%, rgba(255, 255, 255, .16) 0%, rgba(255, 255, 255, 0) 55%),
-        linear-gradient(135deg, #0F766E 0%, #0E7490 55%, #1E40AF 100%);
-    box-shadow: 0 12px 32px rgba(14, 116, 144, 0.28);
+    /* nền loang xanh lá → xanh dương; mỗi kiểu thời tiết (.wx-scene-*) đổi tông bên dưới */
+    background: linear-gradient(135deg, #059669 0%, #0D9488 38%, #0284C7 72%, #2563EB 100%);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 10px 30px rgba(2, 132, 199, 0.22);
     margin: 4px 0 6px;
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    text-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
+}
+
+.wx-now > .wx-now-main,
+.wx-now > .wx-tiles { position: relative; z-index: 1; }
+
+/* ---- tông màu theo thời tiết (tham khảo app Thời tiết của iPhone) ---- */
+.wx-scene-clear {
+    background:
+        radial-gradient(120% 90% at 88% -10%, rgba(253, 224, 71, 0.55) 0%, rgba(253, 224, 71, 0) 45%),
+        linear-gradient(135deg, #10B981 0%, #0EA5A4 35%, #0EA5E9 70%, #2563EB 100%);
+}
+.wx-scene-partly {
+    background:
+        radial-gradient(90% 70% at 85% -5%, rgba(253, 224, 71, 0.32) 0%, rgba(253, 224, 71, 0) 45%),
+        linear-gradient(135deg, #059669 0%, #0D9488 40%, #0284C7 75%, #1D4ED8 100%);
+}
+.wx-scene-cloudy {
+    background: linear-gradient(135deg, #3F7F72 0%, #3E7C8C 45%, #4A6FA0 80%, #475B8C 100%);
+}
+.wx-scene-rain {
+    background: linear-gradient(160deg, #115E59 0%, #155E75 40%, #1E40AF 85%, #1E3A8A 100%);
+}
+.wx-scene-storm {
+    background: linear-gradient(160deg, #134E4A 0%, #1E3A5F 45%, #312E81 85%, #1E1B4B 100%);
+}
+.wx-scene-clear-night,
+.wx-scene-partly-night {
+    background: linear-gradient(160deg, #064E3B 0%, #0B3B4A 40%, #0F2A5C 75%, #0B1B3F 100%);
+}
+
+/* ---- lớp hiệu ứng ---- */
+.wx-fx { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; border-radius: inherit; }
+
+.wx-fx-sun {
+    position: absolute; top: -70px; right: -50px; width: 260px; height: 260px; border-radius: 50%;
+    background: radial-gradient(circle, #FEF9C3 0%, #FDE047 24%, rgba(253, 224, 71, .45) 42%, rgba(253, 224, 71, 0) 70%);
+    animation: wxSunPulse 6s ease-in-out infinite;
+}
+.wx-fx-sun-sm { width: 190px; height: 190px; top: -60px; right: 6%; opacity: .85; }
+.wx-fx-rays {
+    position: absolute; inset: -60%; border-radius: 50%;
+    background: repeating-conic-gradient(from 0deg, rgba(255, 255, 255, .16) 0deg 5deg, rgba(255, 255, 255, 0) 5deg 18deg);
+    -webkit-mask: radial-gradient(circle, #000 18%, transparent 62%);
+            mask: radial-gradient(circle, #000 18%, transparent 62%);
+    animation: wxSpin 60s linear infinite;
+}
+
+.wx-fx-cloud {
+    position: absolute; left: -220px; width: 180px; height: 56px; border-radius: 56px;
+    background: rgba(255, 255, 255, .78);
+    filter: blur(1px);
+    transform: scale(var(--s, 1));
+    animation-name: wxDrift; animation-timing-function: linear; animation-iteration-count: infinite;
+    opacity: .55;
+}
+.wx-fx-cloud::before, .wx-fx-cloud::after {
+    content: ""; position: absolute; background: inherit; border-radius: 50%;
+}
+.wx-fx-cloud::before { width: 80px; height: 80px; left: 26px; top: -40px; }
+.wx-fx-cloud::after { width: 104px; height: 104px; left: 66px; top: -56px; }
+.wx-scene-cloudy .wx-fx-cloud { opacity: .42; }
+.wx-scene-rain .wx-fx-cloud, .wx-scene-storm .wx-fx-cloud { background: rgba(203, 213, 225, .55); opacity: .5; }
+.wx-scene-partly-night .wx-fx-cloud { opacity: .25; }
+
+.wx-fx-drop {
+    position: absolute; top: -28px; width: 2px; height: 24px; border-radius: 2px;
+    background: linear-gradient(to bottom, rgba(255, 255, 255, 0), rgba(224, 242, 254, .95));
+    animation: wxRain linear infinite;
+}
+
+.wx-fx-flash {
+    position: absolute; inset: 0; background: rgba(255, 255, 255, .55); opacity: 0;
+    animation: wxFlash 7s ease-out infinite;
+}
+
+.wx-fx-moon {
+    position: absolute; top: 18px; right: 7%; width: 64px; height: 64px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #FEFCE8, #E2E8F0 70%);
+    box-shadow: 0 0 40px rgba(254, 252, 232, .45);
+}
+.wx-fx-star {
+    position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #FFFFFF;
+    animation: wxTwinkle 3s ease-in-out infinite;
+}
+
+@keyframes wxSpin { to { transform: rotate(360deg); } }
+@keyframes wxSunPulse { 0%, 100% { transform: scale(1); opacity: .95; } 50% { transform: scale(1.06); opacity: 1; } }
+@keyframes wxDrift { from { left: -240px; } to { left: 105%; } }
+@keyframes wxRain { from { transform: translate3d(0, 0, 0) rotate(12deg); } to { transform: translate3d(-60px, 420px, 0) rotate(12deg); } }
+@keyframes wxFlash { 0%, 88%, 100% { opacity: 0; } 89% { opacity: .9; } 90% { opacity: .1; } 91.5% { opacity: .7; } 93% { opacity: 0; } }
+@keyframes wxTwinkle { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+    .wx-fx-sun, .wx-fx-rays, .wx-fx-cloud, .wx-fx-drop, .wx-fx-flash, .wx-fx-star { animation: none !important; }
+    .wx-fx-cloud { left: 55%; }
+    .wx-fx-drop { display: none; }
 }
 
 .wx-place { display: flex; flex-direction: column; gap: 2px; }
@@ -499,9 +626,10 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     align-items: flex-start;
     padding: 12px;
     border-radius: 14px;
-    background: rgba(255, 255, 255, .14);
+    background: rgba(15, 23, 42, .16);   /* kính mờ nhẹ để chữ rõ trên nền loang */
     border: 1px solid rgba(255, 255, 255, .22);
     backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     min-width: 0;
 }
 
@@ -712,3 +840,45 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     color: var(--v2-fg-muted) !important;
     opacity: 1 !important;
 }
+
+/* thông báo trang Dự báo thời tiết: tự chuyển nguồn / số liệu cũ / ngoại tuyến */
+.wx-notice {
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 14px;
+    line-height: 1.5;
+    margin: 4px 0 10px;
+    border: 1px solid var(--v2-border);
+}
+.wx-notice-info { background: #F0F9FF; border-color: #BAE6FD; color: #0C4A6E; }
+.wx-notice-warn { background: #FFFBEB; border-color: #FDE68A; color: #78350F; }
+
+/* ---------------------------------------------------------------- bố cục gọn: vừa một màn hình
+   Các khối rỗng (thẻ <style>, script chạy ngầm, thẻ mở/đóng .tab-view-enter) vẫn chiếm một khoảng gap 16px
+   trong cột dọc của Streamlit → đưa ra khỏi luồng bố cục. */
+[data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"] > style:only-child),
+[data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"] > .tab-view-enter:empty),
+[data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"]:empty),
+[data-testid="stLayoutWrapper"]:has(> .st-key-fa_hidden_js) {
+    position: absolute !important;
+    width: 0 !important;
+    height: 0 !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+    pointer-events: none;
+}
+
+[data-testid="stMainBlockContainer"], .block-container {
+    padding-top: .5rem !important;
+    padding-bottom: .75rem !important;
+}
+
+[data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] {
+    gap: .6rem !important;
+}
+
+/* cột trái trang Bản đồ: khoảng cách giữa các ô nhập */
+.st-key-route_inputs [data-testid="stVerticalBlock"] { gap: .35rem !important; }
+.st-key-route_inputs [data-testid="stWidgetLabel"] { margin-bottom: 2px !important; min-height: 0 !important; }
+[data-testid="stSlider"] { padding-bottom: 0 !important; margin-bottom: -6px; }
+.empty-state-box { padding: 10px 12px !important; margin-top: 0 !important; }

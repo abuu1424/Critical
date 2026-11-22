@@ -20,6 +20,7 @@ except ImportError:
 from src.schemas.pipeline_schemas import ComputationResult
 from src.ui.charts import _build_3d_terrain_surface_figure
 from src.ui.embed import embed_html
+from src.ui.theme_mode import themed_plotly_chart
 
 
 def _render_folium_component(m: folium.Map, height: int = 580, map_key: str = "folium_map") -> None:
@@ -27,6 +28,14 @@ def _render_folium_component(m: folium.Map, height: int = 580, map_key: str = "f
     Hiển thị bản đồ Folium tức thì qua embed_html (st.iframe), chuẩn hóa CSS trong iframe
     và giảm độ đậm nhãn khu phố khi chưa zoom gần.
     """
+    if st.session_state.get("ui_dark_mode", False):
+        # Giao diện tối: chỉ đảo màu lớp ô bản đồ (tile) trong tài liệu của chính bản đồ; đường đi và marker giữ màu.
+        m.get_root().header.add_child(folium.Element(
+            "<style>"
+            ".leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9) saturate(0.7); }"
+            ".leaflet-container { background: #0D1117 !important; }"
+            "</style>"
+        ))
     if hasattr(st, "iframe") or st_folium is None:
         raw_html = m._repr_html_()
         clean_iframe_css = (
@@ -195,7 +204,7 @@ def render_3d_map(
     - Nhãn công trình/khu phố chỉ hiển thị gọn qua tooltip khi trỏ chuột hoặc zoom gần.
     """
     if terrain_mode:
-        st.plotly_chart(
+        themed_plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
             width="stretch",
             config={"displayModeBar": False},
@@ -206,7 +215,7 @@ def render_3d_map(
     try:
         import pydeck as pdk
     except ImportError:
-        st.plotly_chart(
+        themed_plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
             width="stretch",
             config={"displayModeBar": False},

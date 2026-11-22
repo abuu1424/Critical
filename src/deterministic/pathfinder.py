@@ -20,7 +20,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 import networkx as nx
-from shapely import STRtree
+from shapely import STRtree, wkt
+from shapely.affinity import scale
 from shapely.geometry import LineString, Point, box
 from shapely.ops import substring
 
@@ -125,26 +126,113 @@ class _MergedNbrMap(Mapping):
 class _OverlayAdjMap(Mapping):
     """Danh sách kề read-only O(1) theo truy vấn, không sao chép hay làm biến đổi đồ thị gốc."""
 
-    __slots__ = ("_base_adj", "_extra_adj", "_extra_nodes")
+    __slots__ = (
+        "_base_adj",
+        "_extra_adj",
+        "_extra_nodes",
+        "_use_fast_raw",
+        "_raw_adj",
+        "_node_ok",
+        "_edge_ok",
+        "_nbr_cache",
+    )
 
     def __init__(
         self,
-        base_adj: Mapping,
+        base_graph: Any,
         extra_adj: Dict[Any, Dict[Any, Any]],
         extra_nodes: Dict[Any, Dict[str, Any]],
     ) -> None:
-        self._base_adj = base_adj
+        self._base_adj = base_graph._adj
         self._extra_adj = extra_adj
         self._extra_nodes = extra_nodes
+        self._nbr_cache: Dict[Any, Mapping] = {}
+
+        if not base_graph.is_multigraph() and hasattr(base_graph, "_graph"):
+            node_filters = []
+            edge_filters = []
+            cur = base_graph
+            while hasattr(cur, "_graph"):
+                nf = getattr(cur, "_NODE_OK", None)
+                ef = getattr(cur, "_EDGE_OK", None)
+                if nf is not None and nf is not nx.classes.filters.no_filter and getattr(nf, "__name__", "") != "no_filter":
+                    node_filters.append(nf)
+                if ef is not None and ef is not nx.classes.filters.no_filter and getattr(ef, "__name__", "") != "no_filter":
+                    edge_filters.append(ef)
+                cur = cur._graph
+            self._use_fast_raw = True
+            self._raw_adj = cur._adj
+            if not node_filters:
+                self._node_ok = None
+            elif len(node_filters) == 1:
+                self._node_ok = node_filters[0]
+            else:
+                self._node_ok = lambda n, _nfs=tuple(node_filters): all(f(n) for f in _nfs)
+            if not edge_filters:
+                self._edge_ok = None
+            elif len(edge_filters) == 1:
+                self._edge_ok = edge_filters[0]
+            else:
+                self._edge_ok = lambda u, v, _efs=tuple(edge_filters): all(f(u, v) for f in _efs)
+        else:
+            self._use_fast_raw = False
+            self._raw_adj = self._base_adj
+            self._node_ok = None
+            self._edge_ok = None
 
     def __contains__(self, u: Any) -> bool:
-        return u in self._extra_adj or u in self._extra_nodes or u in self._base_adj
+        if u in self._extra_adj or u in self._extra_nodes:
+            return True
+        if self._use_fast_raw:
+            return u in self._raw_adj and (self._node_ok is None or self._node_ok(u))
+        return u in self._base_adj
 
     def __getitem__(self, u: Any) -> Mapping:
+        cached = self._nbr_cache.get(u)
+        if cached is not None:
+            return cached
+
+        if self._use_fast_raw:
+            in_extra = u in self._extra_adj
+            in_raw = u in self._raw_adj and (self._node_ok is None or self._node_ok(u))
+            if not in_extra and not in_raw:
+                if u in self._extra_nodes:
+                    return {}
+                raise KeyError(u)
+            nok = self._node_ok
+            eok = self._edge_ok
+            if in_raw and not in_extra and nok is None and eok is None:
+                res = self._raw_adj[u]
+                self._nbr_cache[u] = res
+                return res
+            nbrs: Dict[Any, Any] = {}
+            if in_raw:
+                raw_u = self._raw_adj[u]
+                if nok is None and eok is None:
+                    nbrs.update(raw_u)
+                elif eok is None:
+                    for v, d in raw_u.items():
+                        if nok(v):
+                            nbrs[v] = d
+                elif nok is None:
+                    for v, d in raw_u.items():
+                        if eok(u, v):
+                            nbrs[v] = d
+                else:
+                    for v, d in raw_u.items():
+                        if nok(v) and eok(u, v):
+                            nbrs[v] = d
+            if in_extra:
+                nbrs.update(self._extra_adj[u])
+            self._nbr_cache[u] = nbrs
+            return nbrs
+
         in_extra = u in self._extra_adj
         in_base = u in self._base_adj
         if in_extra and in_base:
-            return _MergedNbrMap(self._base_adj[u], self._extra_adj[u])
+            res = _MergedNbrMap(self._base_adj[u], self._extra_adj[u])
+            self._nbr_cache[u] = res
+            return res
         if in_extra:
             return self._extra_adj[u]
         if in_base:
@@ -176,7 +264,7 @@ class _QueryOverlayGraph:
         self._extra_nodes = extra_nodes
         self._extra_adj = extra_adj
         self._node = _OverlayNodeMap(base_graph._node, extra_nodes)
-        self._adj = _OverlayAdjMap(base_graph._adj, extra_adj, extra_nodes)
+        self._adj = _OverlayAdjMap(base_graph, extra_adj, extra_nodes)
         self.graph = base_graph.graph
 
     def is_directed(self) -> bool:
@@ -736,6 +824,15 @@ class FloodAwarePathfinder:
             geoms.append(line)
             records.append((u, v, key, line, length_m))
 
+        coords_yx: Dict[Any, Tuple[float, float]] = {}
+        coords_list: List[Tuple[Any, float, float]] = []
+        for nid, nd in nodes.items():
+            if "y" in nd and "x" in nd:
+                yf, xf = float(nd["y"]), float(nd["x"])
+                coords_yx[nid] = (yf, xf)
+                coords_list.append((nid, yf, xf))
+        self._node_coords_yx = coords_yx
+        self._node_coords_list = coords_list
         self._edge_records = records
         self._edge_strtree = STRtree(geoms) if geoms else None
         self._edge_strtree_graph_id = id(self.graph)
@@ -1272,6 +1369,54 @@ class FloodAwarePathfinder:
 
         return str(nearest_node)
 
+    def apply_community_feedback_at_point(
+        self,
+        road_name: str,
+        latitude: float,
+        longitude: float,
+        reported_status: str,
+        water_depth_cm: Optional[float] = None,
+        max_distance_m: float = 60.0,
+    ) -> int:
+        """Update only the closest named graph segment to a confirmed report point."""
+        if not (10.64 <= latitude <= 10.77 and 106.61 <= longitude <= 106.77):
+            return 0
+        def road_key(value: str) -> str:
+            value = re.sub(r"\([^)]*\)", "", (value or "").split(",", 1)[0])
+            value = strip_vietnamese_accents(value).casefold()
+            value = re.sub(r"^\s*(?:\d+[a-z]?\s+)?(?:duong\s+)?", "", value)
+            return " ".join(re.findall(r"[a-z0-9]+", value))
+        target = road_key(road_name)
+        if len(target) < 5:
+            return 0
+        lon_scale = 111_320.0 * 0.982
+        point = Point(longitude * lon_scale, latitude * 111_320.0)
+        closest: tuple[float, Optional[str]] = (float("inf"), None)
+        for u, v, data in self.graph.edges(data=True):
+            if road_key(str(data.get("name", ""))) != target:
+                continue
+            edge_id = data.get("sub_edge_id")
+            if not edge_id:
+                continue
+            try:
+                geometry = data.get("geometry")
+                line = wkt.loads(geometry) if isinstance(geometry, str) else geometry
+                if line is None:
+                    start, end = self.graph.nodes[u], self.graph.nodes[v]
+                    line = LineString([(float(start["x"]), float(start["y"])),
+                                       (float(end["x"]), float(end["y"]))])
+                distance = point.distance(scale(line, xfact=lon_scale, yfact=111_320.0, origin=(0, 0)))
+            except (ValueError, TypeError, KeyError):
+                continue
+            if distance < closest[0]:
+                closest = (distance, str(edge_id))
+        if closest[0] > max_distance_m or closest[1] is None:
+            return 0
+        return self.apply_community_feedback_to_graph(
+            location_or_road_name=closest[1], reported_status=reported_status,
+            water_depth_cm=water_depth_cm, strict_edge_id=True,
+        )
+
     # // Pattern B2: Noisy reports — Hàm làm mượt EWMA alpha = 0.35 lọc nhiễu báo cáo cộng đồng
     def apply_community_feedback_to_graph(
         self,
@@ -1279,6 +1424,7 @@ class FloodAwarePathfinder:
         reported_status: str,
         water_depth_cm: Optional[float] = None,
         alpha_ewma: float = 0.35,
+        strict_edge_id: bool = False,
     ) -> int:
         """
         [Pattern B2: Noisy reports]
@@ -1310,7 +1456,9 @@ class FloodAwarePathfinder:
         for _, _, data in self.graph.edges(data=True):
             edge_name_norm = strip_vietnamese_accents(str(data.get("name", "")))
             sub_id_norm = strip_vietnamese_accents(str(data.get("sub_edge_id", "")))
-            if target_norm in edge_name_norm or (sub_id_norm and target_norm == sub_id_norm):
+            if (sub_id_norm and target_norm == sub_id_norm) or (
+                not strict_edge_id and target_norm in edge_name_norm
+            ):
                 old_risk = float(data.get("risk_score", 0.10))
                 old_depth_m = float(data.get("water_depth_m", float(data.get("sink_depth_m", 0.10)) * 0.25))
                 data["risk_score"] = round((1.0 - alpha) * old_risk + alpha * reported_risk, 3)
@@ -1393,20 +1541,34 @@ class FloodAwarePathfinder:
                 return res
             return nx.subgraph_view(target_graph, filter_edge=filter_multi_edge)
         else:
+            root_graph = getattr(target_graph, "_graph", target_graph)
+            node_ok = getattr(target_graph, "_NODE_OK", nx.classes.filters.no_filter)
+            raw_adj = root_graph._adj
+            safe_c = vehicle_type.safe_clearance_m
+            gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
+            tidal_surge = max(0.0, (tide_level - 1.35) * 0.5) if tide_level else 0.0
+            dry_fast = gamma <= 0.0 and (tide_level is None or tide_level < 1.40)
+
             def filter_single_edge(u, v):
                 cache_key = (u, v)
                 res = passable_cache.get(cache_key)
                 if res is None:
-                    edge_data = target_graph[u][v]
-                    res = self.is_edge_passable_for_vehicle(
-                        edge_data=edge_data,
-                        rain_level=rain_level,
-                        vehicle_type=vehicle_type,
-                        tide_level=tide_level,
-                    )
+                    edge_data = raw_adj[u][v]
+                    wd = edge_data.get("water_depth_m")
+                    if wd is not None:
+                        depth = max(0.0, float(wd))
+                    elif dry_fast:
+                        depth = 0.0
+                    else:
+                        depth = round(
+                            max(0.0, (float(edge_data.get("sink_depth_m", 0.0)) * 0.25 * gamma) + tidal_surge),
+                            3,
+                        )
+                    res = depth <= safe_c
                     passable_cache[cache_key] = res
                 return res
-            return nx.subgraph_view(target_graph, filter_edge=filter_single_edge)
+
+            return nx.subgraph_view(root_graph, filter_node=node_ok, filter_edge=filter_single_edge)
 
     # // Pattern A1: Shortest-path trap — Phạt rủi ro beta * R(s) để tránh bẫy đường ngắn nhất bị ngập
     def _compute_edge_weight(
@@ -1751,6 +1913,17 @@ class FloodAwarePathfinder:
         lon_min = min(float(origin_coords[1]), float(dest_coords[1])) - dlon
         lon_max = max(float(origin_coords[1]), float(dest_coords[1])) + dlon
 
+        if getattr(self, "_edge_strtree_graph_id", -1) != id(self.graph):
+            self._rebuild_edge_spatial_index()
+
+        if target_graph is self.graph and hasattr(self, "_node_coords_list"):
+            allowed_nodes = {
+                nid
+                for nid, y, x in self._node_coords_list
+                if lat_min <= y <= lat_max and lon_min <= x <= lon_max
+            }
+            return nx.subgraph_view(target_graph, filter_node=allowed_nodes.__contains__)
+
         nodes_map = target_graph._node
 
         def _in_corridor(nid: Any) -> bool:
@@ -1781,19 +1954,27 @@ class FloodAwarePathfinder:
             return lambda _u, _v: 0.0
 
         ty, tx = float(t_data["y"]), float(t_data["x"])
+        lat_scale = 111000.0
+        lon_scale = 111000.0 * math.cos(math.radians(ty))
+        coords_yx = getattr(self, "_node_coords_yx", {})
         nodes_map = graph_ref._node
         cache = h_cache if h_cache is not None else {}
 
         def _heuristic(u: Any, _v: Any) -> float:
             val = cache.get(u)
             if val is None:
-                nd = nodes_map.get(u)
-                if nd is None or "y" not in nd or "x" not in nd:
-                    val = 0.0
+                yx = coords_yx.get(u)
+                if yx is not None:
+                    val = eff_scale * math.hypot((yx[0] - ty) * lat_scale, (yx[1] - tx) * lon_scale)
                 else:
-                    val = eff_scale * SpatialService.haversine_distance_m(
-                        (float(nd["y"]), float(nd["x"])), (ty, tx)
-                    )
+                    nd = nodes_map.get(u)
+                    if nd is None or "y" not in nd or "x" not in nd:
+                        val = 0.0
+                    else:
+                        val = eff_scale * math.hypot(
+                            (float(nd["y"]) - ty) * lat_scale,
+                            (float(nd["x"]) - tx) * lon_scale,
+                        )
                 cache[u] = val
             return val
 
@@ -2528,6 +2709,10 @@ class FloodAwarePathfinder:
                 turn_waypoints_out=safe_turn_waypoints,
                 graph_ref=flood_overlay,
             )
+            if 0.0 < flood_profile.total_length_m < shortest_profile.total_length_m:
+                shortest_node_ids = list(flood_node_ids)
+                shortest_profile = flood_profile.model_copy(deep=True, update={"path_type": "shortest"})
+                short_turn_waypoints = list(safe_turn_waypoints)
 
         # Verify the same edges used to build the displayed route (including virtual split edges).
         gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)

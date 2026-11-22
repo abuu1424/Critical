@@ -167,7 +167,7 @@ class AddressAutocompleteService:
         self.db_path = db_path
         self._street_catalog: List[Tuple[str, str, str, float, float, bool]] = []
         self._landmark_catalog: List[Tuple[str, str, str, str, float, float]] = []
-        self._places_catalog: List[Tuple[str, str, str, str, float, float, bool]] = []
+        self._places_catalog: List[Tuple[str, str, str, str, str, float, float, bool]] = []
         self._build_index()
 
     def _build_index(self) -> None:
@@ -233,11 +233,20 @@ class AddressAutocompleteService:
                         cols = {r[1] for r in cur.execute("PRAGMA table_info(places)").fetchall()}
                         if {"lat", "lon"}.issubset(cols):
                             sel_name = "name" if "name" in cols else "''"
-                            sel_num = "housenumber" if "housenumber" in cols else ("addr_housenumber" if "addr_housenumber" in cols else "''")
-                            sel_st = "street" if "street" in cols else ("addr_street" if "addr_street" in cols else "''")
+                            sel_num = (
+                                "house_number"
+                                if "house_number" in cols
+                                else ("housenumber" if "housenumber" in cols else ("addr_housenumber" if "addr_housenumber" in cols else "''"))
+                            )
+                            sel_st = (
+                                "street_name"
+                                if "street_name" in cols
+                                else ("street" if "street" in cols else ("addr_street" if "addr_street" in cols else "''"))
+                            )
+                            where_src = " AND COALESCE(source, '') != 'osm_linear_interpolated'" if "source" in cols else ""
                             for p_name, p_num, p_st, p_lat, p_lon in cur.execute(
                                 f"SELECT COALESCE({sel_name}, ''), COALESCE({sel_num}, ''), COALESCE({sel_st}, ''), lat, lon "
-                                "FROM places WHERE lat IS NOT NULL AND lon IS NOT NULL LIMIT 15000"
+                                f"FROM places WHERE lat IS NOT NULL AND lon IS NOT NULL{where_src} LIMIT 5000"
                             ).fetchall():
                                 p_lat_f, p_lon_f = float(p_lat), float(p_lon)
                                 p_num_s = str(p_num).strip()
@@ -253,9 +262,10 @@ class AddressAutocompleteService:
                                     is_hn = False
                                 else:
                                     continue
+                                label_norm = strip_vietnamese_accents(label)
                                 norm_p = strip_vietnamese_accents(f"{label} {sub}")
                                 icon = "📍" if is_hn else "🏢"
-                                self._places_catalog.append((label, sub, icon, norm_p, p_lat_f, p_lon_f, is_hn))
+                                self._places_catalog.append((label, label_norm, sub, icon, norm_p, p_lat_f, p_lon_f, is_hn))
             except Exception:
                 pass
 
@@ -355,8 +365,7 @@ class AddressAutocompleteService:
 
         # 1b. Tìm kiếm trong bảng `places` của SQLite (OSM POIs & số nhà nếu đã nạp)
         full_norm = strip_vietnamese_accents(cleaned_raw)
-        for label, sub, icon, norm_p, p_lat, p_lon, is_hn in self._places_catalog:
-            label_norm = strip_vietnamese_accents(label)
+        for label, label_norm, sub, icon, norm_p, p_lat, p_lon, is_hn in self._places_catalog:
             if full_norm == label_norm:
                 score = 115
             elif label_norm.startswith(full_norm):

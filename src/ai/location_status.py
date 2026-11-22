@@ -1,0 +1,126 @@
+"""Resolve named streets and house numbers for local weather questions."""
+
+import re
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from shapely import wkt
+
+from src.ai.area_status import AreaReference, render_area_status
+from src.database.db_manager import DatabaseManager
+from src.database.google_maps_service import GoogleMapsService
+from src.deterministic.spatial_utils import strip_vietnamese_accents
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", strip_vietnamese_accents(text).casefold()))
+
+
+@dataclass(frozen=True)
+class StreetReference:
+    road_name: str
+    reference: AreaReference
+    house_number: Optional[str]
+    verified_house: bool
+
+
+def resolve_street_reference(query: str, db: DatabaseManager) -> Optional[StreetReference]:
+    """Find a road named in text; never treat a catalog suggestion as a house coordinate."""
+    words = _plain(query)
+    conn = db.get_connection()
+    try:
+        roads = conn.execute("SELECT road_id, name FROM road_master").fetchall()
+        candidates = []
+        for row in roads:
+            road_words = _plain(str(row["name"]))
+            road_words = re.sub(r"^duong\s+", "", road_words)
+            if len(road_words) >= 5 and re.search(rf"\b{re.escape(road_words)}\b", words):
+                candidates.append((len(road_words), int(row["road_id"]), str(row["name"]), road_words))
+        if not candidates:
+            return None
+        _, road_id, road_name, road_words = max(candidates)
+        edge = conn.execute(
+            "SELECT geom FROM routing_edges WHERE parent_road_id = ? AND geom IS NOT NULL "
+            "ORDER BY seg_idx LIMIT 1", (road_id,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        conn.close()
+    if not edge:
+        return None
+    try:
+        point = wkt.loads(edge["geom"]).interpolate(0.5, normalized=True)
+    except (ValueError, TypeError):
+        return None
+    house_match = re.search(rf"\b(\d+[a-z]?)\s+(?:duong\s+)?{re.escape(road_words)}\b", words)
+    house_number = house_match.group(1) if house_match else None
+    verified = None
+    if house_number and GoogleMapsService.get_api_key():
+        verified = GoogleMapsService.geocode_verified_house_number(f"{house_number} {road_name}")
+    if verified:
+        latitude, longitude = verified
+        point_label = f"số {house_number}"
+    else:
+        latitude, longitude = point.y, point.x
+        point_label = "điểm tham chiếu trên đường"
+    return StreetReference(
+        road_name=road_name,
+        reference=AreaReference(road_name, point_label, latitude, longitude),
+        house_number=house_number,
+        verified_house=bool(verified),
+    )
+
+
+def render_street_status(
+    query: str, db: DatabaseManager, *, rain_service: object,
+    offline: bool, model_choice: str, groq_api_key: Optional[str],
+) -> Optional[tuple[str, str]]:
+    """Weather is a point estimate; flood reports remain community observations."""
+    street = resolve_street_reference(query, db)
+    if street is None:
+        return None
+    words = _plain(query)
+    if re.search(r"\bngap\b", words) and not re.search(r"\b(?:mua|thoi tiet|nhiet do)\b", words):
+        recent = db.get_recent_user_feedback(limit=100)
+        road_words = _plain(street.road_name).removeprefix("duong ")
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+        reports = []
+        for row in recent:
+            if road_words not in _plain(row.get("location_name") or row.get("edge_sub_id") or ""):
+                continue
+            try:
+                reported_at = datetime.fromisoformat(str(row["timestamp"]).replace("Z", "+00:00"))
+                if reported_at.tzinfo is None:
+                    reported_at = reported_at.replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if reported_at >= cutoff:
+                reports.append(row)
+        if reports:
+            latest = reports[0]
+            status = {"deep": "ngập sâu", "shallow": "ngập nhẹ", "dry": "khô ráo"}.get(
+                latest["reported_status"], latest["reported_status"]
+            )
+            location = "tại điểm đã chọn" if latest.get("routing_eligible") else "chưa rõ đoạn đường"
+            return (
+                f"{street.road_name}: có {len(reports)} báo cáo cộng đồng gần đây; "
+                f"báo cáo mới nhất ghi {status} ({location}) lúc {latest['timestamp']}.\n"
+                "Đây là báo cáo cộng đồng, chưa phải quan trắc ngập đã xác minh.",
+                "AREA_STATUS • Báo cáo cộng đồng",
+            )
+        return (
+            f"{street.road_name}: chưa có báo cáo cộng đồng gần đây trong dữ liệu hiện có. "
+            "Không thể kết luận đường khô ráo hay ngập chỉ từ lượng mưa.",
+            "AREA_STATUS • Chưa có báo cáo",
+        )
+    reply, badge = render_area_status(
+        street.reference, offline=offline, rain_service=rain_service,
+        user_query=query, model_choice=model_choice, groq_api_key=groq_api_key,
+        compact=True,
+    )
+    if street.house_number and not street.verified_house:
+        reply += "\nVị trí số nhà chưa được xác minh; dữ liệu trên là ước tính tại điểm tham chiếu của đường."
+    return reply, badge

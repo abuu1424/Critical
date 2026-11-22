@@ -13,15 +13,16 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.weather.areas import AREAS, AREAS_BY_KEY, DEFAULT_AREA_KEY
+from src.ui.theme_mode import themed_plotly_chart
 from src.weather.forecast_service import (
     OPEN_METEO_MODELS,
     PROVIDERS,
     DayPoint,
     Forecast,
     HourPoint,
-    WeatherUnavailable,
     clear_cache,
-    get_forecast,
+    get_forecast_with_fallback,
+    reset_offline_mode,
     icon_data_uri,
     now_vn,
     rain_level_from_rate,
@@ -156,6 +157,61 @@ def build_precipitation_chart(hours: List[HourPoint]) -> go.Figure:
 
 
 # ---------------------------------------------------------------- các khối HTML
+def weather_scene(icon: str, is_day: bool) -> str:
+    """Cảnh nền của thẻ "Bây giờ" theo biểu tượng thời tiết: clear / partly / cloudy / rain / storm (+ night)."""
+    name = (icon or "").lower()
+    if "thunder" in name:
+        kind = "storm"
+    elif any(k in name for k in ("rain", "drizzle", "sleet", "snow")):
+        kind = "rain"
+    elif any(k in name for k in ("overcast", "fog")):
+        kind = "cloudy"
+    elif "partly" in name:
+        kind = "partly"
+    elif "clear" in name:
+        kind = "clear"
+    else:
+        kind = "cloudy"
+    night = (not is_day) or "night" in name
+    return f"{kind}-night" if night and kind in ("clear", "partly") else kind
+
+
+def scene_layer_html(scene: str) -> str:
+    """Lớp hiệu ứng động phía sau nội dung thẻ: mặt trời, mây trôi, mưa rơi, chớp, sao đêm (chỉ CSS)."""
+    parts: List[str] = []
+    if scene == "clear":
+        parts.append('<div class="wx-fx-sun"><div class="wx-fx-rays"></div></div>')
+    if scene in ("clear-night", "partly-night"):
+        parts.append('<div class="wx-fx-moon"></div>')
+        stars = [(8, 18, 0.0), (22, 40, 1.2), (35, 12, 0.6), (48, 30, 2.0), (61, 16, 0.9), (72, 44, 1.6),
+                 (84, 22, 0.3), (93, 38, 1.9), (15, 62, 1.1), (55, 58, 0.4), (78, 66, 1.4)]
+        parts += [f'<span class="wx-fx-star" style="left:{x}%;top:{y}%;animation-delay:{d}s"></span>'
+                  for x, y, d in stars]
+    if scene == "partly":
+        parts.append('<div class="wx-fx-sun wx-fx-sun-sm"><div class="wx-fx-rays"></div></div>')
+    if scene in ("partly", "partly-night", "cloudy", "rain", "storm"):
+        clouds = {"partly": 2, "partly-night": 2, "cloudy": 4, "rain": 4, "storm": 4}[scene]
+        layout = [(6, 1.0, 46, -4), (26, 0.7, 62, -30), (48, 1.25, 54, -18), (16, 0.85, 70, -44)]
+        for top, scale, dur, delay in layout[:clouds]:
+            parts.append(
+                f'<div class="wx-fx-cloud" style="top:{top}%;--s:{scale};'
+                f'animation-duration:{dur}s;animation-delay:{delay}s"></div>'
+            )
+    if scene in ("rain", "storm"):
+        n = 70 if scene == "storm" else 54
+        for i in range(n):
+            left = (i * 37) % 100 + (i % 3) * 0.7
+            delay = round((i * 0.173) % 1.4, 2)
+            dur = round(0.75 + (i * 0.061) % 0.5, 2)
+            parts.append(
+                f'<span class="wx-fx-drop" style="left:{left:.1f}%;'
+                f'animation-delay:-{delay}s;animation-duration:{dur}s"></span>'
+            )
+    if scene == "storm":
+        parts.append('<div class="wx-fx-flash"></div>')
+    return f'<div class="wx-fx" aria-hidden="true">{"".join(parts)}</div>'
+
+
 def current_card_html(f: Forecast, today: Optional[DayPoint]) -> str:
     c = f.current
     feels = f"Cảm giác như {fmt_num(c.apparent_c, 0, '°')}" if c.apparent_c is not None else ""
@@ -186,12 +242,14 @@ def current_card_html(f: Forecast, today: Optional[DayPoint]) -> str:
         for icon, label, value, sub in tiles
         if value != "—" or label in ("Mưa hiện tại", "Độ ẩm")
     )
+    scene = weather_scene(c.icon, c.is_day)
     area = f.area
     whole = area.name == "Toàn khu"
     place = area.group.replace(" (cũ)", "") if whole else area.name
     place_sub = "Khu vực cũ, điểm giữa khu dân cư chính" if whole else f"{area.group} · gồm {area.note}"
     return (
-        '<section class="wx-now" aria-label="Thời tiết hiện tại">'
+        f'<section class="wx-now wx-scene-{scene}" aria-label="Thời tiết hiện tại">'
+        f'{scene_layer_html(scene)}'
         '<div class="wx-now-main">'
         f'<div class="wx-place"><span class="wx-place-name">{html.escape(place)}</span>'
         f'<span class="wx-place-group">{html.escape(place_sub)}</span></div>'
@@ -313,18 +371,36 @@ def _render_controls() -> tuple:
     return AREAS_BY_KEY[area_key], provider, model
 
 
+def _status_notice(result) -> None:
+    """Thông báo khi không dùng nguồn người dùng chọn (tự chuyển nguồn / số liệu cũ / ngoại tuyến)."""
+    kind = {"fallback": "info", "stale": "warn", "offline": "warn"}.get(result.status)
+    if kind is None:
+        return
+    title = {"fallback": "Đã tự chuyển nguồn dự báo", "stale": "Đang hiển thị số liệu cũ",
+             "offline": "Chế độ ngoại tuyến"}[result.status]
+    st.markdown(
+        f'<div class="wx-notice wx-notice-{kind}" role="status"><b>{title}</b><br>{html.escape(result.message)}</div>',
+        unsafe_allow_html=True,
+    )
+    if result.status in ("stale", "offline") and st.button("Thử lại các nguồn", key="btn_wx_retry"):
+        reset_offline_mode()
+        st.rerun()
+
+
 def _render_body(area, provider: str, model: str) -> None:
-    try:
-        f = get_forecast(area, provider, model)
-    except WeatherUnavailable as exc:
+    result = get_forecast_with_fallback(area, provider, model)
+    f = result.forecast
+    if f is None:
+        _status_notice(result)
         st.markdown(
             '<div class="wx-empty" role="status">'
             f'{_img("not-available", 72, "")}'
-            "<div><b>Chưa tải được dự báo thời tiết</b><br>"
-            f"{html.escape(str(exc))}. Thử lại sau ít phút hoặc đổi sang nguồn khác.</div></div>",
+            "<div><b>Chưa có dữ liệu dự báo</b><br>"
+            "Bộ tìm đường vẫn chạy bình thường với mức mưa bạn chọn ở trang Bản đồ.</div></div>",
             unsafe_allow_html=True,
         )
         return
+    _status_notice(result)
 
     now = now_vn()
     today = next((d for d in f.daily if d.day == now.date()), f.daily[0] if f.daily else None)
@@ -354,12 +430,12 @@ def _render_body(area, provider: str, model: str) -> None:
         with g1:
             with st.container(border=True, key="wx_chart_temp"):
                 _section_title("Nhiệt độ 48 giờ", "°C")
-                st.plotly_chart(build_temperature_chart(hours), width="stretch",
+                themed_plotly_chart(build_temperature_chart(hours), width="stretch",
                                 config={"displayModeBar": False}, key="wx_temp_chart")
         with g2:
             with st.container(border=True, key="wx_chart_rain"):
                 _section_title("Lượng mưa 48 giờ", "mm mỗi giờ")
-                st.plotly_chart(build_precipitation_chart(hours), width="stretch",
+                themed_plotly_chart(build_precipitation_chart(hours), width="stretch",
                                 config={"displayModeBar": False}, key="wx_rain_chart")
 
     if f.daily:

@@ -1,5 +1,16 @@
 # KIẾN TRÚC AI NÂNG CẤP: MULTI-MODEL CASCADING (GEMINI FLASH LITE & GROQ LLAMA 3.3)
 
+> **Cập nhật 19/11/2026:** Các số liệu và tên model bên dưới là lịch sử thiết kế
+> ngày 03/11, không phải cấu hình hay kết quả đo hiện tại. Chat tự do hiện dùng
+> `src/ai/conversation_context.py`: Groq GPT-OSS 20B trước, Gemini Flash Lite
+> nếu phản hồi lỗi hoặc không qua kiểm chứng, tối đa hai lượt trong 10 giây.
+> AI chỉ phân loại ý định và bóc tách dữ kiện có chứng cứ từ lời người dùng;
+> mã tất định xác minh địa điểm, số liệu và thực hiện định tuyến. Khi cả hai
+> model không khả dụng hoặc không chắc chắn, chat hỏi lại hoặc báo lỗi rõ ràng;
+> chỉ chế độ offline được chọn rõ ràng mới dùng quy tắc tĩnh để hiểu câu chat.
+> Bộ đánh giá hiện tại nằm ở `tests/live_natural_chat_eval.py` với 100 lượt chat;
+> chạy `python -m tests.live_natural_chat_eval --provider auto` để đo trực tiếp.
+
 **Dự án:** FloodAware — AI-Powered Flood-Aware Route Assistant  
 **Ngày hoàn thiện:** 03/11/2026  
 **Tác giả:** FloodAware Core Team (Phan Đình Quốc & Phan Gia Huy)

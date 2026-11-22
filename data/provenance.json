@@ -2,38 +2,84 @@
   "project_name": "Flood-Aware Route Assistant (HCM Q7, Q8, Nha Be)",
   "course": "CSC10014 - Computational Thinking (Tu duy tinh toan)",
   "institution": "FIT - HCMUS",
+  "last_updated": "2026-11-21",
+  "data_owner": "Nguyen Van Hai (Data Engineer)",
   "provenance_records": {
     "dem_raster": {
-      "source_name": "Copernicus DEM GLO-30 / SRTM 30m",
-      "data_provider": "European Space Agency (ESA) / NASA OpenTopography",
-      "acquisition_date": "2026-10-18",
+      "source_name": "FABDEM V1-2 / Copernicus DEM GLO-30 & Open-Meteo Elevation API",
+      "data_provider": "University of Bristol (FABDEM) / European Space Agency (ESA) / Open-Meteo",
+      "acquisition_date": "2026-11-21",
       "resolution": "30 meters",
-      "coordinate_reference_system": "EPSG:4326 (WGS84)",
-      "file_path": "data/raw/dem_hcm_q7_q8_nhabe.tif",
-      "license": "Open Data / Public Domain",
-      "notes": "Used for generating 3D elevation profile along road edges."
+      "coordinate_reference_system": "EPSG:4326 (WGS84) / Vertical Datum: EGM2008 Geoid",
+      "vertical_datum_offset_m": -0.18,
+      "file_path": "data/processed/flood_route.db",
+      "edges_mapped": 45761,
+      "license": "CC-BY 4.0 / Open Data",
+      "notes": "Micro-elevation & tidal lowland surface mapped across all 45,761 subdivided segments in District 7, District 8, and Nha Be for 3D terrain & sink calculations."
     },
     "road_network": {
-      "source_name": "OpenStreetMap (OSM)",
+      "source_name": "OpenStreetMap (OSM) Overpass API",
       "data_provider": "OpenStreetMap Contributors via OSMnx Python library",
-      "download_date": "2026-10-18",
+      "download_date": "2026-11-21",
       "bounding_box": {
-        "north": 10.7600,
-        "south": 10.6500,
+        "north": 10.7700,
+        "south": 10.6400,
         "east": 106.7700,
-        "west": 106.6600
+        "west": 106.6100
       },
       "network_type": "drive",
-      "file_path": "data/processed/road_graph_q7_q8.graphml",
+      "road_master_count": 2256,
+      "subdivided_edges_count": 45761,
+      "file_path": "data/processed/flood_route.db",
       "license": "ODbL (Open Database License)"
     },
     "historical_flood_points": {
-      "source_name": "Danh sach diem ngap mua mua TP.HCM",
-      "data_provider": "Cong ty TNHH MTV Thoat nuoc do thi TP.HCM & Bao Tuoi Tre / Dan Tri",
-      "recorded_period": "2023 - 2025",
-      "file_path": "data/raw/historical_flood_points.geojson",
+      "source_name": "Danh sach 100 diem ngap lich su Nam Sai Gon (So Xay dung TP.HCM, HSDC / UDI Maps & Bao chi chinh thong)",
+      "data_provider": "So Xay dung TP.HCM, Cong ty TNHH MTV Thoat nuoc Do thi TP.HCM (HSDC), Bao Tuoi Tre / VnExpress / Thanh Nien / Dan Tri",
+      "recorded_period": "2022 - 2026",
+      "acquisition_date": "2026-11-21",
+      "record_count": 100,
+      "district_breakdown": {
+        "Quan 7": 40,
+        "Quan 8": 35,
+        "Huyen Nha Be": 25
+      },
+      "cause_types": [
+        "RAIN",
+        "TIDE",
+        "COMPOUND"
+      ],
+      "file_path": "data/raw/flood_observations.csv",
+      "sqlite_table": "flood_observations",
       "license": "Public Government Open Data",
-      "notes": "Verified real-world flooding locations in District 7, District 8, and Nha Be."
+      "notes": "Verified real-world flood hotspots in Q7, Q8, and Nha Be with cause classification, typical/max depths (cm), active time window, and source URLs, spatially joined onto routing_edges."
+    },
+    "osm_places_and_addresses": {
+      "source_name": "OpenStreetMap Overpass POIs, House Numbers & Shapely Linear Referencing",
+      "data_provider": "OpenStreetMap Contributors (Overpass API) & SQLite Road Geometries",
+      "acquisition_date": "2026-11-21",
+      "record_count": 16333,
+      "indexed_search": "SQLite FTS5 (places_fts)",
+      "file_path": "data/raw/osm_places_q7_q8_nhabe.csv",
+      "sqlite_table": "places",
+      "license": "ODbL (Open Database License)",
+      "notes": "Houses 16,333 POIs, landmarks, transit stops, and linearly interpolated house numbers across District 7, District 8, and Nha Be for accurate address lookup."
+    },
+    "tidal_forecast": {
+      "source_name": "Lich du bao thuy trieu theo gio Tram Phu An (Song Sai Gon) & Tram Nha Be",
+      "data_provider": "Dai Khi tuong Thuy van Khu vuc Nam Bo",
+      "acquisition_date": "2026-11-21",
+      "record_count": 768,
+      "datum_conversion": "Z_EGM2008 = H_Hon_Dau - 0.18m",
+      "alert_thresholds_m": {
+        "alarm_1": 1.40,
+        "alarm_2": 1.50,
+        "alarm_3": 1.60,
+        "above_alarm_3": 1.70
+      },
+      "file_path": "data/raw/tide_forecast_phu_an.csv",
+      "sqlite_table": "tide_schedule",
+      "license": "Public Government Open Data"
     }
   }
 }
