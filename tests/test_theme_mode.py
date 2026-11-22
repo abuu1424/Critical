@@ -56,7 +56,8 @@ def test_map_ai_bubble_is_a_narrow_vertical_column():
     assert '[data-testid="stPopoverBody"]:has(.fab-marker)' in css
     assert "width: 344px !important" in css
     assert "max-height: min(600px" in css
-    app_src = (root / "app.py").read_text(encoding="utf-8")
+    ui_files = [root / "app.py", root / "src" / "ui" / "map_page.py", root / "src" / "ui" / "ai_report_page.py"]
+    app_src = "\n".join(p.read_text(encoding="utf-8") for p in ui_files)
     assert 'class="fab-marker"' in app_src
     # Tab 2 (trợ lý AI) giữ nguyên tỉ lệ cột cũ
     assert 'st.columns([1.35, 1.05], gap="medium")' in app_src
