@@ -1139,7 +1139,7 @@ def test_pathfinder_sqlite_detail_graph_and_same_node_resolution(tmp_path, monke
     )
     assert res_fallback.shortest_path.total_length_m > 500.0
 
-    # Test same-node tie-breaking (start_node == end_node)
+    # Test same-edge virtual split (within 80m) & same-node tie-breaking (> 80m fallback)
     g = nx.DiGraph()
     g.add_node("N1", y=10.7400, x=106.7000)
     g.add_node("N2", y=10.7450, x=106.7000)
@@ -1152,7 +1152,18 @@ def test_pathfinder_sqlite_detail_graph_and_same_node_resolution(tmp_path, monke
         rain_level=RainLevel.NONE,
         vehicle_type=VehicleType.CAR,
     )
-    assert res_same.shortest_path.total_length_m >= 500.0
+    assert 50.0 <= res_same.shortest_path.total_length_m <= 80.0
+    assert res_same.data_provenance_summary.get("snap_mode") == "strtree_virtual_split"
+
+    # When both points are > 80m off any edge, STRtree falls back to find_nearest_node + tie-breaking
+    res_fallback_offroad = small_pf.compute_routes(
+        origin_coords=(10.7402, 106.7020),
+        dest_coords=(10.7408, 106.7020),
+        rain_level=RainLevel.NONE,
+        vehicle_type=VehicleType.CAR,
+    )
+    assert res_fallback_offroad.shortest_path.total_length_m >= 500.0
+    assert res_fallback_offroad.data_provenance_summary.get("snap_mode") == "nearest_node_fallback"
 
 
 

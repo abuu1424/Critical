@@ -80,7 +80,10 @@ def render_2d_route_map(
     selected_route: str = "both",
     map_height: int = 580,
 ) -> None:
-    """Hiển thị Bản đồ Lộ trình 2D tương tác kèm nút Toàn màn hình."""
+    """
+    Hiển thị Bản đồ Lộ trình 2D tương tác kèm nút Toàn màn hình.
+    Đường vẽ lộ trình bám sát hình học tim đường từ `p_snap` đầu tiên đến `p_snap` cuối.
+    """
     m = folium.Map(
         location=[(orig_coords[0] + dest_coords[0]) / 2.0, (orig_coords[1] + dest_coords[1]) / 2.0],
         zoom_start=14,
@@ -95,7 +98,7 @@ def render_2d_route_map(
     ).add_to(m)
 
     if show_routes:
-        if selected_route in ("both", "shortest"):
+        if selected_route in ("both", "shortest") and len(computation.shortest_path.coordinates) >= 2:
             folium.PolyLine(
                 computation.shortest_path.coordinates,
                 color="#DC2626",
@@ -108,7 +111,7 @@ def render_2d_route_map(
                 ),
             ).add_to(m)
 
-        if selected_route in ("both", "safe"):
+        if selected_route in ("both", "safe") and len(computation.flood_aware_path.coordinates) >= 2:
             folium.PolyLine(
                 computation.flood_aware_path.coordinates,
                 color="#10B981",
