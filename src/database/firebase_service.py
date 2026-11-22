@@ -19,8 +19,20 @@ def _is_offline_test_env() -> bool:
     return os.environ.get("PYTHON_DOTENV_DISABLED") == "1"
 
 
+def _maybe_load_dotenv() -> None:
+    if _is_offline_test_env():
+        return
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv()
+    except Exception:
+        pass
+
+
 def load_firebase_config_from_env() -> Dict[str, str]:
     """Doc 7 thong so firebaseConfig tu bien moi truong (.env)."""
+    _maybe_load_dotenv()
     return {
         "apiKey": os.environ.get("FIREBASE_API_KEY", "").strip(),
         "authDomain": os.environ.get("FIREBASE_AUTH_DOMAIN", "").strip(),
@@ -34,6 +46,7 @@ def load_firebase_config_from_env() -> Dict[str, str]:
 
 def load_google_oauth_config_from_env() -> Dict[str, Any]:
     """Doc cau hinh Google OAuth Client Secret cho dang nhap nang cao."""
+    _maybe_load_dotenv()
     client_id = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip()
     client_secret = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
     redirect_uri = os.environ.get("GOOGLE_OAUTH_REDIRECT_URI", "http://localhost:8000/callback").strip()
