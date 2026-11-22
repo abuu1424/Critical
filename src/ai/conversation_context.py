@@ -177,14 +177,29 @@ def _area_in_text(text: str) -> Optional[str]:
     return next(iter(matches)) if len(matches) == 1 else None
 
 
+_PLACE_TYPE_PREFIXES = (
+    "dai hoc ", "dh ", "truong ", "benh vien ", "bv ",
+    "duong ", "dai lo ", "cau ", "cho ", "ben ", "kdc ", "hem ",
+)
+
+
 def _evidence(raw_query: str, parsed: SemanticTurn, name: str) -> Optional[str]:
     """Return a literal span only when it occurs in the current user message."""
     span = parsed.evidence.get(name, "").strip(" ,.;:!?\n\t")
     normalized_span = normalize_for_security(span)
     normalized_query = normalize_for_security(raw_query)
-    if not normalized_span or f" {normalized_span} " not in f" {normalized_query} ":
+    if not normalized_span:
         return None
-    return span
+    if f" {normalized_span} " in f" {normalized_query} ":
+        return span
+    core = normalized_span
+    for prefix in _PLACE_TYPE_PREFIXES:
+        if core.startswith(prefix) and len(core) > len(prefix) + 2:
+            core = core[len(prefix):].strip()
+            break
+    if len(core) >= 3 and f" {core} " in f" {normalized_query} ":
+        return span
+    return None
 
 
 def _place(raw_query: str, parsed: SemanticTurn, name: str, context: ChatContext) -> PlaceResolution:
@@ -258,14 +273,27 @@ def _trim_place_phrase(slot: str) -> str:
     return re.sub(r"\s+(?:nha|nhé|nhe|ạ|a)$", "", clean, flags=re.I).strip()
 
 
+_OUT_OF_REGION_AREA_RE = re.compile(
+    r"^(?:quan\s+(?:[1-69]|1[0-2])|q\s*(?:[1-69]|1[0-2])|thu\s*duc|tp\s*thu\s*duc|"
+    r"binh\s*thanh|go\s*vap|tan\s*binh|phu\s*nhuan|tan\s*phu|binh\s*tan|"
+    r"binh\s*chanh|can\s*gio|cu\s*chi|hoc\s*mon|ha\s*noi|da\s*nang)$"
+)
+
+
 def _fallback_place(slot: Optional[str]) -> PlaceResolution:
     """Resolve an offline-extracted place after trimming chat wording."""
     if not slot:
         return PlaceResolution()
     clean = _trim_place_phrase(slot)
-    if normalize_for_security(clean) in {"muon", "di", "duong", "sao"}:
+    norm_clean = normalize_for_security(clean)
+    if norm_clean in {"muon", "di", "duong", "sao"}:
         return PlaceResolution()
-    return resolve_place(clean, clean) if clean else PlaceResolution()
+    if not clean:
+        return PlaceResolution()
+    resolved = resolve_place(clean, clean)
+    if resolved.value is None and not resolved.ambiguous and _OUT_OF_REGION_AREA_RE.match(norm_clean):
+        return PlaceResolution(value=clean)
+    return resolved
 
 
 def _known_origin_before_destination(raw_query: str) -> Optional[str]:
@@ -396,7 +424,32 @@ def _result_from_model(raw_query: str, parsed: SemanticTurn, context: ChatContex
             rain = explicit_rain_level(normalized_query[:rain_question.start()])
     corrections = tuple(item for item in (origin_match.correction, destination_match.correction) if item)
     # Explicitly named endpoints in one turn always begin a new request.
-    new_request = parsed.operation == "new" or bool(origin and destination)
+    # A new 1-endpoint query (e.g. "Mình muốn đi tới ĐH RMIT bằng ô tô") also starts fresh
+    # unless it directly fills the missing half of a pending route or explicitly corrects one endpoint.
+    has_both_endpoints = bool(origin and destination)
+    has_one_endpoint = bool(origin) ^ bool(destination)
+    is_explicit_correction = bool(
+        re.search(r"\b(?:y minh la|khong phai|thay|doi diem|sua)\b", normalized_query)
+    )
+    asks_where_to = bool(re.search(r"\bdi\s+dau\b", normalized_query))
+    completes_pending_route = (
+        context.pending
+        and has_one_endpoint
+        and not asks_where_to
+        and not re.search(r"\b(?:tuyen moi|tuyen khac)\b", normalized_query)
+        and (
+            (origin is not None and not context.origin and bool(context.destination))
+            or (destination is not None and not context.destination and bool(context.origin))
+        )
+    )
+    if has_both_endpoints or asks_where_to:
+        new_request = True
+    elif completes_pending_route:
+        new_request = False
+    elif not context.pending and has_one_endpoint and not is_explicit_correction:
+        new_request = True
+    else:
+        new_request = parsed.operation == "new"
     base = ChatContext() if new_request else context
     merged = ChatContext(
         origin=origin or base.origin,
@@ -577,6 +630,8 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
                          area=context.area,
                          pending_task=(PendingTask.NONE if intent.origin and intent.destination
                                        else PendingTask.ROUTE))
+    if intent.asks_absolute_guarantee:
+        return ChatTurnResult(ChatKind.ROUTE, replace(merged, pending_task=PendingTask.NONE), intent=intent)
     if not intent.origin or not intent.destination:
         missing = "điểm đi" if not intent.origin else "điểm đến"
         return ChatTurnResult(ChatKind.ROUTE, merged,

@@ -6,7 +6,13 @@ from typing import Any, Callable, List, Optional
 
 import streamlit as st
 
-from src.ai.conversation_context import ChatContext, ChatKind, PendingTask, understand_chat_turn
+from src.ai.conversation_context import (
+    ChatContext,
+    ChatKind,
+    PendingTask,
+    _fallback_turn,
+    understand_chat_turn,
+)
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, VehicleType
 from src.ui.address_autocomplete import AddressSuggestion, get_autocomplete_service
@@ -215,6 +221,7 @@ def handle_user_chat_submit(
     groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
     st_module.session_state.pop("chat_quick_topic", None)
 
+    ui_surface = st_module.session_state.pop("chat_ui_surface", "tab_chat")
     with st_module.spinner("Đang xử lý câu hỏi..."):
         understood = understand_fn(
             cleaned,
@@ -237,7 +244,20 @@ def handle_user_chat_submit(
             prior_trace=st_module.session_state.get("last_trace"),
             recent_history=recent_hist,
         )
+    if ui_surface == "map_fab" and hasattr(assistant_msg, "response_depth"):
+        assistant_msg.response_depth = "concise"
     st_module.session_state["chat_context"] = understood.context
+    if understood.source == "ai_uncertain" and getattr(assistant_msg, "branch_code", None) == "CLARIFY":
+        rescued = _fallback_turn(cleaned, understood.context)
+        if rescued.kind == ChatKind.ROUTE and (rescued.context.origin or rescued.context.destination):
+            st_module.session_state["chat_context"] = rescued.context
+    if (
+        getattr(assistant_msg, "branch_code", None) in ("FLOOD_HISTORY", "TIDE_ADVISOR", "ROUTE_EXPLANATION", "AGENT_TOOL")
+        and st_module.session_state["chat_context"].pending_task != PendingTask.NONE
+    ):
+        st_module.session_state["chat_context"] = replace(
+            st_module.session_state["chat_context"], pending_task=PendingTask.NONE
+        )
     if (
         understood.source == "rule_based_fallback"
         and understood.kind not in (ChatKind.HELP, ChatKind.SOCIAL)

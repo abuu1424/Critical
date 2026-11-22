@@ -284,8 +284,12 @@ def render_glass_kpi_and_comparison(
 
 
 def _chat_inline_html(text: str) -> str:
-    """Escape untrusted text, then render the two supported bold markers."""
-    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", html.escape(text))
+    """Escape untrusted text, preserve explicit line breaks (<br>), and render inline bold/code."""
+    br_token = "\u0000BR_TOKEN\u0000"
+    prepared = re.sub(r"<br\s*/?>", br_token, text, flags=re.IGNORECASE)
+    escaped = html.escape(prepared).replace(br_token, "<br>")
+    escaped = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
+    return re.sub(r"`([^`]+?)`", r"<code>\1</code>", escaped)
 
 
 def _render_route_details(details: str) -> str:
@@ -331,27 +335,126 @@ def _render_route_details(details: str) -> str:
     return f'<div class="chat-route-details-body">{"".join(blocks)}</div>'
 
 
-def _render_chat_answer(message: ChatMessage) -> str:
-    """Show the lead, facts, caveats and source as readable, escaped blocks."""
-    lines = [line.strip() for line in message.content.splitlines() if line.strip()]
-    if len(lines) == 1 and len(lines[0]) > 220:
-        # Older and model-generated replies may still arrive as one long paragraph.
-        lines = re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Ỹ])", lines[0])
-    blocks = []
-    for index, line in enumerate(lines):
+_MD_TABLE_SEP_RE = re.compile(r"^\|(?:\s*:?-{2,}:?\s*\|)+$")
+
+
+def _is_md_table_row(line: str) -> bool:
+    stripped = line.strip()
+    return len(stripped) >= 3 and stripped.startswith("|") and stripped.endswith("|")
+
+
+def _split_md_table_cells(line: str) -> List[str]:
+    inner = line.strip()[1:-1]
+    return [cell.strip() for cell in inner.split("|")]
+
+
+def _format_table_cell_html(cell: str) -> tuple[str, str]:
+    """Định dạng nội dung 1 ô bảng HTML an toàn và nhận diện cột số / trạng thái."""
+    low = cell.strip().lower()
+    is_num = bool(re.match(r"^(?:[+\-≤~]|\d)", cell.strip()))
+    cls = ' class="num"' if is_num else ""
+    if "đạt ngưỡng" in low:
+        return cls, f'<span class="chat-table-pill-ok">{_chat_inline_html(cell)}</span>'
+    if "warn" in low or "tham khảo" in low:
+        return cls, f'<span class="chat-table-pill-warn">{_chat_inline_html(cell)}</span>'
+    return cls, _chat_inline_html(cell)
+
+
+def _render_markdown_table(table_lines: List[str]) -> str:
+    """Chuyển khối bảng Markdown `| ... |` sang HTML `<table>` chuẩn SaaS."""
+    headers = _split_md_table_cells(table_lines[0])
+    body_rows = [
+        _split_md_table_cells(r)
+        for r in table_lines[1:]
+        if not _MD_TABLE_SEP_RE.match(r.strip())
+    ]
+    th_cells = []
+    for idx, head in enumerate(headers):
+        col_is_num = any(
+            idx < len(row) and bool(re.match(r"^(?:[+\-≤~]|\d)", row[idx].strip()))
+            for row in body_rows
+        )
+        cls = ' class="num"' if col_is_num else ""
+        th_cells.append(f"<th{cls}>{_chat_inline_html(head)}</th>")
+
+    tr_html = []
+    for row in body_rows:
+        tds = []
+        for idx in range(len(headers)):
+            val = row[idx] if idx < len(row) else ""
+            cls, rendered = _format_table_cell_html(val)
+            tds.append(f"<td{cls}>{rendered}</td>")
+        tr_html.append(f"<tr>{''.join(tds)}</tr>")
+
+    return (
+        '<div class="chat-table-wrap">'
+        '<table class="chat-md-table">'
+        f'<thead><tr>{"".join(th_cells)}</tr></thead>'
+        f'<tbody>{"".join(tr_html)}</tbody>'
+        "</table></div>"
+    )
+
+
+_MD_HEADING_RE = re.compile(r"^#{1,4}\s+(.+)$")
+
+
+def _render_markdown_blocks(
+    raw_lines: List[str],
+    *,
+    style_lead: bool = True,
+    branch_code: Optional[str] = None,
+) -> str:
+    """Render dòng văn bản, tiêu đề Markdown (`###`) và bảng Markdown sang HTML an toàn."""
+    blocks: List[str] = []
+    idx = 0
+    total = len(raw_lines)
+    while idx < total:
+        line = raw_lines[idx]
+        if _is_md_table_row(line):
+            tbl_lines = [line]
+            j = idx + 1
+            while j < total and _is_md_table_row(raw_lines[j]):
+                tbl_lines.append(raw_lines[j])
+                j += 1
+            if len(tbl_lines) >= 2 and any(_MD_TABLE_SEP_RE.match(t.strip()) for t in tbl_lines[1:3]):
+                blocks.append(_render_markdown_table(tbl_lines))
+                idx = j
+                continue
+
+        heading_m = _MD_HEADING_RE.match(line)
+        if heading_m:
+            blocks.append(f'<div class="chat-md-heading">{_chat_inline_html(heading_m.group(1))}</div>')
+            idx += 1
+            continue
+
+        if re.match(r"^[-*]\s+", line):
+            line = "• " + line[2:].strip()
+
         kind = ""
-        if line.startswith(("Nguồn:", "Nguồn mưa:")):
-            kind = " source"
-        elif line.startswith(("Lưu ý:", "Mình hiểu ")):
-            kind = " note"
-        elif (
-            (index == 0 or (index == 1 and lines[0].startswith("Mình hiểu ")))
-            and len(lines) > 1
-            and message.branch_code not in ("CHAT", "CLARIFY")
-        ):
-            kind = " lead"
+        if style_lead:
+            if line.startswith(("Nguồn:", "Nguồn mưa:")):
+                kind = " source"
+            elif line.startswith(("Lưu ý:", "Mình hiểu ")):
+                kind = " note"
+            elif (
+                (idx == 0 or (idx == 1 and raw_lines[0].startswith("Mình hiểu ")))
+                and total > 1
+                and branch_code not in ("CHAT", "CLARIFY")
+            ):
+                kind = " lead"
         blocks.append(f'<p class="chat-answer-line{kind}">{_chat_inline_html(line)}</p>')
-    return f'<div class="chat-answer">{"".join(blocks)}</div>'
+        idx += 1
+    return "".join(blocks)
+
+
+def _render_chat_answer(message: ChatMessage) -> str:
+    """Show the lead, Markdown tables, facts, caveats and source as readable, escaped blocks."""
+    raw_lines = [line.strip() for line in message.content.splitlines() if line.strip()]
+    if len(raw_lines) == 1 and len(raw_lines[0]) > 220 and not _is_md_table_row(raw_lines[0]):
+        # Older and model-generated replies may still arrive as one long paragraph.
+        raw_lines = re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Ỹ])", raw_lines[0])
+    inner_html = _render_markdown_blocks(raw_lines, style_lead=True, branch_code=message.branch_code)
+    return f'<div class="chat-answer">{inner_html}</div>'
 
 
 def render_chat_history(
@@ -415,45 +518,113 @@ def render_chat_history(
                     '</div>'
                 )
 
+            articles_html = ""
+            articles = getattr(msg, "articles", None) or []
+            if articles:
+                art_rows = []
+                for art in articles[:3]:
+                    art_title = html.escape(str(art.get("article_title", "Bài viết tư liệu")))
+                    art_pub = html.escape(str(art.get("publisher", "")))
+                    art_date = html.escape(str(art.get("published_date", "")))
+                    art_sum = html.escape(str(art.get("article_summary", "")))
+                    raw_url = str(art.get("article_url", "")).strip()
+                    ev_badge = (
+                        "🌐 Tin trực tuyến"
+                        if art.get("evidence_type") == "live_press"
+                        else "📄 Báo cáo kỹ thuật"
+                        if art.get("evidence_type") == "official_report"
+                        else "📰 Báo chí"
+                    )
+                    link_html = (
+                        f'<div style="margin-top:5px;">'
+                        f'<a href="{html.escape(raw_url, quote=True)}" target="_blank" rel="noopener noreferrer" '
+                        f'style="font-size:12px; font-weight:600; color:#2563EB; text-decoration:none;">'
+                        f'Đọc bài viết gốc ↗</a></div>'
+                        if raw_url.startswith(("https://", "http://"))
+                        else ""
+                    )
+                    art_rows.append(
+                        '<div style="border:1px solid rgba(59,130,246,0.28); border-radius:10px; '
+                        'padding:8px 10px; margin-top:6px; background:rgba(239,246,255,0.75);">'
+                        f'<div style="font-size:11px; font-weight:600; color:#1D4ED8;">'
+                        f'{ev_badge} • {art_pub} ({art_date})</div>'
+                        f'<div style="font-weight:700; font-size:12.5px; color:#0F172A; margin-top:2px;">{art_title}</div>'
+                        f'<div style="font-size:12px; color:#334155; margin-top:3px; line-height:1.45;">{art_sum}</div>'
+                        f'{link_html}'
+                        '</div>'
+                    )
+                articles_html = (
+                    '<div style="margin-top:8px;">'
+                    '<div style="font-size:12.5px; font-weight:700; color:#0F172A;">📰 Bài báo &amp; Báo cáo dẫn chứng</div>'
+                    f'{"".join(art_rows)}'
+                    '</div>'
+                )
+
             media_html = ""
             media_items = getattr(msg, "media_items", None) or []
             if media_items:
-                media_cards = []
-                for item in media_items[:3]:
+                real_cards: List[str] = []
+                diagram_cards: List[str] = []
+                for item in media_items:
                     data_uri = str(item.get("data_uri", ""))
                     if not data_uri.startswith("data:image/"):
                         continue
+                    is_real_photo = item.get("media_kind") == "real_photo"
+                    kind_badge = (
+                        '<span style="display:inline-block; background:#DC2626; color:#FFF; '
+                        'font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:999px; margin-bottom:4px;">'
+                        '📸 Ảnh thực tế hiện trường / báo chí</span>'
+                        if is_real_photo
+                        else '<span style="display:inline-block; background:#0284C7; color:#FFF; '
+                        'font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:999px; margin-bottom:4px;">'
+                        '📐 Sơ đồ mặt cắt ngưỡng ngập (15/25/45 cm)</span>'
+                    )
                     title_lbl = html.escape(str(item.get("title", "Tư liệu điểm ngập")))
-                    cap_lbl = html.escape(str(item.get("caption", "")))
+                    cap_lbl = html.escape(str(item.get("photo_credit") or item.get("caption", "")))
                     src_lbl = html.escape(str(item.get("source", "")))
                     per_lbl = html.escape(str(item.get("recorded_period", "")))
-                    media_cards.append(
+                    card_markup = (
                         '<div style="margin-top:8px; border:1px solid rgba(56,189,248,0.35); '
                         'border-radius:10px; overflow:hidden; background:#0F172A;">'
                         f'<img src="{html.escape(data_uri, quote=True)}" alt="{title_lbl}" '
-                        'style="width:100%; height:auto; display:block;" />'
-                        f'<div style="padding:6px 10px; font-size:11.5px; color:#E2E8F0;">'
-                        f'<b>{title_lbl}</b><br>{cap_lbl}'
-                        f'<div style="color:#94A3B8; margin-top:2px;">Nguồn: {src_lbl} ({per_lbl})</div>'
-                        '</div>'
-                        '</div>'
+                        'style="width:100%; height:auto; max-height:360px; object-fit:cover; display:block;" />'
+                        f'<div style="padding:7px 10px; font-size:11.5px; color:#E2E8F0;">'
+                        f'{kind_badge}<br><b>{title_lbl}</b><br>{cap_lbl}'
+                        f'<div style="color:#94A3B8; margin-top:2px;">Nguồn: {src_lbl}'
+                        + (f" ({per_lbl})" if per_lbl and per_lbl not in src_lbl else "")
+                        + '</div></div></div>'
                     )
-                if media_cards:
-                    media_html = f'<div style="margin-top:8px;">{"".join(media_cards)}</div>'
+                    if is_real_photo:
+                        if len(real_cards) < 3:
+                            real_cards.append(card_markup)
+                    elif len(diagram_cards) < 2:
+                        diagram_cards.append(card_markup)
+
+                if real_cards:
+                    diagram_toggle = (
+                        '<details class="chat-route-details" style="margin-top:8px;">'
+                        '<summary>📐 Xem thêm sơ đồ kỹ thuật ngưỡng gầm xe (15/25/45 cm)</summary>'
+                        f'<div class="chat-route-details-body">{"".join(diagram_cards)}</div>'
+                        '</details>'
+                        if diagram_cards
+                        else ""
+                    )
+                    media_html = f'<div style="margin-top:8px;">{"".join(real_cards)}{diagram_toggle}</div>'
+                elif diagram_cards:
+                    media_html = f'<div style="margin-top:8px;">{"".join(diagram_cards)}</div>'
 
             analysis_html = ""
             ai_analysis = getattr(msg, "ai_analysis", None)
             if ai_analysis:
-                safe_analysis = html.escape(str(ai_analysis)).replace("\n", "<br>")
-                while "**" in safe_analysis:
-                    safe_analysis = safe_analysis.replace("**", "<b>", 1).replace("**", "</b>", 1)
+                analysis_lines = [ln.strip() for ln in str(ai_analysis).splitlines() if ln.strip()]
+                safe_analysis = _render_markdown_blocks(analysis_lines, style_lead=False)
                 analysis_html = (
                     '<div style="margin-top:8px; padding:8px 10px; border-radius:10px; '
                     'background:rgba(15,23,42,0.04); border:1px solid rgba(148,163,184,0.3); '
                     'font-size:12.5px; color:#1E293B;">'
                     '<div style="font-weight:700; color:#0F172A; margin-bottom:4px;">'
                     '🧠 Phân tích lộ trình &amp; Rủi ro từ Agent</div>'
-                    f'<div>{safe_analysis}</div>'
+                    f'<div class="chat-answer">{safe_analysis}</div>'
                     '</div>'
                 )
 
@@ -467,6 +638,23 @@ def render_chat_history(
                     '</div>'
                 )
 
+            evidence_bundle = f"{analysis_html}{flood_cards_html}{articles_html}{media_html}"
+            response_depth = getattr(msg, "response_depth", "detailed")
+            branch_code = getattr(msg, "branch_code", None)
+            if (
+                response_depth == "concise"
+                and branch_code not in ("FLOOD_HISTORY", "ROUTE_EXPLANATION")
+                and evidence_bundle
+            ):
+                evidence_block = (
+                    '<details class="chat-route-details">'
+                    '<summary>🔎 Xem phân tích chi tiết, hình ảnh &amp; bài báo dẫn chứng</summary>'
+                    f'<div class="chat-route-details-body">{evidence_bundle}</div>'
+                    '</details>'
+                )
+            else:
+                evidence_block = evidence_bundle
+
             bubbles_html.append(
                 f'<div class="chat-row assistant">'
                 f'<div class="chat-bubble assistant">'
@@ -474,10 +662,8 @@ def render_chat_history(
                 f'<span>🤖 FloodAware AI</span><span>{msg.timestamp}</span>'
                 f"</div>"
                 f"{answer_html}"
-                f"{analysis_html}"
                 f"{details_html}"
-                f"{flood_cards_html}"
-                f"{media_html}"
+                f"{evidence_block}"
                 f"{clarify_html}"
                 f"</div>"
                 f"</div>"
