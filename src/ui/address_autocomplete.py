@@ -20,7 +20,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from src.deterministic.spatial_utils import strip_vietnamese_accents
+from src.deterministic.spatial_utils import SpatialService, strip_vietnamese_accents
 
 
 @dataclass(frozen=True)
@@ -309,7 +309,13 @@ class AddressAutocompleteService:
 
             short_dist = dist_label.split(",")[0].strip()
             if house_num and not is_alley:
-                # 1) Gợi ý ghép đúng số nhà người dùng vừa gõ (VD: "15 Đường Trần Xuân Soạn, Quận 7")
+                # 1) Gợi ý ghép đúng số nhà kèm tọa độ đã nội suy theo trục đường (từ bảng places / polyline)
+                house_coords = SpatialService._interpolate_house_on_street(
+                    house_num,
+                    norm_road,
+                    db_path=self.db_path,
+                )
+                h_lat, h_lon = house_coords if house_coords is not None else (lat, lon)
                 full_primary = f"{house_num} {road_display}"
                 full_display = f"{house_num} {road_display}, {short_dist}"
                 results.append(
@@ -320,8 +326,8 @@ class AddressAutocompleteService:
                             primary_label=full_primary,
                             secondary_label=dist_label,
                             category_icon="📍",
-                            lat=lat,
-                            lon=lon,
+                            lat=h_lat,
+                            lon=h_lon,
                         ),
                     )
                 )

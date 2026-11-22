@@ -23,7 +23,6 @@ from src.ai.web_knowledge import (
 )
 from src.deterministic.spatial_utils import POI_COORDINATES, SpatialService
 from src.schemas.pipeline_schemas import RainLevel, VehicleType
-from src.ui.vn_time import now_vn, tide_now
 from src.weather.areas import AREAS_BY_KEY, Area
 from src.weather.forecast_service import WeatherUnavailable, get_forecast, rain_level_from_rate
 
@@ -522,6 +521,8 @@ class WebMasterToolkit:
         # Ưu tiên lấy dự báo theo giờ & 7 ngày nếu khớp khu vực/phường (hoặc câu hỏi dự báo dài hạn)
         if ward is not None:
             try:
+                from src.ui.vn_time import now_vn
+
                 forecast = get_forecast(ward, provider="open_meteo", model="best_match")
                 cur = forecast.current
                 now_naive = now_vn().replace(tzinfo=None, minute=0, second=0, microsecond=0)
@@ -656,6 +657,8 @@ class WebMasterToolkit:
         db_manager: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """Tool 5: Tra lịch triều Phú An theo giờ yêu cầu + Geoid C=-0.18m."""
+        from src.ui.vn_time import now_vn, tide_now
+
         parsed_clock = extract_clock_time(raw_query)
         now_local = now_vn()
         target_dt = (

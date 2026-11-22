@@ -59,7 +59,7 @@ def test_tool_web_knowledge_and_stats_reads_temp_sqlite_db(tmp_path: Path) -> No
     )
     assert "database_stats" in res
     assert "total_roads_in_master" in res["database_stats"]
-    assert res["historical_hotspot_stats"]["total_points"] == 20
+    assert res["historical_hotspot_stats"]["total_points"] == 100
     assert res["provenance"]["status"] == "ok"
 
 

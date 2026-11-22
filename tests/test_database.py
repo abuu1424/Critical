@@ -1155,6 +1155,188 @@ def test_pathfinder_sqlite_detail_graph_and_same_node_resolution(tmp_path, monke
     assert res_same.shortest_path.total_length_m >= 500.0
 
 
+def test_flood_observations_and_dem_spatial_join_pipeline(tmp_path):
+    """Kiểm thử nạp 100 điểm ngập lịch sử và thực thi Spatial Join + DEM lên 45.761 cạnh."""
+    import shutil
+    from pathlib import Path
+    from src.database.db_manager import DatabaseManager
+
+    repo_db_path = Path(__file__).resolve().parent.parent / "data" / "processed" / "flood_route.db"
+    db_path = tmp_path / "flood_route.db"
+    shutil.copy2(repo_db_path, db_path)
+
+    db_mgr = DatabaseManager(str(db_path))
+    db_mgr.init_db(drop_existing=False)
+
+    loaded_count = db_mgr.load_flood_observations_from_csv()
+    assert loaded_count == 100
+
+    q7_obs = db_mgr.get_flood_observations(district="Quận 7", limit=200)
+    assert len(q7_obs) == 40
+    tide_obs = db_mgr.get_flood_observations(cause_type="TIDE", limit=200)
+    assert len(tide_obs) == 52
+    txs_obs = db_mgr.get_flood_observations(road_name="Trần Xuân Soạn", limit=50)
+    assert len(txs_obs) >= 1
+
+    summary = db_mgr.get_flood_observations_summary()
+    assert summary["total_observations"] == 100
+    assert summary["by_district"]["Quận 7"] == 40
+    assert summary["by_district"]["Quận 8"] == 35
+    assert summary["by_district"]["Huyện Nhà Bè"] == 25
+
+    spatial_stats = db_mgr.apply_spatial_flood_and_dem_to_edges()
+    assert spatial_stats["updated_edges"] == 45761
+    assert spatial_stats["risk_nonzero_edges"] > 10000
+    assert spatial_stats["observations_used"] == 100
+    assert db_mgr.get_db_stats()["total_flood_observations"] == 100
+    db_mgr.close()
+
+
+def test_osm_places_ingestor_fts5_and_linear_house_interpolation(tmp_path, monkeypatch):
+    """Kiểm thử bảng places/FTS5 (>= 8.500 bản ghi), nội suy số nhà và mocked Overpass API."""
+    import io
+    import json
+    import shutil
+    from pathlib import Path
+    from src.database.db_manager import DatabaseManager
+    from src.database.osm_places_ingestor import (
+        OSMPlacesIngestor,
+        _haversine_m,
+        infer_south_saigon_district,
+    )
+
+    repo_db_path = Path(__file__).resolve().parent.parent / "data" / "processed" / "flood_route.db"
+    db_path = tmp_path / "flood_route.db"
+    shutil.copy2(repo_db_path, db_path)
+
+    db_mgr = DatabaseManager(str(db_path))
+    stats = db_mgr.get_db_stats()
+    assert stats["total_places"] >= 8500
+
+    fts_hits = db_mgr.search_places("15 Trần Xuân Soạn", limit=5)
+    assert len(fts_hits) >= 1
+    assert any("Trần Xuân Soạn" in hit["street_name"] for hit in fts_hits)
+
+    p15 = db_mgr.lookup_place_by_house_and_street("15", "Trần Xuân Soạn")
+    p350 = db_mgr.lookup_place_by_house_and_street("350", "Trần Xuân Soạn")
+    p800 = db_mgr.lookup_place_by_house_and_street("800", "Trần Xuân Soạn")
+    assert p15 is not None and p350 is not None and p800 is not None
+    assert _haversine_m(p15["lat"], p15["lon"], p800["lat"], p800["lon"]) > 300.0
+    assert (p15["lat"], p15["lon"]) != (p350["lat"], p350["lon"]) != (p800["lat"], p800["lon"])
+
+    from src.deterministic.spatial_utils import SpatialService
+    from src.ui.address_autocomplete import AddressAutocompleteService
+
+    monkeypatch.setattr(SpatialService, "DEFAULT_SQLITE_PATH", str(db_path))
+    monkeypatch.setattr(SpatialService, "_SQLITE_STREET_CACHE", {})
+    monkeypatch.setattr(SpatialService, "_SQLITE_EXACT_MAP", {})
+    monkeypatch.setattr(SpatialService, "_SQLITE_HOUSE_CACHE", {})
+    monkeypatch.setattr(SpatialService, "_SQLITE_ROAD_POLYLINE_CACHE", {})
+
+    c15 = SpatialService.geocode_offline("15 Trần Xuân Soạn")
+    c350 = SpatialService.geocode_offline("350 Trần Xuân Soạn")
+    c800 = SpatialService.geocode_offline("800 Trần Xuân Soạn")
+    c15_ui = SpatialService.geocode_offline("15 Đường Trần Xuân Soạn, Quận 7")
+    c800_ui = SpatialService.geocode_offline("800 Đường Trần Xuân Soạn, Quận 7")
+    assert c15 == c15_ui and c800 == c800_ui
+    assert c15 is not None and c350 is not None and c800 is not None
+    assert c15 != c350 and c350 != c800 and c15 != c800
+    assert SpatialService.haversine_distance_m(c15, c800) > 2000.0
+    assert SpatialService.geocode_offline("469 Nguyễn Hữu Thọ") == (10.740447, 106.700887)
+    assert SpatialService.geocode_offline("19 Nguyễn Hữu Thọ") == (10.733051, 106.699864)
+
+    ac = AddressAutocompleteService(db_path=str(db_path))
+    sug_15 = ac.suggest("15 Trần Xuân Soạn", limit=2)[0]
+    sug_800 = ac.suggest("800 Trần Xuân Soạn", limit=2)[0]
+    assert SpatialService.haversine_distance_m((sug_15.lat, sug_15.lon), (sug_800.lat, sug_800.lon)) > 2000.0
+
+    assert infer_south_saigon_district(10.742, 106.670) == "Quận 8"
+    assert infer_south_saigon_district(10.690, 106.730) == "Huyện Nhà Bè"
+    assert infer_south_saigon_district(10.735, 106.720) == "Quận 7"
+
+    assert OSMPlacesIngestor.load_csv_to_sqlite(db_mgr, str(tmp_path / "missing.csv")) == 0
+    reloaded = OSMPlacesIngestor.load_csv_to_sqlite(db_mgr)
+    assert reloaded == 16333
+
+    class _FakeResp:
+        def __init__(self, payload_dict: dict) -> None:
+            self._buf = io.BytesIO(json.dumps(payload_dict).encode("utf-8"))
+
+        def read(self) -> bytes:
+            return self._buf.read()
+
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    def _fake_urlopen(req, timeout=35.0):
+        return _FakeResp(
+            {
+                "elements": [
+                    {
+                        "type": "node",
+                        "id": 1001,
+                        "lat": 10.733051,
+                        "lon": 106.699864,
+                        "tags": {
+                            "addr:housenumber": "19",
+                            "addr:street": "Đường Nguyễn Hữu Thọ",
+                            "name": "Đại học Tôn Đức Thắng",
+                        },
+                    },
+                    {
+                        "type": "way",
+                        "id": 2002,
+                        "center": {"lat": 10.72972, "lon": 106.72083},
+                        "tags": {"amenity": "mall", "name": "Crescent Mall"},
+                    },
+                ]
+            }
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    pois = OSMPlacesIngestor.fetch_overpass_pois()
+    assert len(pois) == 2
+    assert pois[0]["house_number"] == "19"
+    assert pois[1]["category"] == "mall"
+    db_mgr.close()
+
+
+def test_data_provenance_json_completeness():
+    """Kiểm thử data/provenance.json đầy đủ nguồn DEM, mạng đường, 100 điểm ngập, places và triều."""
+    import json
+    from pathlib import Path
+
+    prov_path = Path(__file__).resolve().parent.parent / "data" / "provenance.json"
+    with open(prov_path, "r", encoding="utf-8") as fp:
+        payload = json.load(fp)
+
+    assert "provenance_records" in payload
+    records = payload["provenance_records"]
+    for key in (
+        "dem_raster",
+        "road_network",
+        "historical_flood_points",
+        "osm_places_and_addresses",
+        "tidal_forecast",
+    ):
+        assert key in records
+
+    assert records["dem_raster"]["edges_mapped"] == 45761
+    assert records["road_network"]["subdivided_edges_count"] == 45761
+    assert records["historical_flood_points"]["record_count"] == 100
+    assert records["historical_flood_points"]["district_breakdown"] == {
+        "Quan 7": 40,
+        "Quan 8": 35,
+        "Huyen Nha Be": 25,
+    }
+    assert records["osm_places_and_addresses"]["record_count"] == 16333
+    assert records["osm_places_and_addresses"]["sqlite_table"] == "places"
+    assert records["tidal_forecast"]["record_count"] == 768
+
+
 
 
 

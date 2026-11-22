@@ -27,7 +27,7 @@ def test_flood_history_service_loads_records_stats_and_media() -> None:
     """Dịch vụ lịch sử ngập nạp đủ 20 điểm và đọc được tư liệu hình ảnh SVG/base64."""
     svc = FloodHistoryService()
     stats = svc.get_summary_stats()
-    assert stats["total_points"] == 20
+    assert stats["total_points"] == 100
     assert set(stats["by_district"].keys()) == {"Quận 7", "Quận 8", "Huyện Nhà Bè"}
 
     htp_records = svc.query("Đường Huỳnh Tấn Phát Quận 7 ngập thế nào?", limit=4)
@@ -100,7 +100,7 @@ def test_process_chat_turn_flood_history_returns_data_and_images() -> None:
     )
     assert trace is None
     assert msg.branch_code == "FLOOD_HISTORY"
-    assert "20 điểm/đoạn ngập" in msg.content
+    assert "100 điểm/đoạn ngập" in msg.content
     assert "không phải camera trực tiếp" in msg.content
     assert msg.flood_records and any("Trần Xuân Soạn" in r["road_name"] for r in msg.flood_records)
     assert msg.media_items and msg.media_items[0]["data_uri"].startswith("data:image/")

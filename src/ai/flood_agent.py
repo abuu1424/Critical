@@ -29,7 +29,6 @@ from src.ai.web_tools import (
 )
 from src.deterministic.spatial_utils import POI_COORDINATES, SpatialService, strip_vietnamese_accents
 from src.schemas.pipeline_schemas import RainLevel, VehicleType
-from src.ui.vn_time import now_vn, tide_now
 from src.weather.areas import AREAS_BY_KEY
 
 _ACCENTED_PLACE_DISPLAY: Dict[str, str] = {}
@@ -469,6 +468,8 @@ class FloodAwareWebAgent:
         groq_api_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Tra cứu lịch triều Phú An theo giờ hỏi và đối chiếu dữ liệu điểm ngập triều cường."""
+        from src.ui.vn_time import now_vn, tide_now
+
         parsed_time = _extract_clock_time(raw_query)
         now_local = now_vn()
         target_dt: Optional[datetime] = None
