@@ -61,6 +61,10 @@ def init_session_state(st_module: Any = st) -> None:
         "selected_pipeline_step": 4,
         "camera_reset_counter": 0,
         "last_trace": None,
+        "ui_lang": "vi",
+        "firebase_user": None,
+        "firebase_cloud_reports": [],
+        "firebase_google_login_url": None,
     }
     for key, val in defaults.items():
         if key not in st_module.session_state:

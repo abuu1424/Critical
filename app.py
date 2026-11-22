@@ -39,6 +39,7 @@ from src.ui.session_actions import (
     PAGE_KEYS, PAGE_LABELS, handle_user_chat_submit, init_session_state, run_route_search_from_form, start_quick_chat,
 )
 from src.ui.theme_mode import init_theme_state, render_theme_toggle
+from src.ui.translate_service import SUPPORTED_LANGUAGES
 from src.ui.weather_page import render_weather_page
 
 __all__ = [
@@ -127,7 +128,7 @@ def main() -> None:
     render_hero_header(active_rain=current_rain_enum, active_page=st.session_state.get("active_page", "PAGE_MAP"))
 
     # Thanh điều hướng 4 trang (radio được CSS vẽ thành thanh tab; giữ st.radio vì test của nhóm khóa CSS này)
-    nav_col, theme_col = st.columns([5.2, 1.0], vertical_alignment="center")
+    nav_col, lang_col, theme_col = st.columns([4.6, 1.15, 0.95], vertical_alignment="center")
     with nav_col:
         selected_page = st.radio(
             "Điều hướng trang chức năng:",
@@ -137,6 +138,19 @@ def main() -> None:
             horizontal=True,
             label_visibility="collapsed",
             key="ui_top_page_nav",
+        )
+    with lang_col:
+        lang_keys = list(SUPPORTED_LANGUAGES.keys())
+        cur_lang = st.session_state.get("ui_lang", "vi")
+        if cur_lang not in lang_keys:
+            cur_lang = "vi"
+        st.selectbox(
+            "Ngôn ngữ",
+            options=lang_keys,
+            index=lang_keys.index(cur_lang),
+            format_func=lambda k: SUPPORTED_LANGUAGES[k],
+            label_visibility="collapsed",
+            key="ui_lang",
         )
     with theme_col:
         render_theme_toggle()

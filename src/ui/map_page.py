@@ -24,6 +24,7 @@ from src.ui.session_actions import (
     run_route_search_from_form,
 )
 from src.ui.theme_mode import themed_plotly_chart
+from src.ui.translate_service import translate_bulk
 from src.ui.vn_time import now_vn, tide_now
 
 MAP_LAYERS = {
@@ -466,6 +467,9 @@ def _render_turn_by_turn_timeline(trace: Any) -> None:
                 st.code(gmaps_url, language=None)
 
         steps = c.flood_aware_path.turn_by_turn_steps or [trace.final_response.natural_language_answer]
+        active_lang = st.session_state.get("ui_lang", "vi")
+        if active_lang != "vi" and steps:
+            steps = translate_bulk(list(steps), dest_lang=active_lang)
         timeline_items = []
         for idx, s_txt in enumerate(steps):
             icon_str = infer_turn_step_icon(s_txt, idx, len(steps))

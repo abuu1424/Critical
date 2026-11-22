@@ -8,6 +8,7 @@ import streamlit as st
 
 from src.ai.conversation_context import ChatContext
 from src.ai.question_bank import get_question_categories
+from src.database.firebase_service import FirebaseCommunityService
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 from src.ui.liquid_glass_theme import render_chat_history
@@ -16,6 +17,7 @@ from src.ui.session_actions import (
     render_address_autocomplete_suggestions,
     start_quick_chat,
 )
+from src.ui.translate_service import SUPPORTED_LANGUAGES, translate_bulk, translate_text
 
 
 def format_relative_time_vn(raw_ts: Optional[str]) -> str:
@@ -171,8 +173,150 @@ def _render_quick_topics_and_qbank() -> tuple:
     return quick_chat_topic, qbank_prompt
 
 
+def _render_firebase_auth_and_sync_panel() -> FirebaseCommunityService:
+    """Khung dang nhap Firebase (Email/Pass, Xac minh Email, Google OAuth2, An danh) & dong bo Cloud."""
+    fb_svc = FirebaseCommunityService()
+    fb_user = st.session_state.get("firebase_user")
+
+    with st.expander("🔐 Tài khoản Firebase & Đồng bộ Cloud (Lab 07)", expanded=bool(fb_user)):
+        if not fb_svc.is_configured():
+            st.info(
+                "Chưa cấu hình biến `FIREBASE_*` trong `.env`. "
+                "Hệ thống đang chạy chế độ lưu cục bộ SQLite (Offline)."
+            )
+            return fb_svc
+
+        if not fb_user:
+            tab_in, tab_up, tab_adv = st.tabs(["Đăng nhập", "Đăng ký", "Google / Ẩn danh"])
+            with tab_in:
+                in_email = st.text_input("Email", key="fb_login_email", placeholder="name@example.com")
+                in_pass = st.text_input("Mật khẩu", type="password", key="fb_login_pass")
+                if st.button("🔓 Đăng nhập Email", key="btn_fb_signin", width="stretch"):
+                    res = fb_svc.sign_in(in_email, in_pass)
+                    if res.get("ok"):
+                        st.session_state["firebase_user"] = res["user"]
+                        st.toast("Đăng nhập Firebase thành công!", icon="✅")
+                        st.rerun()
+                    else:
+                        st.error(f"Đăng nhập thất bại: {res.get('error')}")
+
+            with tab_up:
+                up_email = st.text_input("Email đăng ký", key="fb_signup_email", placeholder="name@example.com")
+                up_pass = st.text_input("Mật khẩu (>= 6 ký tự)", type="password", key="fb_signup_pass")
+                send_verify = st.checkbox("Gửi email xác minh sau khi tạo", value=True, key="fb_send_verify_chk")
+                if st.button("📝 Tạo tài khoản Firebase", key="btn_fb_signup", width="stretch"):
+                    res = fb_svc.sign_up(up_email, up_pass, send_verification=send_verify)
+                    if res.get("ok"):
+                        st.session_state["firebase_user"] = res["user"]
+                        msg = "Đăng ký thành công!"
+                        if res.get("verification_sent"):
+                            msg += " Đã gửi email xác minh tới hộp thư của bạn."
+                        st.toast(msg, icon="📧")
+                        st.rerun()
+                    else:
+                        st.error(f"Đăng ký thất bại: {res.get('error')}")
+
+            with tab_adv:
+                col_g1, col_g2 = st.columns(2, gap="small")
+                with col_g1:
+                    if st.button("🔵 Google Login (Mở trình duyệt)", key="btn_fb_google_auto", width="stretch"):
+                        res = fb_svc.sign_in_with_google_browser_flow(timeout_s=60, open_browser=True)
+                        if res.get("ok"):
+                            st.session_state["firebase_user"] = res["user"]
+                            st.toast("Đăng nhập Google thành công!", icon="✅")
+                            st.rerun()
+                        else:
+                            st.error(f"Google Login lỗi: {res.get('error')}")
+                with col_g2:
+                    if st.button("👤 Đăng nhập Ẩn danh", key="btn_fb_anon", width="stretch"):
+                        res = fb_svc.sign_in_anonymous()
+                        if res.get("ok"):
+                            st.session_state["firebase_user"] = res["user"]
+                            st.toast("Đã vào phiên ẩn danh Firebase!", icon="👤")
+                            st.rerun()
+                        else:
+                            st.error(f"Lỗi ẩn danh: {res.get('error')}")
+
+                if st.button("🔗 Tạo link Google OAuth thủ công", key="btn_fb_google_url", width="stretch"):
+                    url_res = fb_svc.get_google_login_url()
+                    if url_res.get("ok"):
+                        st.session_state["firebase_google_login_url"] = url_res["login_url"]
+                    else:
+                        st.warning(str(url_res.get("error")))
+
+                if st.session_state.get("firebase_google_login_url"):
+                    st.caption("Mở link sau để đăng nhập rồi dán Callback URL trả về:")
+                    st.code(st.session_state["firebase_google_login_url"], language=None)
+                    cb_url = st.text_input("Callback URL từ Google:", key="fb_google_cb_input")
+                    if st.button("✅ Xác nhận Callback URL", key="btn_fb_google_cb") and cb_url.strip():
+                        cb_res = fb_svc.sign_in_with_google_callback_url(cb_url)
+                        if cb_res.get("ok"):
+                            st.session_state["firebase_user"] = cb_res["user"]
+                            st.session_state["firebase_google_login_url"] = None
+                            st.rerun()
+                        else:
+                            st.error(f"Lỗi xác thực Callback: {cb_res.get('error')}")
+        else:
+            email_disp = fb_user.get("email") or "Phiên ẩn danh"
+            uid_disp = fb_user.get("localId") or fb_user.get("uid") or ""
+            st.success(f"☁️ Đã kết nối Firebase: **{email_disp}** (`{uid_disp[:10]}...`)")
+
+            c_act1, c_act2, c_act3 = st.columns(3, gap="small")
+            with c_act1:
+                if st.button("☁️ Đồng bộ Cloud", key="btn_fb_sync_now", width="stretch"):
+                    fetch_res = fb_svc.fetch_flood_reports(fb_user.get("idToken"), limit=20)
+                    if fetch_res.get("ok"):
+                        st.session_state["firebase_cloud_reports"] = fetch_res["reports"]
+                        st.toast(f"Đã tải {len(fetch_res['reports'])} báo cáo từ Firebase!", icon="☁️")
+                    else:
+                        st.warning(f"Chưa tải được từ Firebase: {fetch_res.get('error')}")
+            with c_act2:
+                if st.button("♻️ Refresh Token", key="btn_fb_refresh", width="stretch"):
+                    rf_res = fb_svc.refresh_session(fb_user.get("refreshToken", ""))
+                    if rf_res.get("ok"):
+                        st.session_state["firebase_user"] = {**fb_user, **rf_res["user"]}
+                        st.toast("Đã làm mới idToken!", icon="♻️")
+                    else:
+                        st.warning(str(rf_res.get("error")))
+            with c_act3:
+                if st.button("🚪 Đăng xuất", key="btn_fb_logout", width="stretch"):
+                    st.session_state["firebase_user"] = None
+                    st.session_state["firebase_cloud_reports"] = []
+                    st.rerun()
+
+            with st.popover("⚙️ Quản lý tài khoản & Xác minh Email", width="stretch"):
+                if st.button("📧 Gửi lại email xác minh", key="btn_fb_resend_verify", width="stretch"):
+                    v_res = fb_svc.send_verification_email(fb_user.get("idToken", ""))
+                    st.toast("Đã gửi email xác minh!" if v_res.get("ok") else str(v_res.get("error")))
+                if st.button("🔍 Kiểm tra trạng thái xác minh", key="btn_fb_check_verify", width="stretch"):
+                    info_res = fb_svc.get_account_info(fb_user.get("idToken", ""))
+                    if info_res.get("ok"):
+                        st.info("Đã xác minh email ✅" if info_res.get("email_verified") else "Chưa xác minh email ⏳")
+                    else:
+                        st.warning(str(info_res.get("error")))
+                new_disp = st.text_input("Tên hiển thị mới", key="fb_new_display_name")
+                if st.button("💾 Cập nhật tên", key="btn_fb_update_name") and new_disp.strip():
+                    up_res = fb_svc.update_profile(fb_user.get("idToken", ""), new_disp)
+                    st.toast("Đã cập nhật hồ sơ!" if up_res.get("ok") else str(up_res.get("error")))
+                new_pw = st.text_input("Mật khẩu mới", type="password", key="fb_new_password")
+                if st.button("🔑 Đổi mật khẩu", key="btn_fb_change_pw") and len(new_pw) >= 6:
+                    pw_res = fb_svc.change_password(fb_user.get("idToken", ""), new_pw)
+                    st.toast("Đã đổi mật khẩu!" if pw_res.get("ok") else str(pw_res.get("error")))
+                if st.checkbox("Tôi chắc chắn muốn xóa tài khoản này", key="fb_confirm_del"):
+                    if st.button("🗑️ Xóa tài khoản", key="btn_fb_delete_acct"):
+                        del_res = fb_svc.delete_account(fb_user.get("idToken", ""))
+                        if del_res.get("ok"):
+                            st.session_state["firebase_user"] = None
+                            st.toast("Đã xóa tài khoản khỏi Firebase!", icon="🗑️")
+                            st.rerun()
+
+    return fb_svc
+
+
 def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list:
     """Render form báo ngập cộng đồng (Autocomplete + mức ngập + đồng thuận EWMA) và trả về log gần đây."""
+    fb_svc = _render_firebase_auth_and_sync_panel()
+
     st.markdown(
         """
         <div class="saas-section-title">
@@ -235,6 +379,21 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
             reported_status=sel_status,
             water_depth_cm=depth_map[sel_status],
         )
+        fb_user = st.session_state.get("firebase_user")
+        cloud_synced = False
+        if fb_user and fb_user.get("idToken") and fb_svc.is_configured():
+            push_res = fb_svc.push_flood_report(
+                road_name=fb_target_road,
+                reported_status=sel_status,
+                water_depth_cm=depth_map[sel_status],
+                user_session=fb_user,
+            )
+            if push_res.get("ok"):
+                cloud_synced = True
+                fetch_res = fb_svc.fetch_flood_reports(fb_user.get("idToken"), limit=20)
+                if fetch_res.get("ok"):
+                    st.session_state["firebase_cloud_reports"] = fetch_res["reports"]
+
         cons_ok = res_fb.get("consensus_reached", False)
         cnt = res_fb.get("recent_matching_reports", 1)
         if res_fb.get("routing_eligible"):
@@ -250,10 +409,13 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
                 f"Đã lưu báo cáo #{res_fb.get('feedback_id')} ({fb_target_road}) "
                 "nhưng chưa xác định được đoạn đường; rủi ro định tuyến chưa đổi."
             )
+        if cloud_synced:
+            message += " ☁️ Đã đồng bộ lên Firebase Cloud."
         st.toast(message, icon="✅" if cons_ok else "📡")
         st.rerun()
 
-    return recent_logs
+    cloud_logs = st.session_state.get("firebase_cloud_reports") or []
+    return list(cloud_logs) + list(recent_logs)
 
 
 def _render_feedback_timeline(recent_logs: list) -> None:
@@ -283,15 +445,25 @@ def _render_feedback_timeline(recent_logs: list) -> None:
         "deep": ("var(--risk-high)", lambda d: f'<span class="badge-risk-high">🟥 Ngập sâu ({d:.0f} cm)</span>'),
         "shallow": ("var(--risk-low)", lambda d: f'<span class="badge-risk-low">🟨 Ngập nhẹ ({d:.0f} cm)</span>'),
     }
+    visible_logs = recent_logs[:6]
+    active_lang = st.session_state.get("ui_lang", "vi")
+    road_names_raw = [row.get("location_name") or resolve_display_road_name(row) for row in visible_logs]
+    if active_lang != "vi" and road_names_raw:
+        road_names_disp = translate_bulk(road_names_raw, dest_lang=active_lang)
+    else:
+        road_names_disp = road_names_raw
+
     tl_html = []
-    for row in recent_logs[:6]:
+    for row, road_display in zip(visible_logs, road_names_disp):
         status_code = str(row.get("reported_status") or "shallow").lower()
-        road_display = row.get("location_name") or resolve_display_road_name(row)
         rel_time = format_relative_time_vn(row.get("timestamp") or row.get("created_at"))
         depth_cm_val = float(row.get("water_depth_cm") or 0.0)
         dot_color, badge_fn = badge_styles.get(
             status_code,
             ("var(--risk-safe)", lambda _d: '<span class="badge-risk-safe">🟦 Khô ráo (0 cm)</span>'),
+        )
+        src_badge = "☁️ Firebase Cloud" if row.get("source") == "firebase_cloud" else (
+            "📍 Điểm do người dùng chọn" if row.get("routing_eligible") else "Chưa rõ đoạn"
         )
         tl_html.append(
             f'<div class="feedback-timeline-item">'
@@ -301,8 +473,7 @@ def _render_feedback_timeline(recent_logs: list) -> None:
             f'#{row.get("feedback_id")} • {html.escape(road_display)}'
             f"</div>"
             f'<div style="font-size:12px; color:var(--muted-text); margin-top:2px;">'
-            f'🕒 {html.escape(rel_time)} · '
-            f'{"📍 Điểm do người dùng chọn" if row.get("routing_eligible") else "Chưa rõ đoạn"}'
+            f"🕒 {html.escape(rel_time)} · {html.escape(src_badge)}"
             f"</div>"
             f"</div>"
             f"{badge_fn(depth_cm_val)}"
@@ -334,6 +505,11 @@ def render_page_ai_and_crowdsourcing(
                 (m for m in reversed(st.session_state.get("chat_messages", [])) if m.role == "assistant"),
                 None,
             )
+            active_lang = st.session_state.get("ui_lang", "vi")
+            if active_lang != "vi" and last_assistant_msg and getattr(last_assistant_msg, "content", ""):
+                lang_label = SUPPORTED_LANGUAGES.get(active_lang, active_lang)
+                with st.expander(f"🌐 Bản dịch ({lang_label})", expanded=True):
+                    st.markdown(translate_text(last_assistant_msg.content, dest_lang=active_lang))
             _render_agent_ui_actions(last_assistant_msg, msg_count)
             followup_prompt = _render_followups_and_question_bank(last_assistant_msg, msg_count)
             quick_chat_topic, qbank_prompt = _render_quick_topics_and_qbank()
