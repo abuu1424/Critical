@@ -24,7 +24,7 @@ from src.ui.session_actions import (
     run_route_search_from_form,
 )
 from src.ui.theme_mode import themed_plotly_chart
-from src.ui.translate_service import translate_bulk
+from src.ui.translate_service import tr, translate_bulk
 from src.ui.vn_time import now_vn, tide_now
 
 MAP_LAYERS = {
@@ -85,7 +85,7 @@ def render_map_ai_fab(
     if st.session_state.pop("map_ai_clear", False):
         st.session_state["map_ai_draft"] = ""
     with st.container(key="map_ai_fab"):
-        with st.popover("Hỏi trợ lý", icon=":material/chat_bubble:"):
+        with st.popover(tr("Hỏi trợ lý"), icon=":material/chat_bubble:"):
             st.markdown(
                 '<div class="fab-marker"></div>'
                 '<div class="popover-title">Hỏi trợ lý</div>',
@@ -167,7 +167,7 @@ def _render_route_inputs() -> None:
         orig_col, orig_clr_col = st.columns([5.6, 1.0], vertical_alignment="bottom")
         with orig_col:
             origin_val = st.text_input(
-                "Điểm xuất phát",
+                tr("Điểm xuất phát"),
                 value=st.session_state["origin_input"],
                 placeholder="Số nhà, tên đường hoặc địa điểm",
                 key="ui_origin_field",
@@ -189,7 +189,7 @@ def _render_route_inputs() -> None:
         dest_col, swap_col, dest_clr_col = st.columns([4.5, 1.05, 1.05], vertical_alignment="bottom")
         with dest_col:
             dest_val = st.text_input(
-                "Điểm đến",
+                tr("Điểm đến"),
                 value=st.session_state["dest_input"],
                 placeholder="VD: ĐH Tôn Đức Thắng",
                 key="ui_dest_field",
@@ -225,7 +225,7 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
     preset_dep_time: Optional[str] = None
     override_vehicle_enum: Optional[VehicleType] = None
 
-    with st.expander("Tuyến mẫu & danh bạ 2.256 đường", icon=":material/bolt:", expanded=False):
+    with st.expander(tr("Tuyến mẫu & danh bạ 2.256 đường"), icon=":material/bolt:", expanded=False):
         p_col1, p_col2 = st.columns(2)
         with p_col1:
             if st.button("Lotte Q7 ➔ ĐH TĐT", width="stretch"):
@@ -453,16 +453,16 @@ def _render_turn_by_turn_timeline(trace: Any) -> None:
             st.markdown(
                 f"""
                 <div class="saas-section-title" style="margin:0;">
-                    <span>Chỉ đường từng chặng</span>
+                    <span>{html.escape(tr("Chỉ đường từng chặng"))}</span>
                     <span class="chat-badge-pill">{sum(trace.final_response.execution_time_ms.values()):.1f} ms</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
         with head_r1:
-            st.link_button("Mở trong Google Maps", url=gmaps_url, icon=":material/open_in_new:", width="stretch")
+            st.link_button(tr("Mở trong Google Maps"), url=gmaps_url, icon=":material/open_in_new:", width="stretch")
         with head_r2:
-            if st.button("Sao chép link", key="btn_copy_gmaps_link", icon=":material/link:", width="stretch"):
+            if st.button(tr("Sao chép link"), key="btn_copy_gmaps_link", icon=":material/link:", width="stretch"):
                 st.toast(f"Đã tạo link lộ trình: {gmaps_url}", icon="🔗")
                 st.code(gmaps_url, language=None)
 
@@ -504,9 +504,9 @@ def render_page_map(
     with col_sidebar:
         with st.container(border=True):
             st.markdown(
-                """
+                f"""
                 <div class="saas-section-title">
-                    <span>Tìm đường tránh ngập</span>
+                    <span>{html.escape(tr("Tìm đường tránh ngập"))}</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -519,19 +519,19 @@ def render_page_map(
                 sel_veh_col, sel_rain_col = st.columns(2, gap="small")
                 with sel_veh_col:
                     selected_veh_key = st.selectbox(
-                        "Phương tiện",
+                        tr("Phương tiện"),
                         options=veh_keys,
                         index=veh_keys.index(st.session_state["vehicle_select"]),
-                        format_func=lambda k: vehicle_options[k][0],
+                        format_func=lambda k: tr(vehicle_options[k][0]),
                         key="ui_veh_segmented",
                         help="Số trong ngoặc là mực nước tối đa xe đi qua an toàn.",
                     )
                 with sel_rain_col:
                     selected_rain_key = st.selectbox(
-                        "Thời tiết",
+                        tr("Thời tiết"),
                         options=rain_keys,
                         index=rain_keys.index(st.session_state["rain_select"]),
-                        format_func=lambda k: rain_options[k][0],
+                        format_func=lambda k: tr(rain_options[k][0]),
                         key="ui_rain_segmented",
                         help="“Tự động” lấy mưa hiện tại từ Open-Meteo. Xem chi tiết ở trang Dự báo thời tiết.",
                     )
@@ -540,7 +540,7 @@ def render_page_map(
             st.session_state["rain_select"] = selected_rain_key
 
             max_detour_val = st.slider(
-                "Chấp nhận đi vòng tối đa (%)",
+                tr("Chấp nhận đi vòng tối đa (%)"),
                 min_value=10,
                 max_value=100,
                 value=int(st.session_state.get("max_detour_pct", 50)),
@@ -553,7 +553,7 @@ def render_page_map(
             is_invalid_input = not (st.session_state["origin_input"].strip() and st.session_state["dest_input"].strip())
             cta_status_slot = st.empty()
             search_clicked = cta_status_slot.button(
-                "Tìm đường an toàn",
+                tr("Tìm đường an toàn"),
                 icon=":material/alt_route:",
                 type="primary",
                 width="stretch",

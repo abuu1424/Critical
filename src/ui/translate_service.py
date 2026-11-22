@@ -10,7 +10,7 @@ import asyncio
 import concurrent.futures
 import inspect
 import os
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 SUPPORTED_LANGUAGES: Dict[str, str] = {
     "vi": "🇻🇳 Tiếng Việt (Gốc)",
@@ -133,3 +133,38 @@ def translate_bulk(
     except Exception:
         pass
     return output
+
+
+def warm_ui_translations(texts: List[str], dest_lang: str) -> None:
+    """Dich truoc mot luot cac nhan giao dien chinh vao RAM cache de render tuc thi."""
+    dest = (dest_lang or "vi").strip().lower()
+    if dest == "vi" or not texts:
+        return
+    translate_bulk(texts, dest_lang=dest)
+
+
+def _active_ui_lang(dest_lang: Optional[str] = None) -> str:
+    if dest_lang:
+        return dest_lang.strip().lower()
+    try:
+        import streamlit as st
+
+        return str(st.session_state.get("ui_lang", "vi") or "vi").strip().lower()
+    except Exception:
+        return "vi"
+
+
+def tr(text: str, dest_lang: Optional[str] = None) -> str:
+    """Dich nhanh 1 nhan UI theo ngon ngu dang chon trong session_state['ui_lang']."""
+    return translate_text(text, dest_lang=_active_ui_lang(dest_lang))
+
+
+def tr_icon_label(raw_label: str, dest_lang: Optional[str] = None) -> str:
+    """Giu nguyen prefix `:material/icon:` cua Streamlit va chi dich phan chu."""
+    lang = _active_ui_lang(dest_lang)
+    if lang == "vi" or not raw_label:
+        return raw_label
+    if raw_label.startswith(":") and ": " in raw_label:
+        icon_prefix, text_part = raw_label.split(": ", 1)
+        return f"{icon_prefix}: {translate_text(text_part, dest_lang=lang)}"
+    return translate_text(raw_label, dest_lang=lang)

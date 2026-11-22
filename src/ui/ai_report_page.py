@@ -17,7 +17,7 @@ from src.ui.session_actions import (
     render_address_autocomplete_suggestions,
     start_quick_chat,
 )
-from src.ui.translate_service import SUPPORTED_LANGUAGES, translate_bulk, translate_text
+from src.ui.translate_service import SUPPORTED_LANGUAGES, tr, translate_bulk, translate_text
 
 
 def format_relative_time_vn(raw_ts: Optional[str]) -> str:
@@ -82,11 +82,11 @@ def _sync_browser_route_memory() -> None:
             st.session_state["chat_memory_request_id"] += 1
 
     st.markdown(
-        """
+        f"""
         <div class="ai-panel-header">
             <div class="ai-title-left">
                 <span class="ai-icon-badge">💬</span>
-                <span>Trợ lý AI Hội thoại Đa Lượt</span>
+                <span>{html.escape(tr("Trợ lý AI Hội thoại Đa Lượt"))}</span>
             </div>
         </div>
         """,
@@ -178,7 +178,7 @@ def _render_firebase_auth_and_sync_panel() -> FirebaseCommunityService:
     fb_svc = FirebaseCommunityService()
     fb_user = st.session_state.get("firebase_user")
 
-    with st.expander("🔐 Tài khoản Firebase & Đồng bộ Cloud (Lab 07)", expanded=bool(fb_user)):
+    with st.expander(f"🔐 {tr('Tài khoản Firebase & Đồng bộ Cloud (Lab 07)')}", expanded=bool(fb_user)):
         if not fb_svc.is_configured():
             st.info(
                 "Chưa cấu hình biến `FIREBASE_*` trong `.env`. "
@@ -318,9 +318,9 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
     fb_svc = _render_firebase_auth_and_sync_panel()
 
     st.markdown(
-        """
+        f"""
         <div class="saas-section-title">
-            <span>📡 Báo ngập Cộng đồng (Crowdsourcing)</span>
+            <span>📡 {html.escape(tr("Báo ngập Cộng đồng (Crowdsourcing)"))}</span>
         </div>
         <div class="saas-section-subtitle">
             Mô hình <b>EWMA (α = 0.35)</b> kết hợp chốt chặn <b>Đồng thuận ≥ 3 báo cáo</b> trong 60 phút
@@ -421,9 +421,9 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
 def _render_feedback_timeline(recent_logs: list) -> None:
     """Hiển thị Timeline Nhật ký báo cáo cộng đồng (6 mục gần nhất hoặc hộp trạng thái rỗng)."""
     st.markdown(
-        """
+        f"""
         <div class="saas-section-title" style="font-size:14.5px; margin-top:12px; margin-bottom:4px;">
-            <span>📋 Nhật ký Báo cáo Cộng đồng (Timeline Mới nhất)</span>
+            <span>📋 {html.escape(tr("Nhật ký Báo cáo Cộng đồng (Timeline Mới nhất)"))}</span>
         </div>
         """,
         unsafe_allow_html=True,

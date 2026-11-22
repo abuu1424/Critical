@@ -39,7 +39,7 @@ from src.ui.session_actions import (
     PAGE_KEYS, PAGE_LABELS, handle_user_chat_submit, init_session_state, run_route_search_from_form, start_quick_chat,
 )
 from src.ui.theme_mode import init_theme_state, render_theme_toggle
-from src.ui.translate_service import SUPPORTED_LANGUAGES
+from src.ui.translate_service import SUPPORTED_LANGUAGES, tr_icon_label, warm_ui_translations
 from src.ui.weather_page import render_weather_page
 
 __all__ = [
@@ -129,12 +129,45 @@ def main() -> None:
 
     # Thanh điều hướng 4 trang (radio được CSS vẽ thành thanh tab; giữ st.radio vì test của nhóm khóa CSS này)
     nav_col, lang_col, theme_col = st.columns([4.6, 1.15, 0.95], vertical_alignment="center")
+    active_ui_lang = st.session_state.get("ui_lang", "vi")
+    if active_ui_lang != "vi":
+        warm_ui_translations(
+            [
+                *[v.split(": ", 1)[-1] for v in PAGE_LABELS.values()],
+                "Tìm đường tránh ngập",
+                "Điểm xuất phát",
+                "Điểm đến",
+                "Phương tiện",
+                "Thời tiết",
+                "Chấp nhận đi vòng tối đa (%)",
+                "Tìm đường an toàn",
+                "Tuyến mẫu & danh bạ 2.256 đường",
+                "Chỉ đường từng chặng",
+                "Mở trong Google Maps",
+                "Sao chép link",
+                "Hỏi trợ lý",
+                "Trợ lý AI Hội thoại Đa Lượt",
+                "Báo ngập Cộng đồng (Crowdsourcing)",
+                "Mức ngập bạn thấy",
+                "Nhật ký Báo cáo Cộng đồng (Timeline Mới nhất)",
+                "Tài khoản Firebase & Đồng bộ Cloud (Lab 07)",
+                "🛵 Xe ga",
+                "🏍️ Xe số",
+                "🚗 Ô tô",
+                "📡 Tự động",
+                "🌧️ Mưa lớn",
+                "🌦️ Mưa vừa",
+                "🌤️ Mưa nhỏ",
+                "☀️ Khô ráo",
+            ],
+            active_ui_lang,
+        )
     with nav_col:
         selected_page = st.radio(
             "Điều hướng trang chức năng:",
             options=PAGE_KEYS,
             index=PAGE_KEYS.index(st.session_state.get("active_page", "PAGE_MAP")),
-            format_func=lambda k: PAGE_LABELS[k],
+            format_func=lambda k: tr_icon_label(PAGE_LABELS[k], active_ui_lang),
             horizontal=True,
             label_visibility="collapsed",
             key="ui_top_page_nav",
