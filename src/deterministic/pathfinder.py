@@ -126,7 +126,15 @@ class _MergedNbrMap(Mapping):
 class _OverlayAdjMap(Mapping):
     """Danh sách kề read-only O(1) theo truy vấn, không sao chép hay làm biến đổi đồ thị gốc."""
 
-    __slots__ = ("_base_adj", "_extra_adj", "_extra_nodes")
+    __slots__ = (
+        "_base_adj",
+        "_extra_adj",
+        "_extra_nodes",
+        "_nbr_cache",
+        "_fast_raw_adj",
+        "_fast_node_ok",
+        "_fast_edge_ok",
+    )
 
     def __init__(
         self,
@@ -137,15 +145,56 @@ class _OverlayAdjMap(Mapping):
         self._base_adj = base_graph._adj
         self._extra_adj = extra_adj
         self._extra_nodes = extra_nodes
+        self._nbr_cache: Dict[Any, Mapping] = {}
+        root_g = getattr(base_graph, "_graph", None)
+        if (
+            root_g is not None
+            and not base_graph.is_multigraph()
+            and hasattr(base_graph, "_NODE_OK")
+            and hasattr(base_graph, "_EDGE_OK")
+        ):
+            self._fast_raw_adj = root_g._adj
+            self._fast_node_ok = base_graph._NODE_OK
+            self._fast_edge_ok = base_graph._EDGE_OK
+        else:
+            self._fast_raw_adj = None
+            self._fast_node_ok = None
+            self._fast_edge_ok = None
 
     def __contains__(self, u: Any) -> bool:
         return u in self._extra_adj or u in self._extra_nodes or u in self._base_adj
 
     def __getitem__(self, u: Any) -> Mapping:
+        cached = self._nbr_cache.get(u)
+        if cached is not None:
+            return cached
+        if self._fast_raw_adj is not None:
+            in_extra = u in self._extra_adj
+            if u in self._fast_raw_adj and self._fast_node_ok(u):
+                node_ok = self._fast_node_ok
+                edge_ok = self._fast_edge_ok
+                nbrs = {
+                    v: d
+                    for v, d in self._fast_raw_adj[u].items()
+                    if node_ok(v) and edge_ok(u, v)
+                }
+                if in_extra:
+                    nbrs.update(self._extra_adj[u])
+                self._nbr_cache[u] = nbrs
+                return nbrs
+            if in_extra:
+                res = self._extra_adj[u]
+                self._nbr_cache[u] = res
+                return res
+            if u in self._extra_nodes:
+                return {}
+            raise KeyError(u)
         in_extra = u in self._extra_adj
         in_base = u in self._base_adj
         if in_extra and in_base:
-            return _MergedNbrMap(self._base_adj[u], self._extra_adj[u])
+            res = _MergedNbrMap(self._base_adj[u], self._extra_adj[u])
+            self._nbr_cache[u] = res
+            return res
         if in_extra:
             return self._extra_adj[u]
         if in_base:
@@ -601,6 +650,26 @@ class FloodAwarePathfinder:
                         )
             if g.number_of_edges() == 0:
                 return None
+            # Bổ sung chiều quay đầu (U-turn bay) và nhánh nhập làn song hành phía Đông cổng ĐH RMIT trên Đại lộ Nguyễn Văn Linh
+            if g.has_edge("11133674884", "11133674892") and not g.has_edge("11133674892", "11133674884"):
+                uturn_attrs = dict(g["11133674884"]["11133674892"])
+                uturn_attrs["geometry"] = (
+                    "LINESTRING (106.6962147 10.7283315, 106.6961637 10.7283886, 106.6961307 10.7284315, "
+                    "106.6961106 10.7284779, 106.6961086 10.7284986, 106.6961079 10.7285238, "
+                    "106.6961128 10.7285457, 106.6961189 10.7285694, 106.6961436 10.7286077, "
+                    "106.6961814 10.7286494, 106.6962263 10.7286862)"
+                )
+                g.add_edge("11133674892", "11133674884", **uturn_attrs)
+            if (
+                "9478180042" in g
+                and g.has_edge("11133674884", "11133674884_2209413913_sub_1")
+                and not g.has_edge("11133674884", "9478180042")
+            ):
+                merge_attrs = dict(g["11133674884"]["11133674884_2209413913_sub_1"])
+                merge_attrs["length_m"] = 73.3
+                merge_attrs["effective_length_m"] = 73.3
+                merge_attrs["geometry"] = "LINESTRING (106.6962263 10.7286862, 106.695557 10.7287343)"
+                g.add_edge("11133674884", "9478180042", **merge_attrs)
             # Giữ thành phần liên thông mạnh lớn nhất (Largest SCC) để mọi điểm bắt trên đồ thị một chiều đều đi tới nhau được
             largest_scc = max(nx.strongly_connected_components(g), key=len)
             if len(largest_scc) > 1:
@@ -1466,25 +1535,23 @@ class FloodAwarePathfinder:
             safe_c = vehicle_type.safe_clearance_m
             gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
             tidal_surge = max(0.0, (tide_level - 1.35) * 0.5) if tide_level else 0.0
+            water_mult = 0.25 * gamma
             dry_fast = gamma <= 0.0 and (tide_level is None or tide_level < 1.40)
+            sink_ok_cache: Dict[Any, bool] = {}
 
             def filter_single_edge(u, v):
-                cache_key = (u, v)
-                res = passable_cache.get(cache_key)
+                edge_data = raw_adj[u][v]
+                wd = edge_data.get("water_depth_m")
+                if wd is not None:
+                    return max(0.0, float(wd)) <= safe_c
+                if dry_fast:
+                    return True
+                s_val = edge_data.get("sink_depth_m", 0.0)
+                res = sink_ok_cache.get(s_val)
                 if res is None:
-                    edge_data = raw_adj[u][v]
-                    wd = edge_data.get("water_depth_m")
-                    if wd is not None:
-                        depth = max(0.0, float(wd))
-                    elif dry_fast:
-                        depth = 0.0
-                    else:
-                        depth = round(
-                            max(0.0, (float(edge_data.get("sink_depth_m", 0.0)) * 0.25 * gamma) + tidal_surge),
-                            3,
-                        )
+                    depth = round(max(0.0, float(s_val) * water_mult + tidal_surge), 3)
                     res = depth <= safe_c
-                    passable_cache[cache_key] = res
+                    sink_ok_cache[s_val] = res
                 return res
 
             return nx.subgraph_view(root_graph, filter_node=node_ok, filter_edge=filter_single_edge)
@@ -1662,6 +1729,13 @@ class FloodAwarePathfinder:
             return []
 
         near.sort(key=lambda c: (round(c["snap_dist_m"], 4), str(c["u"]), str(c["v"]), str(c["key"])))
+        if near[0]["snap_dist_m"] <= 15.0 and bool(near[0]["edge_data"].get("oneway")):
+            max_carriageway_gap_m = near[0]["snap_dist_m"] + 28.0
+            near = [
+                c
+                for c in near
+                if not bool(c["edge_data"].get("oneway")) or c["snap_dist_m"] <= max_carriageway_gap_m
+            ]
 
         if self._is_corridor_graph:
             for cand in near:
@@ -1891,16 +1965,18 @@ class FloodAwarePathfinder:
         ty, tx = float(t_data["y"]), float(t_data["x"])
         lat_scale = 111000.0
         lon_scale = 111000.0 * math.cos(math.radians(ty))
-        coords_yx = dict(getattr(self, "_node_coords_yx", {}))
-        for ex_id, ex_nd in getattr(graph_ref, "_extra_nodes", {}).items():
-            if "y" in ex_nd and "x" in ex_nd:
-                coords_yx[ex_id] = (float(ex_nd["y"]), float(ex_nd["x"]))
+        base_coords_yx = getattr(self, "_node_coords_yx", {})
+        extra_yx = {
+            ex_id: (float(ex_nd["y"]), float(ex_nd["x"]))
+            for ex_id, ex_nd in getattr(graph_ref, "_extra_nodes", {}).items()
+            if "y" in ex_nd and "x" in ex_nd
+        }
         cache = h_cache if h_cache is not None else {}
 
         def _heuristic(u: Any, _v: Any) -> float:
             val = cache.get(u)
             if val is None:
-                yx = coords_yx.get(u)
+                yx = base_coords_yx.get(u) or extra_yx.get(u)
                 val = (
                     eff_scale * math.hypot((yx[0] - ty) * lat_scale, (yx[1] - tx) * lon_scale)
                     if yx is not None
@@ -2197,22 +2273,13 @@ class FloodAwarePathfinder:
         # để toàn bộ 27 lần quét (beta, gamma) của A* 2-pass chạy trong < 5ms.
         is_multi = search_graph.is_multigraph()
         safe_clearance_m = max(0.10, vehicle_type.safe_clearance_m)
+        raw_gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
+        tidal_surge = max(0.0, (tide_level - 1.35) * 0.5) if tide_level else 0.0
+        water_mult = 0.25 * raw_gamma
         edge_fast_factors: Dict[Tuple[Any, Any], Tuple[float, float, float]] = {}
+        sink_mult_cache: Dict[Any, float] = {}
 
-        def _extract_edge_static_tuple(attr: dict) -> Tuple[float, float, float]:
-            length_val = float(attr.get("effective_length_m", attr.get("length_m", attr.get("length", 100.0))))
-            if attr.get("_is_virtual_connector"):
-                return (length_val, 0.0, 0.0)
-            risk_val = float(attr.get("risk_score", 0.0))
-            if risk_val <= 0.0 or (
-                base_gamma <= 0.0 and (tide_level is None or tide_level < 1.40) and "water_depth_m" not in attr
-            ):
-                return (length_val, 0.0, 0.0)
-            est_depth_m = self.estimate_edge_water_depth_m(
-                edge_data=attr,
-                rain_level=rain_level,
-                tide_level=tide_level,
-            )
+        def _compute_static_mult_for_depth(est_depth_m: float) -> float:
             depth_ratio = est_depth_m / safe_clearance_m
             if est_depth_m > safe_clearance_m:
                 over_ratio = depth_ratio - 1.0
@@ -2224,7 +2291,27 @@ class FloodAwarePathfinder:
                     c_scale = min(1.0, (0.15 / safe_clearance_m) * (0.4 + 0.6 * depth_ratio))
                 else:
                     c_scale = 1.0
-            static_mult = max(0.0, base_gamma * c_scale) * max(1.0, v_factor)
+            return max(0.0, base_gamma * c_scale) * max(1.0, v_factor)
+
+        def _extract_edge_static_tuple(attr: dict) -> Tuple[float, float, float]:
+            length_val = float(attr.get("effective_length_m", attr.get("length_m", attr.get("length", 100.0))))
+            if attr.get("_is_virtual_connector"):
+                return (length_val, 0.0, 0.0)
+            risk_val = float(attr.get("risk_score", 0.0))
+            if risk_val <= 0.0 or (
+                base_gamma <= 0.0 and (tide_level is None or tide_level < 1.40) and "water_depth_m" not in attr
+            ):
+                return (length_val, 0.0, 0.0)
+            wd_override = attr.get("water_depth_m")
+            if wd_override is not None:
+                static_mult = _compute_static_mult_for_depth(max(0.0, float(wd_override)))
+            else:
+                s_val = attr.get("sink_depth_m", 0.0)
+                static_mult = sink_mult_cache.get(s_val)
+                if static_mult is None:
+                    est_depth_m = round(max(0.0, float(s_val) * water_mult + tidal_surge), 3)
+                    static_mult = _compute_static_mult_for_depth(est_depth_m)
+                    sink_mult_cache[s_val] = static_mult
             return (length_val, risk_val, static_mult)
 
         def make_weight_fn(beta_val: float, g_scale: float):

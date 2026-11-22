@@ -270,7 +270,9 @@ def test_sqlite_111_nvl_to_165_tqb_and_astar_optimality_under_80ms(
         assert o_nvl is not None and d_tqb is not None
 
         # Khởi động cache + đo trung bình
+        import gc
         pf.compute_routes(o_nvl.coords, d_tqb.coords, rain_level=RainLevel.MEDIUM, vehicle_type=VehicleType.SCOOTER)
+        gc.collect()
         lat_nvl = []
         res_nvl = None
         for _ in range(5):
@@ -322,6 +324,19 @@ def test_sqlite_111_nvl_to_165_tqb_and_astar_optimality_under_80ms(
             assert r_astar.flood_aware_path.total_length_m == pytest.approx(r_dijk.flood_aware_path.total_length_m)
         if not under_coverage:
             assert (sum(all_ms) / len(all_ms)) < 80.0
+
+        # 3. Kiểm chứng tuyến từ Quận 8 / Trung Sơn (Đường số 9A) đi ĐH RMIT trên đại lộ đôi Nguyễn Văn Linh:
+        # Không dừng ở làn đối diện phía Nam (lat ~ 10.72825), mà phải chạy lên qua điểm quay đầu (lon > 106.6955)
+        # và đánh vòng lại về đúng cổng Bắc ĐH RMIT (10.728704, 106.694347).
+        oc_q8 = SpatialService.geocode_offline("Đường Dương Bá Trạc, Quận 8")
+        dc_rmit = SpatialService.geocode_offline("ĐH RMIT")
+        assert oc_q8 is not None and dc_rmit is not None
+        res_rmit = pf.compute_routes(oc_q8, dc_rmit, rain_level=RainLevel.NONE, vehicle_type=VehicleType.CAR)
+        rmit_coords = res_rmit.flood_aware_path.coordinates
+        assert res_rmit.route_status is RouteStatus.MEETS_THRESHOLD
+        assert rmit_coords[-1][0] == pytest.approx(10.728704, abs=1e-4)
+        assert rmit_coords[-1][1] == pytest.approx(10.728704 and 106.694347, abs=1e-4)
+        assert max(c[1] for c in rmit_coords[-15:]) > 106.6955
     finally:
         FloodAwarePathfinder._SQLITE_DETAIL_PATHFINDER_CACHE.pop(db_key, None)
 
