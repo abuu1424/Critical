@@ -15,7 +15,12 @@ import sqlite3
 import unicodedata
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Set, Tuple
+
+from shapely import wkt
+from shapely.geometry import LineString, MultiLineString, Point
+from shapely.ops import nearest_points
 
 
 _WS_RE = re.compile(r"\s+")
@@ -29,16 +34,40 @@ _HOUSE_NUM_RE = re.compile(
 )
 _PREFIX_RE = re.compile(r"^(?:duong|pho|tuyen|khu vuc|dia diem|o|tai)\s+")
 _ADMIN_SUFFIX_RE = re.compile(
-    r"\s*(?:,|\s+)\b(?:quan\s*7|q\.?\s*7|quan\s*8|q\.?\s*8|quan\s*4|q\.?\s*4|huyen\s*nha\s*be|nha\s*be|tp\.?\s*hcm|sai\s*gon)\b.*$"
+    r"\s*(?:,|\s+)\b(?:quan\s*7|q\.?\s*7|quan\s*8|q\.?\s*8|quan\s*4|q\.?\s*4|huyen\s*nha\s*be|nha\s*be|tp\.?\s*hcm)\b.*$"
+    r"|\s*,\s*\bsai\s*gon\b.*$"
 )
+_CAMEL_SPLIT_RE = re.compile(r"([a-zđ])([A-ZĐ])")
 _SHORT_ROAD_PREFIX_RE = re.compile(r"^(?:duong|pho|tuyen)\s+")
 _WKT_PT_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s+([0-9]+(?:\.[0-9]+)?)")
+_DIGIT_DASH_RE = re.compile(r"(?<=\d)\s*[–—]\s*(?=\d)")
+_WARD_SUFFIX_RE = re.compile(
+    r"(?:,|\s+)\b(?:p\.?\s*\d+|p\.\s*[a-z0-9]+(?:\s+[a-z0-9]+){0,3}|phuong\s+[a-z0-9]+(?:\s+[a-z0-9]+){0,3}|xa\s+[a-z0-9]+(?:\s+[a-z0-9]+){0,3})\b.*$"
+)
+
+DISTRICT_BOUNDS: Dict[str, Tuple[float, float, float, float]] = {
+    "quan 7": (10.695, 10.770, 106.688, 106.765),
+    "quan 8": (10.700, 10.765, 106.610, 106.696),
+    "nha be": (10.620, 10.732, 106.670, 106.785),
+    "quan 4": (10.745, 10.775, 106.690, 106.725),
+}
+
+
+@dataclass(frozen=True)
+class GeocodeResult:
+    """Kết quả định vị địa danh kèm tọa độ, độ tin cậy và nguồn trích xuất."""
+
+    coords: Tuple[float, float]
+    confidence: str  # exact_poi | exact_housenumber | interpolated_along_street | street_centroid
+    matched_name: str = ""
+    source: str = "offline"
 
 
 def strip_vietnamese_accents(text: str) -> str:
     """Xóa dấu tiếng Việt và chuyển về chữ thường để tìm kiếm bất biến."""
     if not text:
         return ""
+    text = _CAMEL_SPLIT_RE.sub(r"\1 \2", text)
     text = text.replace("đ", "d").replace("Đ", "D")
     text = unicodedata.normalize("NFD", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Mn")
@@ -77,6 +106,71 @@ def clean_address_query(raw_location: str) -> str:
     stripped_suffix = _ADMIN_SUFFIX_RE.sub("", norm).strip()
 
     return stripped_suffix.rstrip(" ,") if len(stripped_suffix) >= 3 else norm
+
+
+def _detect_district_hint(norm_text: str) -> Optional[str]:
+    """Nhận diện gợi ý Quận/Huyện từ chuỗi đã bỏ dấu để phân giải đường kéo dài nhiều quận."""
+    if re.search(r"\b(?:nha be|huyen nha be)\b", norm_text):
+        return "nha be"
+    if re.search(r"\b(?:quan 8|q\.?\s*8)\b", norm_text):
+        return "quan 8"
+    if re.search(r"\b(?:quan 7|q\.?\s*7)\b", norm_text):
+        return "quan 7"
+    if re.search(r"\b(?:quan 4|q\.?\s*4)\b", norm_text):
+        return "quan 4"
+    return None
+
+
+def extract_house_number_and_street(
+    raw_location: str,
+) -> Tuple[Optional[str], Optional[int], str, Optional[str]]:
+    """
+    Tách số nhà (cả dạng nguyên như '15' hoặc chuỗi '281a', '547-549') và tên đường chuẩn hóa.
+    Giữ nguyên các đường mang tên số như 'Đường số 7' và họ tên bắt đầu bằng 'Dương' (như 'Dương Quang Đông').
+
+    Trả về: (house_num_str, house_num_int, street_norm, district_hint)
+    """
+    raw_text = (raw_location or "").strip()
+    norm = strip_vietnamese_accents(raw_text)
+    if not norm:
+        return None, None, "", None
+
+    norm = _DIGIT_DASH_RE.sub("-", norm)
+    district_hint = _detect_district_hint(norm)
+
+    # Giữ nguyên họ 'Dương' (không có dấu gạch ngang đ/Đ) khi chuỗi gốc có dấu tiếng Việt
+    raw_head = re.split(r"[,—–]", raw_text, maxsplit=1)[0].strip()
+    raw_no_d = raw_head.lower()
+    has_viet_accents = raw_head != strip_vietnamese_accents(raw_head)
+
+    norm_admin = _DASH_RE.sub(", ", norm)
+    norm_admin = _HYPHEN_ADMIN_RE.sub(", ", norm_admin)
+    segments = [seg.strip() for seg in norm_admin.split(",") if seg.strip()]
+    head = segments[0] if segments else norm_admin
+
+    if not _DUONG_SO_RE.match(head):
+        m_num = re.match(
+            r"^(?:so\s+|hem\s+|ngo\s+)?(\d+[a-z0-9/\-]*)\s+(.+)$",
+            head,
+        )
+        if m_num:
+            cand_num = m_num.group(1).strip()
+            cand_rest = m_num.group(2).strip()
+            if not re.match(r"^(?:quan|q\.?|huyen|phuong|p\.?|xa)\s*\d*\b", cand_rest):
+                if has_viet_accents and re.search(rf"^{re.escape(cand_num)}\s+dương\b", raw_no_d):
+                    street_clean = cand_rest
+                else:
+                    street_clean = _PREFIX_RE.sub("", cand_rest).strip()
+                street_clean = _ADMIN_SUFFIX_RE.sub("", street_clean).strip(" ,")
+                street_clean = _WARD_SUFFIX_RE.sub("", street_clean).strip(" ,")
+                m_int = re.match(r"^(\d+)", cand_num)
+                num_int = int(m_int.group(1)) if m_int else None
+                if street_clean and not street_clean.startswith("so "):
+                    return cand_num, num_int, street_clean, district_hint
+
+    cleaned = clean_address_query(raw_location)
+    cleaned = _WARD_SUFFIX_RE.sub("", cleaned).strip(" ,") or cleaned
+    return None, None, cleaned, district_hint
 
 
 # Danh mục tọa độ (lat, lon) chuẩn bám đúng tâm mặt đường OpenStreetMap cho Quận 7, Quận 8, Nhà Bè & Giáp ranh
@@ -208,6 +302,38 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "trung tam hoi cho va trien lam sai gon": (10.731800, 106.723800),
     "ubnd quan 7": (10.734500, 106.730500),
     "cong vien canh doi": (10.726000, 106.722000),
+    "cong vien saigon wonderland": (10.728750, 106.711500),
+    "cong vien sai gon wonderland": (10.728750, 106.711500),
+    "cong vien wonderland": (10.728750, 106.711500),
+    "saigon wonderland": (10.728750, 106.711500),
+    "khu vui choi saigon wonderland": (10.728750, 106.711500),
+    "cong vien huong tram": (10.744200, 106.721800),
+    "cong vien phu xuan": (10.695800, 106.737500),
+    "cong vien ta quang buu": (10.739400, 106.681200),
+    "truong thpt nam sai gon": (10.729500, 106.718500),
+    "thpt nam sai gon": (10.729500, 106.718500),
+    "truong thpt luong van can": (10.739954, 106.668936),
+    "thpt luong van can": (10.739954, 106.668936),
+    "truong tieu hoc vo thi sau": (10.740800, 106.709500),
+    "tieu hoc vo thi sau": (10.740800, 106.709500),
+    "truong tieu hoc le van tam": (10.736200, 106.719200),
+    "tieu hoc le van tam": (10.736200, 106.719200),
+    "chua long hoa": (10.717753, 106.735645),
+    "chua phap vo": (10.684067, 106.745318),
+    "nha tho tan quy": (10.742900, 106.706800),
+    "giao xu tan quy": (10.742900, 106.706800),
+    "nha tho binh xuyen": (10.734600, 106.665800),
+    "giao xu binh xuyen": (10.734600, 106.665800),
+    "chung cu saigon south residences": (10.720704, 106.703640),
+    "chung cu sai gon south residences": (10.720704, 106.703640),
+    "saigon south residences": (10.720704, 106.703640),
+    "chung cu hoang anh gia lai 3": (10.712500, 106.700800),
+    "hoang anh gia lai 3": (10.712500, 106.700800),
+    "chung cu belleza": (10.707098, 106.727053),
+    "belleza": (10.707098, 106.727053),
+    "cho phu xuan": (10.691200, 106.741800),
+    "coopmart phu my hung": (10.729500, 106.712500),
+    "co.opmart phu my hung": (10.729500, 106.712500),
     "cong vien ho ban nguyet": (10.725542, 106.717058),
     "cong vien ban nguyet": (10.725542, 106.717058),
     "ho ban nguyet": (10.725542, 106.717058),
@@ -284,9 +410,11 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "dai phuc green villas": (10.723500, 106.681500),
     "kdc phu loi": (10.711500, 106.638500),
     "khu dan cu phu loi": (10.711500, 106.638500),
-    "benh vien quan 8": (10.743800, 106.680500),
-    "bv quan 8": (10.743800, 106.680500),
+    "benh vien quan 8": (10.741945, 106.677036),
+    "bv quan 8": (10.741945, 106.677036),
     "trung tam y te quan 8": (10.741500, 106.678500),
+    "tiem chung long chau binh dong": (10.741150, 106.656950),
+    "long chau binh dong": (10.741150, 106.656950),
     "cho rach ong": (10.748500, 106.682500),
     "cho xom cui": (10.749000, 106.657500),
     "cho pham the hien": (10.742000, 106.678000),
@@ -299,20 +427,20 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "dai hoc cong nghe sai gon": (10.738500, 106.677500),
     "dh cong nghe sai gon": (10.738500, 106.677500),
     "stu": (10.738500, 106.677500),
-    "ubnd quan 8": (10.742200, 106.677000),
+    "ubnd quan 8": (10.739229, 106.666561),
     # --- Trọng điểm hành chính, Đô thị & KCN Huyện Nhà Bè ---
-    "ubnd huyen nha be": (10.695000, 106.738000),
-    "ubnd nha be": (10.695000, 106.738000),
+    "ubnd huyen nha be": (10.675626, 106.742417),
+    "ubnd nha be": (10.675626, 106.742417),
     "trung tam y te huyen nha be": (10.694000, 106.736500),
-    "benh vien huyen nha be": (10.718000, 106.702500),
-    "benh vien nha be": (10.718000, 106.702500),
+    "benh vien huyen nha be": (10.717171, 106.699881),
+    "benh vien nha be": (10.717171, 106.699881),
     "khu cong nghiep hiep phuoc": (10.645000, 106.745000),
     "kcn hiep phuoc": (10.645000, 106.745000),
     "lang dai hoc": (10.718500, 106.701500),
     "lang dai hoc nha be": (10.718500, 106.701500),
     "kdc lang dai hoc": (10.718500, 106.701500),
-    "hoang anh gold house": (10.711500, 106.701000),
-    "an tien": (10.711500, 106.701000),
+    "hoang anh gold house": (10.711721, 106.701688),
+    "an tien": (10.711721, 106.701688),
     "new saigon": (10.712500, 106.700800),
     "phu hoang anh": (10.710500, 106.701200),
     "celesta rise": (10.708500, 106.701500),
@@ -391,12 +519,60 @@ _SORTED_POI_TOKEN_SETS: List[Tuple[str, Set[str], Set[str], Tuple[float, float]]
 ]
 
 
+_STREET_POI_KEYS: Set[str] = {
+    "quan 7", "quan 8", "nha be", "ben binh dong", "tung thien vuong", "hung phu", "cao lo",
+    "nguyen thi thap", "le van luong nha be", "duong le van luong nha be", "le van luong",
+    "nguyen huu tho", "nguyen van linh", "huynh tan phat", "tran xuan soan", "pham the hien",
+    "le van linh", "ta quang buu", "duong ba trac", "pham hung", "nguyen van cu",
+    "lam van ben", "nguyen luong bang", "dao tri", "nguyen binh",
+}
+
+# Ánh xạ (số nhà chuẩn hóa, tên đường chuẩn hóa) -> ((lat, lon), nhãn địa điểm) đồng bộ với CURATED_LANDMARKS
+KNOWN_HOUSE_NUMBER_ADDRESSES: Dict[Tuple[str, str], Tuple[Tuple[float, float], str]] = {
+    ("469", "nguyen huu tho"): ((10.740447, 106.700887), "Lotte Mart Quận 7 (469 Nguyễn Hữu Thọ)"),
+    ("19", "nguyen huu tho"): ((10.733051, 106.699864), "ĐH Tôn Đức Thắng (19 Nguyễn Hữu Thọ)"),
+    ("23", "nguyen huu tho"): ((10.740949, 106.701078), "Sunrise City (23–27 Nguyễn Hữu Thọ)"),
+    ("25", "nguyen huu tho"): ((10.740949, 106.701078), "Sunrise City (23–27 Nguyễn Hữu Thọ)"),
+    ("27", "nguyen huu tho"): ((10.740949, 106.701078), "Sunrise City (23–27 Nguyễn Hữu Thọ)"),
+    ("23-27", "nguyen huu tho"): ((10.740949, 106.701078), "Sunrise City (23–27 Nguyễn Hữu Thọ)"),
+    ("702", "nguyen van linh"): ((10.728704, 106.694347), "ĐH RMIT (702 Nguyễn Văn Linh)"),
+    ("1058", "nguyen van linh"): ((10.729092, 106.703301), "SC VivoCity (1058 Nguyễn Văn Linh)"),
+    ("799", "nguyen van linh"): ((10.733544, 106.724041), "SECC (799 Nguyễn Văn Linh)"),
+    ("107", "nguyen van linh"): ((10.747881, 106.721774), "Eco Green Sài Gòn (107 Nguyễn Văn Linh)"),
+    ("101", "ton dat tien"): ((10.727392, 106.719549), "Crescent Mall (101 Tôn Dật Tiên)"),
+    ("80", "nguyen duc canh"): ((10.721795, 106.712444), "Trường Đinh Thiện Lý (80 Nguyễn Đức Cảnh)"),
+    ("6", "nguyen luong bang"): ((10.729342, 106.721572), "Bệnh viện FV (6 Nguyễn Lương Bằng)"),
+    ("4", "nguyen luong bang"): ((10.730183, 106.721083), "Bệnh viện Tim Tâm Đức (4 Nguyễn Lương Bằng)"),
+    ("101", "nguyen thi thap"): ((10.737500, 106.724200), "Bệnh viện Quận 7 (101 Nguyễn Thị Thập)"),
+    ("7", "tan phu"): ((10.731596, 106.725804), "UBND Quận 7 (7 Tân Phú)"),
+    ("1436b", "pham the hien"): ((10.741150, 106.656950), "Tiêm chủng Long Châu Bình Đông (1436B Phạm Thế Hiển)"),
+    ("1436", "pham the hien"): ((10.741150, 106.656950), "Tiêm chủng Long Châu Bình Đông (1436B Phạm Thế Hiển)"),
+    ("547", "ta quang buu"): ((10.742954, 106.682832), "Parc Mall Quận 8 (547–549 Tạ Quang Bửu)"),
+    ("549", "ta quang buu"): ((10.742954, 106.682832), "Parc Mall Quận 8 (547–549 Tạ Quang Bửu)"),
+    ("547-549", "ta quang buu"): ((10.742954, 106.682832), "Parc Mall Quận 8 (547–549 Tạ Quang Bửu)"),
+    ("854", "ta quang buu"): ((10.740500, 106.678000), "Central Premium (854 Tạ Quang Bửu)"),
+    ("180", "cao lo"): ((10.739000, 106.678533), "ĐH Công nghệ Sài Gòn (180 Cao Lỗ)"),
+    ("82", "cao lo"): ((10.741945, 106.677036), "Bệnh viện Quận 8 (82 Cao Lỗ)"),
+    ("4", "duong quang dong"): ((10.739229, 106.666561), "UBND Quận 8 (4 Dương Quang Đông)"),
+    ("187a", "le van luong"): ((10.711721, 106.701688), "Hoàng Anh Gold House (187A Lê Văn Lương)"),
+    ("187", "le van luong"): ((10.711721, 106.701688), "Hoàng Anh Gold House (187A Lê Văn Lương)"),
+    ("281a", "le van luong"): ((10.717171, 106.699881), "Bệnh viện Huyện Nhà Bè (281A Lê Văn Lương)"),
+    ("281", "le van luong"): ((10.717171, 106.699881), "Bệnh viện Huyện Nhà Bè (281A Lê Văn Lương)"),
+    ("330", "nguyen binh"): ((10.675626, 106.742417), "UBND Huyện Nhà Bè (330 Nguyễn Bình)"),
+}
+
+
 class SpatialService:
     """Cung cấp dịch vụ định vị địa danh 3 tầng (Offline & Google Maps / Nominatim) và khoảng cách hình học."""
 
     DEFAULT_SQLITE_PATH = "data/processed/flood_route.db"
     _SQLITE_STREET_CACHE: Dict[str, List[Tuple[str, Tuple[float, float]]]] = {}
     _SQLITE_EXACT_MAP: Dict[str, Dict[str, Tuple[float, float]]] = {}
+    _SQLITE_ROAD_NAME_IDS_CACHE: Dict[str, Dict[str, List[int]]] = {}
+    _SQLITE_ALLEY_ANCHORS_CACHE: Dict[str, Dict[str, List[Tuple[int, float, float]]]] = {}
+    _SQLITE_PLACES_CACHE: Dict[str, Tuple[Dict[str, Tuple[Tuple[float, float], str]], Dict[Tuple[str, str], Tuple[Tuple[float, float], str]]]] = {}
+    _SQLITE_BACKBONE_CACHE: Dict[Tuple[str, str, str], Optional[Tuple[LineString, List[Tuple[int, float]], float]]] = {}
+    _SQLITE_ROAD_GEOM_CACHE: Dict[Tuple[str, str, str], MultiLineString] = {}
     _SQLITE_HOUSE_CACHE: Dict[str, Dict[str, List[Tuple[int, str, Tuple[float, float]]]]] = {}
     _SQLITE_ROAD_POLYLINE_CACHE: Dict[str, Dict[str, List[Tuple[float, float]]]] = {}
     _NOMINATIM_CACHE: Dict[str, Optional[Tuple[float, float]]] = {}
@@ -475,44 +651,47 @@ class SpatialService:
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='places'"
                 ).fetchone()
                 if has_places:
-                    cursor.execute(
-                        "SELECT norm_name, house_number, norm_street, lat, lon, category, source FROM places "
-                        "WHERE lat IS NOT NULL AND lon IS NOT NULL"
-                    )
-                    house_buckets: Dict[str, Dict[int, Tuple[str, Tuple[float, float], Tuple[int, int]]]] = {}
-                    for norm_name, house_num_val, norm_street_val, p_lat, p_lon, p_cat, p_src in cursor.fetchall():
-                        coords = (float(p_lat), float(p_lon))
-                        n_name = str(norm_name or "").strip()
-                        h_raw = str(house_num_val or "").strip().lower()
-                        s_raw = str(norm_street_val or "").strip()
-                        src_s = str(p_src or "")
-                        if (
-                            n_name
-                            and n_name not in exact_map
-                            and n_name not in POI_COORDINATES
-                            and not (src_s == "osm_linear_interpolated" and h_raw)
-                        ):
-                            exact_map[n_name] = coords
-                        if h_raw and s_raw:
-                            m_h = re.match(r"^(\d+)", h_raw)
-                            if m_h:
-                                h_int = int(m_h.group(1))
-                                s_core = _SHORT_ROAD_PREFIX_RE.sub("", s_raw).strip()
-                                rank = (
-                                    2 if src_s == "osm_verified_address" else (1 if src_s == "osm_curated_poi" else 0),
-                                    1 if str(p_cat or "") == "house_number" else 0,
-                                )
-                                for key in (s_raw, s_core):
-                                    if key:
-                                        bucket = house_buckets.setdefault(key, {})
-                                        prev = bucket.get(h_int)
-                                        if prev is None or rank > prev[2]:
-                                            bucket[h_int] = (h_raw, coords, rank)
-                    for key, bucket in house_buckets.items():
-                        house_map[key] = sorted(
-                            ((num, raw_h, coords) for num, (raw_h, coords, _) in bucket.items()),
-                            key=lambda item: item[0],
+                    p_cols = {r[1] for r in cursor.execute("PRAGMA table_info(places)").fetchall()}
+                    if {"norm_name", "house_number", "norm_street", "lat", "lon", "category", "source"}.issubset(p_cols):
+                        cursor.execute(
+                            "SELECT norm_name, house_number, norm_street, lat, lon, category, source FROM places "
+                            "WHERE lat IS NOT NULL AND lon IS NOT NULL"
                         )
+                        house_buckets: Dict[str, Dict[int, Tuple[str, Tuple[float, float], Tuple[int, int]]]] = {}
+                        for norm_name, house_num_val, norm_street_val, p_lat, p_lon, p_cat, p_src in cursor.fetchall():
+                            coords = (float(p_lat), float(p_lon))
+                            n_name = str(norm_name or "").strip()
+                            h_raw = str(house_num_val or "").strip().lower()
+                            s_raw = str(norm_street_val or "").strip()
+                            src_s = str(p_src or "")
+                            if (
+                                n_name
+                                and not h_raw
+                                and n_name not in exact_map
+                                and n_name not in POI_COORDINATES
+                                and src_s != "osm_linear_interpolated"
+                            ):
+                                exact_map[n_name] = coords
+                            if h_raw and s_raw:
+                                m_h = re.match(r"^(\d+)", h_raw)
+                                if m_h:
+                                    h_int = int(m_h.group(1))
+                                    s_core = _SHORT_ROAD_PREFIX_RE.sub("", s_raw).strip()
+                                    rank = (
+                                        2 if src_s == "osm_verified_address" else (1 if src_s == "osm_curated_poi" else 0),
+                                        1 if str(p_cat or "") == "house_number" else 0,
+                                    )
+                                    for key in (s_raw, s_core):
+                                        if key:
+                                            bucket = house_buckets.setdefault(key, {})
+                                            prev = bucket.get(h_int)
+                                            if prev is None or rank > prev[2]:
+                                                bucket[h_int] = (h_raw, coords, rank)
+                        for key, bucket in house_buckets.items():
+                            house_map[key] = sorted(
+                                ((num, raw_h, coords) for num, (raw_h, coords, _) in bucket.items()),
+                                key=lambda item: item[0],
+                            )
         except Exception:
             return [], {}
 
@@ -522,6 +701,148 @@ class SpatialService:
         cls._SQLITE_HOUSE_CACHE[db_path] = house_map
         cls._SQLITE_ROAD_POLYLINE_CACHE[db_path] = polyline_map
         return street_list, exact_map
+
+    @classmethod
+    def _get_sqlite_places_cache(
+        cls, db_path: str
+    ) -> Tuple[Dict[str, Tuple[Tuple[float, float], str]], Dict[Tuple[str, str], Tuple[Tuple[float, float], str]]]:
+        """Nạp bảng `places` (POIs & số nhà từ OpenStreetMap Overpass) nếu CSDL đã có bảng này."""
+        if db_path in cls._SQLITE_PLACES_CACHE:
+            return cls._SQLITE_PLACES_CACHE[db_path]
+
+        poi_by_name: Dict[str, Tuple[Tuple[float, float], str]] = {}
+        by_housenumber: Dict[Tuple[str, str], Tuple[Tuple[float, float], str]] = {}
+        if not db_path or not os.path.exists(db_path):
+            return poi_by_name, by_housenumber
+
+        try:
+            with sqlite3.connect(db_path) as conn:
+                cur = conn.cursor()
+                has_places = cur.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='places'"
+                ).fetchone()
+                if has_places:
+                    cols = {r[1] for r in cur.execute("PRAGMA table_info(places)").fetchall()}
+                    if {"lat", "lon"}.issubset(cols):
+                        c_name = "name" if "name" in cols else "''"
+                        c_num = next((c for c in ("house_number", "housenumber", "addr_housenumber") if c in cols), "''")
+                        c_st = next((c for c in ("street_name", "norm_street", "street", "addr_street") if c in cols), "''")
+                        has_src = "source" in cols
+                        where_src = " AND COALESCE(source, '') != 'osm_linear_interpolated'" if has_src else ""
+                        order_clause = (
+                            " ORDER BY CASE COALESCE(source, '') WHEN 'osm_verified_address' THEN 0 WHEN 'osm_curated_poi' THEN 1 ELSE 2 END"
+                            if has_src
+                            else ""
+                        )
+                        for raw_name, raw_num, raw_st, lat_v, lon_v in cur.execute(
+                            f"SELECT COALESCE({c_name}, ''), COALESCE({c_num}, ''), COALESCE({c_st}, ''), lat, lon "
+                            f"FROM places WHERE lat IS NOT NULL AND lon IS NOT NULL{where_src}{order_clause}"
+                        ).fetchall():
+                            coords = (float(lat_v), float(lon_v))
+                            n_str = str(raw_name).strip()
+                            hn_str = strip_vietnamese_accents(str(raw_num))
+                            st_str = _ADMIN_SUFFIX_RE.sub(
+                                "", _SHORT_ROAD_PREFIX_RE.sub("", strip_vietnamese_accents(str(raw_st))).strip()
+                            ).strip(" ,")
+                            if n_str:
+                                poi_by_name.setdefault(strip_vietnamese_accents(n_str), (coords, n_str))
+                            if hn_str and st_str:
+                                by_housenumber.setdefault((hn_str, st_str), (coords, f"{raw_num} {raw_st}".strip()))
+        except Exception:
+            cls._SQLITE_PLACES_CACHE[db_path] = (poi_by_name, by_housenumber)
+            return poi_by_name, by_housenumber
+
+        cls._SQLITE_PLACES_CACHE[db_path] = (poi_by_name, by_housenumber)
+        return poi_by_name, by_housenumber
+
+    @classmethod
+    def _get_road_ids_and_alleys(
+        cls, db_path: str
+    ) -> Tuple[Dict[str, List[int]], Dict[str, List[Tuple[int, float, float]]]]:
+        """Lập chỉ mục road_id theo tên đường chuẩn hóa và neo tọa độ hẻm theo số nhà."""
+        if db_path in cls._SQLITE_ROAD_NAME_IDS_CACHE and db_path in cls._SQLITE_ALLEY_ANCHORS_CACHE:
+            return cls._SQLITE_ROAD_NAME_IDS_CACHE[db_path], cls._SQLITE_ALLEY_ANCHORS_CACHE[db_path]
+
+        road_ids_map: Dict[str, List[int]] = {}
+        alley_anchors: Dict[str, List[Tuple[int, float, float]]] = {}
+        if not db_path or not os.path.exists(db_path):
+            return road_ids_map, alley_anchors
+
+        try:
+            with sqlite3.connect(db_path) as conn:
+                cur = conn.cursor()
+                for r_id, r_name in cur.execute(
+                    "SELECT road_id, name FROM road_master WHERE name IS NOT NULL AND name != ''"
+                ).fetchall():
+                    r_norm = strip_vietnamese_accents(str(r_name))
+                    if not r_norm:
+                        continue
+                    short_norm = _SHORT_ROAD_PREFIX_RE.sub("", r_norm).strip()
+                    road_ids_map.setdefault(r_norm, []).append(int(r_id))
+                    if short_norm and short_norm != r_norm:
+                        road_ids_map.setdefault(short_norm, []).append(int(r_id))
+
+                for r_name, geom_wkt in cur.execute(
+                    """
+                    SELECT rm.name, re.geom
+                    FROM road_master rm
+                    JOIN routing_edges re ON re.parent_road_id = rm.road_id
+                    WHERE re.geom IS NOT NULL AND rm.name IS NOT NULL
+                      AND (rm.name LIKE 'Hẻm %' OR rm.name LIKE 'Hem %' OR rm.name LIKE 'Ngõ %' OR rm.name LIKE 'Ngo %')
+                    GROUP BY rm.road_id
+                    """
+                ).fetchall():
+                    r_norm = strip_vietnamese_accents(str(r_name))
+                    m = re.match(
+                        r"^(?:hem|ngo)\s+(\d+)[a-z]?(?:/[0-9a-z]+)*\s+(?:duong\s+)?(.+)$",
+                        r_norm,
+                    )
+                    pt_m = _WKT_PT_RE.search(str(geom_wkt))
+                    if m and pt_m:
+                        st_key = _ADMIN_SUFFIX_RE.sub("", m.group(2).strip()).strip(" ,")
+                        lon_v, lat_v = float(pt_m.group(1)), float(pt_m.group(2))
+                        alley_anchors.setdefault(st_key, []).append((int(m.group(1)), lat_v, lon_v))
+        except Exception:
+            return {}, {}
+
+        cls._SQLITE_ROAD_NAME_IDS_CACHE[db_path] = road_ids_map
+        cls._SQLITE_ALLEY_ANCHORS_CACHE[db_path] = alley_anchors
+        return road_ids_map, alley_anchors
+
+    @staticmethod
+    def _select_monotone_anchors(raw_anchors: List[Tuple[int, float]]) -> List[Tuple[int, float]]:
+        """Trích xuất chuỗi neo (số nhà, tỷ lệ vị trí ∈ [0, 1]) đồng biến ổn định nhất bằng quy hoạch động LIS."""
+        if not raw_anchors:
+            return []
+        sorted_items = sorted(raw_anchors, key=lambda x: (x[0], x[1]))
+        # Gom các mốc cùng số nhà về 1 giá trị trung vị vị trí
+        grouped: List[Tuple[int, float]] = []
+        for num, pos in sorted_items:
+            if grouped and grouped[-1][0] == num:
+                grouped[-1] = (num, 0.5 * (grouped[-1][1] + pos))
+            else:
+                grouped.append((num, pos))
+
+        n = len(grouped)
+        if n == 1:
+            return grouped
+
+        dp = [1] * n
+        parent = [-1] * n
+        for i in range(n):
+            for j in range(i):
+                if grouped[i][0] > grouped[j][0] and (grouped[i][1] - grouped[j][1]) >= 0.015:
+                    if dp[j] + 1 > dp[i]:
+                        dp[i] = dp[j] + 1
+                        parent[i] = j
+
+        best_end = max(range(n), key=lambda idx: dp[idx])
+        seq: List[Tuple[int, float]] = []
+        while best_end != -1:
+            seq.append(grouped[best_end])
+            best_end = parent[best_end]
+        seq.reverse()
+        return seq
 
     @classmethod
     def _interpolate_house_on_street(
@@ -585,40 +906,275 @@ class SpatialService:
         return None
 
     @classmethod
-    def geocode(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
+    def _get_road_backbone_and_anchors(
+        cls,
+        db_path: str,
+        street_norm: str,
+        district_hint: Optional[str],
+    ) -> Optional[Tuple[LineString, List[Tuple[int, float]], float]]:
         """
-        Chuyển tên địa danh/địa chỉ tiếng Việt thành tọa độ GPS (lat, lon).
-        Hỗ trợ cả Bộ định vị ngoại tuyến 5 bước tất định (< 1ms),
-        Google Maps Geocoding API (khi có GOOGLE_MAPS_API_KEY),
-        và OpenStreetMap Nominatim (không cần API key khi chạy trực tuyến).
+        Xây dựng trục đường liên thông (Shapely LineString centerline) cho `street_norm`
+        từ `routing_edges` kèm các điểm neo số nhà (hẻm / bảng places) và lưu cache RAM.
+        """
+        cache_key = (db_path, street_norm, district_hint or "")
+        if cache_key in cls._SQLITE_BACKBONE_CACHE:
+            return cls._SQLITE_BACKBONE_CACHE[cache_key]
+
+        if not db_path or not os.path.exists(db_path) or not street_norm:
+            return None
+
+        road_ids_map, alley_anchors_map = cls._get_road_ids_and_alleys(db_path)
+        candidate_ids = list(
+            dict.fromkeys(
+                road_ids_map.get(street_norm, [])
+                + road_ids_map.get(f"duong {street_norm}", [])
+                + road_ids_map.get(f"dai lo {street_norm}", [])
+            )
+        )
+        if not candidate_ids:
+            cls._SQLITE_BACKBONE_CACHE[cache_key] = None
+            return None
+
+        all_lines: List[LineString] = []
+        tw_nonlink_lines: List[LineString] = []
+        try:
+            with sqlite3.connect(db_path) as conn:
+                cur = conn.cursor()
+                rm_cols = {row[1] for row in cur.execute("PRAGMA table_info(road_master)").fetchall()}
+                has_meta = {"oneway", "type"}.issubset(rm_cols)
+                placeholders = ",".join("?" * len(candidate_ids))
+                if has_meta:
+                    rows = cur.execute(
+                        f"""
+                        SELECT re.geom, COALESCE(rm.oneway, 0), COALESCE(rm.type, '')
+                        FROM routing_edges re
+                        JOIN road_master rm ON re.parent_road_id = rm.road_id
+                        WHERE re.parent_road_id IN ({placeholders}) AND re.geom IS NOT NULL
+                        """,
+                        candidate_ids,
+                    ).fetchall()
+                else:
+                    rows = [
+                        (geom_wkt, 0, "")
+                        for (geom_wkt,) in cur.execute(
+                            f"SELECT geom FROM routing_edges WHERE parent_road_id IN ({placeholders}) AND geom IS NOT NULL",
+                            candidate_ids,
+                        ).fetchall()
+                    ]
+                for geom_wkt, ow_val, rtype_val in rows:
+                    try:
+                        geom = wkt.loads(str(geom_wkt))
+                        if isinstance(geom, LineString) and len(geom.coords) >= 2:
+                            all_lines.append(geom)
+                            if int(ow_val or 0) == 0 and "link" not in str(rtype_val or "").lower():
+                                tw_nonlink_lines.append(geom)
+                    except Exception:
+                        continue
+        except Exception:
+            cls._SQLITE_BACKBONE_CACHE[cache_key] = None
+            return None
+
+        lines: List[LineString] = (
+            tw_nonlink_lines
+            if len(tw_nonlink_lines) >= max(2, int(0.5 * len(all_lines)))
+            else all_lines
+        )
+
+        if not lines:
+            cls._SQLITE_BACKBONE_CACHE[cache_key] = None
+            return None
+
+        if district_hint and district_hint in DISTRICT_BOUNDS:
+            lat_lo, lat_hi, lon_lo, lon_hi = DISTRICT_BOUNDS[district_hint]
+            in_dist = [
+                ln for ln in lines
+                if lat_lo <= ln.centroid.y <= lat_hi and lon_lo <= ln.centroid.x <= lon_hi
+            ]
+            if len(in_dist) >= max(1, min(2, len(lines))):
+                lines = in_dist
+
+        road_ml = MultiLineString(lines)
+        cls._SQLITE_ROAD_GEOM_CACHE[cache_key] = road_ml
+
+        # Dựng đường trục liên thông bằng trục chính PCA 2D và kéo từng điểm cụm bám đúng lòng đường thật
+        backbone: Optional[LineString] = None
+        if len(lines) == 1:
+            backbone = lines[0]
+        else:
+            all_pts = [(float(x), float(y)) for ln in lines for x, y in ln.coords]
+            mx = sum(p[0] for p in all_pts) / len(all_pts)
+            my = sum(p[1] for p in all_pts) / len(all_pts)
+            cxx = sum((p[0] - mx) ** 2 for p in all_pts)
+            cyy = sum((p[1] - my) ** 2 for p in all_pts)
+            cxy = sum((p[0] - mx) * (p[1] - my) for p in all_pts)
+            theta = 0.5 * math.atan2(2.0 * cxy, cxx - cyy)
+            ux, uy = math.cos(theta), math.sin(theta)
+            projs = [(x - mx) * ux + (y - my) * uy for x, y in all_pts]
+            t_min, t_max = min(projs), max(projs)
+            span_deg = t_max - t_min
+            if span_deg >= 1e-7:
+                denom = span_deg or 1e-9
+                n_bins = max(2, min(180, int((span_deg * 111000.0) / 65.0)))
+                bins: List[List[Tuple[float, float]]] = [[] for _ in range(n_bins)]
+                for (x_v, y_v), t_v in zip(all_pts, projs):
+                    b_idx = min(n_bins - 1, max(0, int(((t_v - t_min) / denom) * n_bins)))
+                    bins[b_idx].append((x_v, y_v))
+                center_pts: List[Tuple[float, float]] = []
+                for b in bins:
+                    if not b:
+                        continue
+                    cx = sum(p[0] for p in b) / len(b)
+                    cy = sum(p[1] for p in b) / len(b)
+                    _, snap_p = nearest_points(Point(cx, cy), road_ml)
+                    pt_t = (float(snap_p.x), float(snap_p.y))
+                    if not center_pts or center_pts[-1] != pt_t:
+                        center_pts.append(pt_t)
+                if len(center_pts) >= 2:
+                    backbone = LineString(center_pts)
+
+        if backbone is None or backbone.length <= 1e-8:
+            cls._SQLITE_BACKBONE_CACHE[cache_key] = None
+            return None
+
+        # Thu thập các mốc neo số nhà (hẻm từ SQLite + bảng places nếu có) trong phạm vi ~800m dọc trục
+        raw_anchors_spatial: List[Tuple[int, float]] = []
+        for a_num, a_lat, a_lon in alley_anchors_map.get(street_norm, []):
+            pt = Point(a_lon, a_lat)
+            if backbone.distance(pt) * 111000.0 <= 800.0:
+                raw_anchors_spatial.append((a_num, float(backbone.project(pt, normalized=True))))
+
+        _, places_hn_map = cls._get_sqlite_places_cache(db_path)
+        for (p_hn, p_st), (p_coords, _) in places_hn_map.items():
+            if p_st == street_norm:
+                m_int = re.match(r"^(\d+)", p_hn)
+                if m_int:
+                    pt = Point(p_coords[1], p_coords[0])
+                    if backbone.distance(pt) * 111000.0 <= 800.0:
+                        raw_anchors_spatial.append((int(m_int.group(1)), float(backbone.project(pt, normalized=True))))
+
+        # Định hướng đầu/cuối trục theo biểu quyết đa số cặp neo (đảo ngược trục nếu đánh số giảm dần)
+        if len(raw_anchors_spatial) >= 2:
+            inc_votes, dec_votes = 0, 0
+            for i in range(len(raw_anchors_spatial)):
+                ni, pi = raw_anchors_spatial[i]
+                for j in range(i + 1, len(raw_anchors_spatial)):
+                    nj, pj = raw_anchors_spatial[j]
+                    if ni == nj or abs(pi - pj) < 0.01:
+                        continue
+                    if (ni < nj and pi < pj) or (ni > nj and pi > pj):
+                        inc_votes += 1
+                    else:
+                        dec_votes += 1
+            if dec_votes > inc_votes:
+                backbone = LineString(list(backbone.coords)[::-1])
+                raw_anchors_spatial = [(num, 1.0 - pos) for num, pos in raw_anchors_spatial]
+
+        monotone_anchors = cls._select_monotone_anchors(raw_anchors_spatial)
+
+        bb_coords = list(backbone.coords)
+        total_len_m = sum(
+            cls.haversine_distance_m((bb_coords[i - 1][1], bb_coords[i - 1][0]), (bb_coords[i][1], bb_coords[i][0]))
+            for i in range(1, len(bb_coords))
+        )
+        result = (backbone, monotone_anchors, total_len_m)
+        cls._SQLITE_BACKBONE_CACHE[cache_key] = result
+        return result
+
+    @classmethod
+    def _interpolate_along_road_backbone(
+        cls,
+        db_path: str,
+        house_num_int: int,
+        street_norm: str,
+        district_hint: Optional[str],
+    ) -> Optional[Tuple[float, float]]:
+        """
+        Nội suy tuyến tính tọa độ (lat, lon) của số nhà dọc theo Shapely LineString
+        trục đường dựa trên hệ neo hẻm thực tế hoặc tỷ lệ chiều dài tuyến đường.
+        """
+        info = cls._get_road_backbone_and_anchors(db_path, street_norm, district_hint)
+        if info is None:
+            return None
+
+        backbone, anchors, total_len_m = info
+        q_num = max(1, int(house_num_int))
+
+        if len(anchors) >= 2:
+            if q_num <= anchors[0][0]:
+                n0, p0 = anchors[0]
+                frac = 0.02 + (q_num / max(1, n0)) * max(0.0, p0 - 0.02)
+            elif q_num >= anchors[-1][0]:
+                n0, p0 = anchors[0]
+                nl, pl = anchors[-1]
+                step = (pl - p0) / max(1, nl - n0)
+                frac = min(0.98, pl + (q_num - nl) * step)
+            else:
+                frac = anchors[0][1]
+                for idx in range(len(anchors) - 1):
+                    n_lo, p_lo = anchors[idx]
+                    n_hi, p_hi = anchors[idx + 1]
+                    if n_lo <= q_num <= n_hi:
+                        ratio = (q_num - n_lo) / max(1, n_hi - n_lo)
+                        frac = p_lo + ratio * (p_hi - p_lo)
+                        break
+        elif len(anchors) == 1:
+            a_num, a_pos = anchors[0]
+            if q_num <= a_num:
+                frac = 0.02 + (q_num / max(1, a_num)) * max(0.0, a_pos - 0.02)
+            else:
+                est_max = max(float(a_num) * 1.6, total_len_m / 2.5, 200.0)
+                frac = a_pos + min(1.0, (q_num - a_num) / max(1.0, est_max - a_num)) * max(0.02, 0.98 - a_pos)
+        else:
+            est_max_num = max(120.0, min(3000.0, total_len_m / 2.5))
+            frac = 0.02 + min(1.0, q_num / est_max_num) * 0.96
+
+        frac = max(0.02, min(0.98, float(frac)))
+        interp_pt = backbone.interpolate(frac, normalized=True)
+        road_ml = cls._SQLITE_ROAD_GEOM_CACHE.get((db_path, street_norm, district_hint or ""))
+        if road_ml is not None:
+            _, interp_pt = nearest_points(interp_pt, road_ml)
+        return (round(float(interp_pt.y), 6), round(float(interp_pt.x), 6))
+
+    @classmethod
+    def geocode_with_metadata(cls, location_name: Optional[str]) -> Optional[GeocodeResult]:
+        """
+        Định vị địa danh kèm thông tin độ tin cậy (`confidence`) và nguồn (`offline` / `google_maps` / `nominatim`).
         """
         if not location_name or not location_name.strip():
             return None
 
-        # 1. Tra cuu truoc tren bo tu dien noi bo va SQLite (toc do sieu nhanh < 1ms)
-        offline_coords = cls.geocode_offline(location_name)
-        if offline_coords is not None:
-            return offline_coords
+        offline_res = cls.geocode_offline_with_metadata(location_name)
+        if offline_res is not None:
+            return offline_res
 
-        # 2. Neu chua tim thay va co cau hinh Google Maps API Key, goi Google Maps Geocoding
         gmaps_key = os.environ.get("GOOGLE_MAPS_API_KEY")
         if gmaps_key:
             try:
                 from src.database.google_maps_service import GoogleMapsService
                 g_coords = GoogleMapsService.geocode(location_name, api_key=gmaps_key, use_fallback=False)
                 if g_coords is not None:
-                    return g_coords
+                    return GeocodeResult(coords=g_coords, confidence="exact_poi", matched_name=location_name, source="google_maps")
             except Exception:
                 pass
 
-        # 3. Neu khong co GOOGLE_MAPS_API_KEY va dang chay che do truc tuyen (khong phai pytest offline),
-        #    su dung OpenStreetMap Nominatim gioi han trong vung Nam Sai Gon (Quan 7, Quan 8, Nha Be)
         if not gmaps_key and os.environ.get("PYTHON_DOTENV_DISABLED") != "1":
             nom_coords = cls._geocode_nominatim_bounded(location_name)
             if nom_coords is not None:
-                return nom_coords
+                return GeocodeResult(coords=nom_coords, confidence="exact_poi", matched_name=location_name, source="nominatim")
 
         return None
+
+    @classmethod
+    def geocode(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
+        """
+        Chuyển tên địa danh/địa chỉ tiếng Việt thành tọa độ GPS (lat, lon).
+        Hỗ trợ cả Bộ định vị ngoại tuyến 5 bước tất định (< 1ms),
+        nội suy số nhà dọc tuyến (Linear Referencing),
+        Google Maps Geocoding API (khi có GOOGLE_MAPS_API_KEY),
+        và OpenStreetMap Nominatim (không cần API key khi chạy trực tuyến).
+        """
+        res = cls.geocode_with_metadata(location_name)
+        return res.coords if res is not None else None
 
     @classmethod
     def _geocode_nominatim_bounded(cls, location_name: str) -> Optional[Tuple[float, float]]:
@@ -659,13 +1215,54 @@ class SpatialService:
         except Exception:
             pass
 
+        arcgis_params = urllib.parse.urlencode(
+            {
+                "SingleLine": query_str,
+                "f": "json",
+                "maxLocations": 3,
+                "searchExtent": "106.6100,10.6200,106.7850,10.7680",
+            }
+        )
+        arcgis_req = urllib.request.Request(
+            f"https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?{arcgis_params}",
+            headers={"User-Agent": "FloodAwareRouteAssistant/1.0 (HCMUS-CSC10014)"},
+        )
+        try:
+            with urllib.request.urlopen(arcgis_req, timeout=2.5) as resp:
+                arc_data = json.loads(resp.read().decode("utf-8"))
+                for cand in arc_data.get("candidates", []):
+                    score = float(cand.get("score", 0.0))
+                    loc = cand.get("location", {})
+                    addr_norm = strip_vietnamese_accents(str(cand.get("address", "")))
+                    if score >= 82.0 and "lat" not in loc and "y" in loc and "x" in loc:
+                        lat_a, lon_a = float(loc["y"]), float(loc["x"])
+                        if (
+                            10.620 <= lat_a <= 10.768
+                            and 106.610 <= lon_a <= 106.785
+                            and addr_norm not in ("ho chi minh", "thanh pho ho chi minh", "quan 7", "quan 8", "nha be")
+                        ):
+                            coords = (round(lat_a, 6), round(lon_a, 6))
+                            cls._NOMINATIM_CACHE[norm_key] = coords
+                            return coords
+        except Exception:
+            pass
+
         cls._NOMINATIM_CACHE[norm_key] = None
         return None
 
+    @staticmethod
+    def _poi_confidence(poi_key: str) -> str:
+        return "street_centroid" if poi_key in _STREET_POI_KEYS else "exact_poi"
+
     @classmethod
-    def geocode_offline(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
+    def geocode_offline_with_metadata(
+        cls,
+        location_name: Optional[str],
+        db_path: Optional[str] = None,
+    ) -> Optional[GeocodeResult]:
         """
-        Bộ định vị ngoại tuyến 5 bước ưu tiên 100% tất định (Deterministic & Offline).
+        Bộ định vị ngoại tuyến tất định (Deterministic & Offline) kèm phân tầng số nhà:
+        - exact_poi -> exact_housenumber -> interpolated_along_street -> street_centroid.
         """
         if not location_name or not location_name.strip():
             return None
@@ -674,15 +1271,31 @@ class SpatialService:
         if not raw_norm:
             return None
 
+        target_db = db_path or cls.DEFAULT_SQLITE_PATH
+
         # Bước 1a (Fast Exact POI Match trên raw_norm): O(1)
         if raw_norm in POI_COORDINATES:
-            return POI_COORDINATES[raw_norm]
+            return GeocodeResult(
+                coords=POI_COORDINATES[raw_norm],
+                confidence=cls._poi_confidence(raw_norm),
+                matched_name=raw_norm,
+            )
 
-        _, exact_road_map = cls._get_sqlite_cache(cls.DEFAULT_SQLITE_PATH)
+        places_poi, places_hn = cls._get_sqlite_places_cache(target_db)
+        if raw_norm in places_poi:
+            p_coords, p_label = places_poi[raw_norm]
+            return GeocodeResult(coords=p_coords, confidence="exact_poi", matched_name=p_label, source="sqlite_places")
 
-        # Bước 2a (Fast Exact SQLite Road Match trên raw_norm): O(1) (< 0.005ms)
+        _, exact_road_map = cls._get_sqlite_cache(target_db)
+
+        # Bước 2a (Fast Exact SQLite Road/Alley Match trên raw_norm): O(1)
         if raw_norm in exact_road_map:
-            return exact_road_map[raw_norm]
+            is_alley = raw_norm.startswith(("hem ", "ngo "))
+            return GeocodeResult(
+                coords=exact_road_map[raw_norm],
+                confidence="exact_housenumber" if is_alley else "street_centroid",
+                matched_name=raw_norm,
+            )
 
         admin_norm = _DASH_RE.sub(", ", raw_norm)
         admin_stripped = _ADMIN_SUFFIX_RE.sub("", admin_norm).strip(" ,")
@@ -691,74 +1304,143 @@ class SpatialService:
 
         cleaned_norm = clean_address_query(location_name)
 
-        # Hỗ trợ định vị chính xác số nhà dựa trên các con hẻm mang số nhà tương ứng trong SQLite (VD: '517 Lê Văn Lương' -> 'hem 517 le van luong')
-        num_match = re.match(r"^(?:so\s+|hem\s+|ngo\s+)?(\d+[a-z0-9/\-]*)\s+", admin_stripped)
-        if num_match and cleaned_norm:
-            house_num = num_match.group(1)
+        # Bước 2.5 (XỬ LÝ SỐ NHÀ TRƯỚC KHI RƠI VỀ TÂM ĐƯỜNG): Khớp chính xác hoặc nội suy tuyến tính dọc đường
+        house_num_str, house_num_int, street_core, district_hint = extract_house_number_and_street(location_name)
+        if house_num_str and street_core:
+            # 2.5a. Số nhà nằm trong danh mục địa danh trọng điểm (VD: 469 Nguyễn Hữu Thọ = Lotte Mart Q7)
+            hn_key = (house_num_str, street_core)
+            if hn_key in KNOWN_HOUSE_NUMBER_ADDRESSES:
+                k_coords, k_label = KNOWN_HOUSE_NUMBER_ADDRESSES[hn_key]
+                return GeocodeResult(coords=k_coords, confidence="exact_housenumber", matched_name=k_label)
+
+            # 2.5b. Tra cứu số nhà chính xác trong bảng OSM `places` (nếu đã nạp)
+            for p_key in (hn_key, (house_num_str.split("/")[0], street_core)):
+                if p_key in places_hn:
+                    p_coords, p_label = places_hn[p_key]
+                    return GeocodeResult(coords=p_coords, confidence="exact_housenumber", matched_name=p_label, source="sqlite_places")
+
+            # 2.5c. Khớp hẻm mang đúng số nhà trong SQLite (VD: '517 Lê Văn Lương' -> 'hem 517 le van luong')
+            base_hn = house_num_str.split("/")[0]
             for alley_cand in (
-                f"hem {house_num} {cleaned_norm}",
-                f"hem {house_num} duong {cleaned_norm}",
-                f"hem {house_num.split('/')[0]} {cleaned_norm}",
-                f"hem {house_num.split('/')[0]} duong {cleaned_norm}",
+                f"hem {house_num_str} {street_core}",
+                f"hem {house_num_str} duong {street_core}",
+                f"hem {base_hn} {street_core}",
+                f"hem {base_hn} duong {street_core}",
             ):
                 if alley_cand in exact_road_map:
-                    return exact_road_map[alley_cand]
+                    return GeocodeResult(coords=exact_road_map[alley_cand], confidence="exact_housenumber", matched_name=alley_cand)
 
-            # Nếu không phải con hẻm trùng tên -> tra cứu & nội suy tuyến tính số nhà dọc trục đường (places / polyline)
-            house_coords = cls._interpolate_house_on_street(house_num, cleaned_norm)
-            if house_coords is not None:
-                return house_coords
+            # 2.5d. Nội suy tuyến tính dọc tuyến đường (ưu tiên Shapely PCA backbone + neo LIS đơn điệu, fallback sang bảng `places` / polyline)
+            if house_num_int is not None:
+                interp_coords = cls._interpolate_along_road_backbone(
+                    target_db, house_num_int, street_core, district_hint
+                )
+                if interp_coords is not None:
+                    return GeocodeResult(
+                        coords=interp_coords,
+                        confidence="interpolated_along_street",
+                        matched_name=f"{house_num_str} {street_core}",
+                    )
+
+            fallback_coords = cls._interpolate_house_on_street(
+                house_num_str, street_core, db_path=target_db
+            )
+            if fallback_coords is not None:
+                return GeocodeResult(
+                    coords=fallback_coords,
+                    confidence="interpolated_along_street",
+                    matched_name=f"{house_num_str} {street_core}",
+                )
 
         # Bước 1b (Exact POI Match trên chuỗi đã làm sạch khi không trùng tên đường SQLite)
         if admin_stripped not in exact_road_map:
             for candidate in (admin_stripped, cleaned_norm):
                 if candidate in POI_COORDINATES:
-                    return POI_COORDINATES[candidate]
+                    return GeocodeResult(
+                        coords=POI_COORDINATES[candidate],
+                        confidence=cls._poi_confidence(candidate),
+                        matched_name=candidate,
+                    )
 
         # Bước 2b (Exact SQLite Road Match trên admin_stripped & cleaned_norm)
         for candidate in (admin_stripped, cleaned_norm):
             if candidate and candidate in exact_road_map:
-                return exact_road_map[candidate]
+                return GeocodeResult(coords=exact_road_map[candidate], confidence="street_centroid", matched_name=candidate)
+            if candidate and candidate in places_poi:
+                p_coords, p_label = places_poi[candidate]
+                return GeocodeResult(coords=p_coords, confidence="exact_poi", matched_name=p_label, source="sqlite_places")
 
         if cleaned_norm in POI_COORDINATES:
-            return POI_COORDINATES[cleaned_norm]
+            return GeocodeResult(
+                coords=POI_COORDINATES[cleaned_norm],
+                confidence=cls._poi_confidence(cleaned_norm),
+                matched_name=cleaned_norm,
+            )
 
-        # Bước 3 (Word-Boundary POI Match): Khớp theo ranh giới từ trên POI_COORDINATES (khi không phải hẻm cụ thể)
+        # Bước 3 (Word-Boundary POI Match)
+        _district_only_keys = {"quan 7", "quan 8", "nha be", "quan 4", "quan 1", "thu duc"}
+        _has_non_district_words = bool(
+            cleaned_norm and cleaned_norm not in _district_only_keys and len(cleaned_norm) >= 4
+        )
         if not raw_norm.startswith(("hem ", "ngo ")):
             for candidate in (cleaned_norm, admin_stripped, raw_norm):
                 if not candidate or len(candidate) < 3:
                     continue
-                for _, poi_pat, coords in _SORTED_POI_BOUNDARIES:
+                for poi_key, poi_pat, coords in _SORTED_POI_BOUNDARIES:
+                    if _has_non_district_words and poi_key in _district_only_keys:
+                        continue
                     if poi_pat.search(candidate):
-                        return coords
+                        return GeocodeResult(
+                            coords=coords,
+                            confidence=cls._poi_confidence(poi_key),
+                            matched_name=poi_key,
+                        )
 
-        # Bước 4 (Substring SQLite Road & POI Match): Tìm khớp chuỗi con tốt nhất (ưu tiên SQLite rồi đến POI)
-        sqlite_coords = cls._lookup_road_in_sqlite(cleaned_norm or raw_norm)
+        # Bước 4 (Substring SQLite Road & POI Match)
+        sqlite_coords = cls._lookup_road_in_sqlite(cleaned_norm or raw_norm, db_path=target_db)
         if sqlite_coords is not None:
-            return sqlite_coords
+            return GeocodeResult(coords=sqlite_coords, confidence="street_centroid", matched_name=cleaned_norm or raw_norm)
 
         if raw_norm != cleaned_norm:
-            sqlite_raw_coords = cls._lookup_road_in_sqlite(raw_norm)
+            sqlite_raw_coords = cls._lookup_road_in_sqlite(raw_norm, db_path=target_db)
             if sqlite_raw_coords is not None:
-                return sqlite_raw_coords
+                return GeocodeResult(coords=sqlite_raw_coords, confidence="street_centroid", matched_name=raw_norm)
 
         for candidate in (cleaned_norm, raw_norm):
             if not candidate or len(candidate) < 3:
                 continue
+            cand_has_distinctive = any(
+                t not in _GENERIC_LOC_TOKENS and len(t) >= 3 for t in candidate.split()
+            )
             for poi_name, coords in _SORTED_POIS:
-                if poi_name in candidate or (len(candidate) >= 4 and candidate in poi_name):
-                    return coords
+                if _has_non_district_words and poi_name in _district_only_keys:
+                    continue
+                if poi_name in candidate or (
+                    cand_has_distinctive and len(candidate) >= 4 and candidate in poi_name
+                ):
+                    return GeocodeResult(coords=coords, confidence=cls._poi_confidence(poi_name), matched_name=poi_name)
 
-        # Bước 5 (Non-Contiguous Token-Subset Match): Hỗ trợ người dùng gõ thiếu từ đệm ở giữa
-        # (VD: 'Công viên bán nguyệt' -> khớp 'cong vien ho ban nguyet'; 'Bệnh viện Tâm Đức' -> 'benh vien tim tam duc')
-        token_match_coords = cls._match_by_token_subset(cleaned_norm or raw_norm)
+        # Bước 5 (Non-Contiguous Token-Subset Match)
+        token_match_coords = cls._match_by_token_subset(cleaned_norm or raw_norm, db_path=target_db)
         if token_match_coords is not None:
-            return token_match_coords
+            return GeocodeResult(coords=token_match_coords, confidence="exact_poi", matched_name=cleaned_norm or raw_norm)
 
         return None
 
     @classmethod
-    def _match_by_token_subset(cls, query_norm: str) -> Optional[Tuple[float, float]]:
+    def geocode_offline(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
+        """
+        Bộ định vị ngoại tuyến tất định (Deterministic & Offline).
+        """
+        res = cls.geocode_offline_with_metadata(location_name)
+        return res.coords if res is not None else None
+
+    @classmethod
+    def _match_by_token_subset(
+        cls,
+        query_norm: str,
+        db_path: Optional[str] = None,
+    ) -> Optional[Tuple[float, float]]:
         """
         Khớp tập từ khóa không liền kề (Token-Subset Matching) cho địa danh POI và đường SQLite
         khi người dùng gõ lược bỏ từ đệm (nhưng vẫn có ít nhất 1 từ khóa đặc trưng).
@@ -786,7 +1468,7 @@ class SpatialService:
                 return coords
 
         # 5b. Khớp tập từ trên danh mục đường SQLite (VD: 'duong le luong' -> 'duong le van luong')
-        street_list, _ = cls._get_sqlite_cache(cls.DEFAULT_SQLITE_PATH)
+        street_list, _ = cls._get_sqlite_cache(db_path or cls.DEFAULT_SQLITE_PATH)
         if len(query_token_set) >= 2:
             for road_norm, coords in street_list:
                 road_tokens = set(road_norm.split())
@@ -796,14 +1478,18 @@ class SpatialService:
         return None
 
     @classmethod
-    def _lookup_road_in_sqlite(cls, normalized_street: str) -> Optional[Tuple[float, float]]:
+    def _lookup_road_in_sqlite(
+        cls,
+        normalized_street: str,
+        db_path: Optional[str] = None,
+    ) -> Optional[Tuple[float, float]]:
         """
         Tìm tọa độ (lat, lon) của một con đường bất kỳ từ RAM Cache của bảng road_master + routing_edges.
         """
         if not normalized_street or len(normalized_street) < 2:
             return None
 
-        street_list, exact_map = cls._get_sqlite_cache(cls.DEFAULT_SQLITE_PATH)
+        street_list, exact_map = cls._get_sqlite_cache(db_path or cls.DEFAULT_SQLITE_PATH)
         if not street_list:
             return None
 
