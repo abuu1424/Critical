@@ -4,7 +4,7 @@ Hệ thống Gợi ý Địa chỉ Tự động kiểu Google Maps (Address Auto
 cho khu vực Quận 7, Quận 8 và Huyện Nhà Bè — TP. Hồ Chí Minh.
 
 Tính năng nổi bật:
-1. Nạp trực tiếp 2.256 tên đường & hẻm thực tế từ CSDL SQLite `data/processed/flood_route.db`
+1. Nạp trực tiếp toàn bộ tên đường & hẻm thực tế từ CSDL SQLite `data/processed/flood_route.db`
    kết hợp danh mục 45+ Địa danh / Trường ĐH / Bệnh viện / Cầu trọng điểm.
 2. Nhận diện thông minh Số nhà / Ngõ hẻm khi người dùng đang gõ dở:
    - Ví dụ gõ: "15 trần xuân" -> Gợi ý ngay:
@@ -124,6 +124,9 @@ PRIORITY_MAJOR_STREETS: List[Tuple[str, str, float, float]] = [
 
 def _infer_district_label(lat: float, lon: float) -> str:
     """Suy luận tên Quận/Huyện dựa theo tọa độ thực tế trong vùng Nam Sài Gòn."""
+    # Phía tây (Phú Định, Rạch Cát, KDC Phú Lợi…) vẫn thuộc Quận 8 dù vĩ độ thấp hơn 10,718.
+    if lon < 106.6600 and lat >= 10.6950:
+        return "Quận 8, TP. Hồ Chí Minh"
     if lat < 10.7180:
         return "Huyện Nhà Bè, TP. Hồ Chí Minh"
     if lon < 106.6900:
@@ -160,7 +163,7 @@ def _extract_house_number_and_street(raw_query: str) -> Tuple[Optional[str], str
 
 class AddressAutocompleteService:
     """
-    Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL SQLite (2.256 tên đường),
+Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL SQLite (số tên đường lấy trực tiếp từ dữ liệu),
     bảng `places` OSM (nếu có) và danh bạ Địa danh trọng điểm tại Quận 7, Quận 8, Nhà Bè.
     """
 
@@ -172,7 +175,7 @@ class AddressAutocompleteService:
         self._build_index()
 
     def _build_index(self) -> None:
-        """Nạp danh mục địa danh và 2.256 tên đường thực tế từ SQLite vào bộ nhớ."""
+        """Nạp danh mục địa danh và toàn bộ tên đường thực tế từ SQLite vào bộ nhớ."""
         # 1. Nạp danh mục địa danh (POIs)
         for name, sub, icon, lat, lon in CURATED_LANDMARKS:
             norm_key = strip_vietnamese_accents(f"{name} {sub}")
@@ -269,6 +272,20 @@ class AddressAutocompleteService:
                                 self._places_catalog.append((label, label_norm, sub, icon, norm_p, p_lat_f, p_lon_f, is_hn))
             except Exception:
                 pass
+
+    def street_count(self) -> int:
+        """Số tuyến đường & hẻm thực tế đang có trong danh bạ (đếm từ dữ liệu, không ghi cứng)."""
+        return len(self._street_catalog)
+
+    def street_count_label(self) -> str:
+        """Số tuyến dạng kiểu Việt Nam (dấu chấm ngăn nghìn), ví dụ 2153 -> '2.153'."""
+        return f"{self.street_count():,}".replace(",", ".")
+
+    def directory_labels(self) -> List[str]:
+        """Toàn bộ mục danh bạ (địa danh + mọi tuyến đường) để chọn trong ô tra cứu."""
+        return [f"{name} ({sub})" for name, sub, _, _, _, _ in self._landmark_catalog] + [
+            f"{road} — {dist}" for road, dist, _, _, _, _ in self._street_catalog
+        ]
 
     def _resolve_house_number_suggestion(
         self,
@@ -393,7 +410,7 @@ class AddressAutocompleteService:
                 )
             )
 
-        # 2. Tìm kiếm trên 2.256 tuyến đường & hẻm thực tế (kèm ghép Số nhà & nội suy tọa độ dọc tuyến)
+ # 2. Tìm kiếm trên toàn bộ tuyến đường & hẻm thực tế (kèm ghép Số nhà & nội suy tọa độ dọc tuyến)
         for road_display, dist_label, norm_road, lat, lon, is_alley in self._street_catalog:
             if norm_road == norm_search_core:
                 base_score = 98
