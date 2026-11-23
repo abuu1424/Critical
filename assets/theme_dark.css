@@ -569,3 +569,5 @@ div[data-baseweb="tooltip"] > div {
 .flood-explainer .fx-counts { color: #8B949E; }
 .flood-explainer .fx-limit { color: #FCD34D; background: rgba(251, 191, 36, 0.08); border-color: rgba(251, 191, 36, 0.35); }
 .flood-explainer .fx-warn { color: #FCA5A5; background: rgba(248, 113, 113, 0.10); border-color: rgba(248, 113, 113, 0.40); }
+
+.route-field-label { color: #E2E8F0 !important; }
