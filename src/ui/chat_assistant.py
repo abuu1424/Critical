@@ -681,19 +681,6 @@ def process_user_chat_turn(
                 f"(dài thêm {extra_m:.0f} m).\n"
                 f"Lưu ý: {lead}Đây là ước lượng, không đảm bảo không ngập."
             )
-        )
-        if same_route:
-            content = (
-                f"{lead}Từ {trace.intent.origin} đến {trace.intent.destination}: "
-                f"tuyến ngắn nhất {short_m:.0f} m cũng là tuyến ít rủi ro nhất, không cần đi vòng. "
-                "Đây là ước lượng, không đảm bảo không ngập."
-            )
-        else:
-            content = (
-                f"{lead}Từ {trace.intent.origin} đến {trace.intent.destination}: "
-                f"tuyến ngắn nhất {short_m:.0f} m; {candidate_label} {candidate_m:.0f} m "
-                f"(dài thêm {extra_m:.0f} m). Đây là ước lượng, không đảm bảo không ngập."
-            )
         rain_source = trace.rain_context.get("source", "default")
         if rain_source == "Open-Meteo":
             content += "\nNguồn mưa: Open-Meteo."
