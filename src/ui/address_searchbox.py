@@ -10,6 +10,7 @@ Nếu máy chưa cài `streamlit-searchbox`, `HAS_SEARCHBOX` là False và app d
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from src.ui.i18n import t
 import streamlit as st
 
 from src.ui.address_autocomplete import get_autocomplete_service
@@ -100,7 +101,7 @@ def render_address_searchbox(
 
     value = st_searchbox(
         search_fn or suggestion_options,
-        placeholder=placeholder,
+        placeholder=t(placeholder),
         label=None,  # nhãn vẽ bên ngoài để cùng phông chữ với app và nút ✕ không bị đẩy lệch
         default=current_value or None,
         default_searchterm=current_value or "",

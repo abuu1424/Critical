@@ -55,3 +55,6 @@ data/processed/*.graphml
 .DS_Store
 data/runtime/
 data/runtime/
+
+# Bộ nhớ đệm bản dịch giao diện (src/ui/i18n.py), tự tạo khi chạy
+data/cache/

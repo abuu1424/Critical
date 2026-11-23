@@ -916,3 +916,81 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 /* Nhãn ô Điểm đi / Điểm đến khi dùng ô gợi ý (searchbox vẽ trong iframe nên nhãn đặt bên ngoài) */
 .route-field-label { font-size: 14px; font-weight: 500; color: var(--v2-text, #0F172A); margin: 0 0 4px 2px; line-height: 1.3; }
 .st-key-route_inputs iframe[title="streamlit_searchbox.searchbox"] { width: 100%; }
+
+/* ---------------------------------------------------------------- thanh tab trang: 4 tab rộng bằng nhau, cùng một hàng
+   Lưới 4 cột bằng nhau nên tab không lệch dù tên tab ở mỗi ngôn ngữ dài ngắn khác nhau; chữ cùng cỡ, căn giữa,
+   tên quá dài thì xuống dòng gọn trong tab thay vì làm tab phình ra. */
+.st-key-ui_top_page_nav div[role="radiogroup"] {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+    flex-wrap: nowrap !important;
+}
+
+.st-key-ui_top_page_nav div[role="radiogroup"] > div {
+    min-width: 0 !important;
+    width: 100% !important;
+    display: flex !important;
+}
+
+.st-key-ui_top_page_nav label[data-testid="stRadioOption"] {
+    width: 100% !important;
+    min-width: 0 !important;
+    justify-content: center !important;
+    padding: 4px 10px !important;
+    white-space: normal !important;
+}
+
+.st-key-ui_top_page_nav label[data-testid="stRadioOption"] > div,
+.st-key-ui_top_page_nav label[data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] {
+    min-width: 0 !important;
+    max-width: 100% !important;
+}
+
+.st-key-ui_top_page_nav label[data-testid="stRadioOption"] p {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 6px !important;
+    text-align: center !important;
+    font-size: 14px !important;
+    line-height: 1.25 !important;
+    letter-spacing: 0 !important;
+    overflow-wrap: anywhere;
+}
+
+.st-key-ui_top_page_nav label[data-testid="stRadioOption"] p [data-testid="stIconMaterial"] {
+    flex: 0 0 auto;
+    font-size: 18px !important;
+}
+
+@media (max-width: 1100px) {
+    .st-key-ui_top_page_nav label[data-testid="stRadioOption"] p { font-size: 13px !important; }
+}
+
+@media (max-width: 767px) {
+    .st-key-ui_top_page_nav div[role="radiogroup"] {
+        gap: 2px !important;
+        padding: 3px !important;
+    }
+    .st-key-ui_top_page_nav label[data-testid="stRadioOption"] {
+        padding: 4px 4px !important;
+        min-height: 48px !important;
+    }
+    .st-key-ui_top_page_nav label[data-testid="stRadioOption"] p {
+        flex-direction: column !important;
+        gap: 2px !important;
+        font-size: 11.5px !important;
+    }
+    .st-key-ui_top_page_nav label[data-testid="stRadioOption"] p [data-testid="stIconMaterial"] {
+        font-size: 18px !important;
+    }
+}
+
+/* Thanh tab luôn rộng hết cột (trước đây co theo độ dài chữ nên đổi ngôn ngữ thì thanh tab dài ngắn khác nhau) */
+.st-key-ui_top_page_nav,
+.st-key-ui_top_page_nav [data-testid="stRadio"] {
+    width: 100% !important;
+}
