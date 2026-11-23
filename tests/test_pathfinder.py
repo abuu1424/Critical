@@ -340,11 +340,13 @@ class TestFloodAwarePathfinder(unittest.TestCase):
 
     def test_pin_endpoint_snapping_and_house_number_alley_geocoding(self):
         """
-        Kiểm tra:
-        1. Điểm đầu và điểm cuối của PolyLine luôn nối khít vào chân ghim (origin_coords / dest_coords)
-           khi người dùng chọn vị trí lệch nhẹ khỏi nút giao.
-        2. Địa chỉ có số nhà (VD: '517 Lê Văn Lương') khớp đúng vào đầu Hẻm 517 Lê Văn Lương trong SQLite.
+        Kiểm tra Snap-to-Edge sạch:
+        1. Điểm đầu và điểm cuối của PolyLine bám sát tim đường tại `p_snap` (<= 20m tới ghim)
+           và tuyệt đối không nối đường chim bay vào tọa độ ghim ngoài đường.
+        2. Đoạn cuối tiến vào cổng TDTU đi từ phía Đông (lon > 106.7000) qua Đường Số 3.
         """
+        from src.deterministic.spatial_utils import SpatialService
+
         pf = FloodAwarePathfinder(enable_edge_splitting=True)
         orig_pin = (10.740500, 106.700950)
         dest_pin = (10.732980, 106.699920)
@@ -354,10 +356,19 @@ class TestFloodAwarePathfinder(unittest.TestCase):
             rain_level=RainLevel.HEAVY,
             vehicle_type=VehicleType.SCOOTER,
         )
-        self.assertEqual(res.flood_aware_path.coordinates[0], orig_pin)
-        self.assertEqual(res.flood_aware_path.coordinates[-1], dest_pin)
-        # Đoạn cuối tiến vào cổng TDTU đi từ phía Đông (lon > 106.7000) chứ không đè lên trục Nguyễn Hữu Thọ phía Bắc
-        east_approach_pt = res.flood_aware_path.coordinates[-4]
+        self.assertNotEqual(res.flood_aware_path.coordinates[0], orig_pin)
+        self.assertNotEqual(res.flood_aware_path.coordinates[-1], dest_pin)
+        self.assertLessEqual(
+            SpatialService.haversine_distance_m(res.flood_aware_path.coordinates[0], orig_pin),
+            20.0,
+        )
+        self.assertLessEqual(
+            SpatialService.haversine_distance_m(res.flood_aware_path.coordinates[-1], dest_pin),
+            20.0,
+        )
+        # Đoạn tiến vào cổng TDTU đi từ phía Đông qua Đường Số 3 (lon > 106.7000) chứ không đi dọc trục ngập phía Bắc
+        self.assertIn("Đường Số 3", " ".join(res.flood_aware_path.turn_by_turn_steps))
+        east_approach_pt = res.flood_aware_path.coordinates[-5]
         self.assertGreater(east_approach_pt[1], 106.7000)
         self.assertLess(east_approach_pt[0], 10.7335)
 

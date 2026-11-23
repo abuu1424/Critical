@@ -20,7 +20,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from src.deterministic.spatial_utils import strip_vietnamese_accents
+from src.deterministic.spatial_utils import SpatialService, strip_vietnamese_accents
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,7 @@ class AddressSuggestion:
     category_icon: str         # Icon phân loại: 📍 (Số nhà), 🛣️ (Tuyến đường), 🏢 (Địa danh/POI), 🌉 (Cầu)
     lat: float
     lon: float
+    confidence: str = "street_centroid"  # Độ tin cậy: exact_poi | exact_housenumber | interpolated_along_street | street_centroid
 
 
 # Danh mục Địa danh / POI trọng điểm kèm địa chỉ chi tiết chuẩn thực tế
@@ -43,6 +44,7 @@ CURATED_LANDMARKS: List[Tuple[str, str, str, float, float]] = [
     ("Học viện Cảnh sát nhân dân", "Đường Nguyễn Hữu Thọ, P. Tân Phong, Quận 7", "🎓", 10.735800, 106.695200),
     ("Crescent Mall", "101 Tôn Dật Tiên, Phú Mỹ Hưng, Quận 7", "🏢", 10.729720, 106.720830),
     ("Công viên Hồ Bán Nguyệt", "Khu Hồ Bán Nguyệt, Phú Mỹ Hưng, Quận 7", "🌳", 10.725542, 106.717058),
+    ("Công viên Saigon Wonderland", "Đại lộ Nguyễn Văn Linh, Phú Mỹ Hưng, Quận 7", "🌳", 10.728750, 106.711500),
     ("Vietopia", "Số 2–4 Đường số 9, KDC Him Lam, Quận 7", "🎡", 10.741850, 106.699350),
     ("SC VivoCity", "1058 Nguyễn Văn Linh, P. Tân Phong, Quận 7", "🏢", 10.730250, 106.703250),
     ("Sunrise City", "23–27 Nguyễn Hữu Thọ, P. Tân Hưng, Quận 7", "🏢", 10.740850, 106.701650),
@@ -161,14 +163,15 @@ def _extract_house_number_and_street(raw_query: str) -> Tuple[Optional[str], str
 
 class AddressAutocompleteService:
     """
-    Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL SQLite (số tên đường lấy trực tiếp từ dữ liệu)
-    và danh bạ Địa danh trọng điểm tại Quận 7, Quận 8, Nhà Bè.
+Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL SQLite (số tên đường lấy trực tiếp từ dữ liệu),
+    bảng `places` OSM (nếu có) và danh bạ Địa danh trọng điểm tại Quận 7, Quận 8, Nhà Bè.
     """
 
     def __init__(self, db_path: str = "data/processed/flood_route.db"):
         self.db_path = db_path
         self._street_catalog: List[Tuple[str, str, str, float, float, bool]] = []
         self._landmark_catalog: List[Tuple[str, str, str, str, float, float]] = []
+        self._places_catalog: List[Tuple[str, str, str, str, str, float, float, bool]] = []
         self._build_index()
 
     def _build_index(self) -> None:
@@ -186,7 +189,7 @@ class AddressAutocompleteService:
             seen_norms[norm_st] = True
             self._street_catalog.append((st_name, dist_label, norm_st, lat, lon, False))
 
-        # 3. Quét toàn bộ tên đường & hẻm thực tế từ bảng road_master + routing_edges trong SQLite
+        # 3. Quét toàn bộ tên đường & hẻm thực tế từ bảng road_master + routing_edges (và bảng places nếu có)
         if os.path.exists(self.db_path):
             try:
                 with sqlite3.connect(self.db_path) as conn:
@@ -226,6 +229,47 @@ class AddressAutocompleteService:
 
                         seen_norms[norm_name] = True
                         self._street_catalog.append((display_road, dist_label, norm_name, lat, lon, is_alley))
+
+                    has_places = cur.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='places'"
+                    ).fetchone()
+                    if has_places:
+                        cols = {r[1] for r in cur.execute("PRAGMA table_info(places)").fetchall()}
+                        if {"lat", "lon"}.issubset(cols):
+                            sel_name = "name" if "name" in cols else "''"
+                            sel_num = (
+                                "house_number"
+                                if "house_number" in cols
+                                else ("housenumber" if "housenumber" in cols else ("addr_housenumber" if "addr_housenumber" in cols else "''"))
+                            )
+                            sel_st = (
+                                "street_name"
+                                if "street_name" in cols
+                                else ("street" if "street" in cols else ("addr_street" if "addr_street" in cols else "''"))
+                            )
+                            where_src = " AND COALESCE(source, '') != 'osm_linear_interpolated'" if "source" in cols else ""
+                            for p_name, p_num, p_st, p_lat, p_lon in cur.execute(
+                                f"SELECT COALESCE({sel_name}, ''), COALESCE({sel_num}, ''), COALESCE({sel_st}, ''), lat, lon "
+                                f"FROM places WHERE lat IS NOT NULL AND lon IS NOT NULL{where_src} LIMIT 5000"
+                            ).fetchall():
+                                p_lat_f, p_lon_f = float(p_lat), float(p_lon)
+                                p_num_s = str(p_num).strip()
+                                p_st_s = str(p_st).strip()
+                                p_name_s = str(p_name).strip()
+                                if p_num_s and p_st_s:
+                                    label = f"{p_num_s} {p_st_s}"
+                                    sub = p_name_s or _infer_district_label(p_lat_f, p_lon_f)
+                                    is_hn = True
+                                elif p_name_s:
+                                    label = p_name_s
+                                    sub = p_st_s or _infer_district_label(p_lat_f, p_lon_f)
+                                    is_hn = False
+                                else:
+                                    continue
+                                label_norm = strip_vietnamese_accents(label)
+                                norm_p = strip_vietnamese_accents(f"{label} {sub}")
+                                icon = "📍" if is_hn else "🏢"
+                                self._places_catalog.append((label, label_norm, sub, icon, norm_p, p_lat_f, p_lon_f, is_hn))
             except Exception:
                 pass
 
@@ -243,10 +287,23 @@ class AddressAutocompleteService:
             f"{road} — {dist}" for road, dist, _, _, _, _ in self._street_catalog
         ]
 
+    def _resolve_house_number_suggestion(
+        self,
+        display_text: str,
+        fallback_lat: float,
+        fallback_lon: float,
+    ) -> Tuple[float, float, str]:
+        """Nội suy / tra cứu tọa độ chuẩn xác cho gợi ý có kèm số nhà."""
+        resolved = SpatialService.geocode_offline_with_metadata(display_text, db_path=self.db_path)
+        if resolved is not None:
+            return resolved.coords[0], resolved.coords[1], resolved.confidence
+        return fallback_lat, fallback_lon, "street_centroid"
+
     def suggest(self, raw_query: str, limit: int = 6) -> List[AddressSuggestion]:
         """
         Trả về danh sách tối đa `limit` gợi ý địa chỉ sát nhất với chuỗi người dùng đang gõ.
-        Hỗ trợ gõ số nhà + tên đường viết tắt/không dấu (VD: "15 trần xuân" -> "15 Đường Trần Xuân Soạn, Quận 7").
+        Hỗ trợ gõ số nhà + tên đường viết tắt/không dấu (VD: "15 trần xuân" -> "15 Đường Trần Xuân Soạn, Quận 7")
+        và tự động gắn tọa độ đã nội suy dọc theo trục đường thật.
         """
         cleaned_raw = (raw_query or "").strip()
         if not cleaned_raw:
@@ -259,6 +316,7 @@ class AddressAutocompleteService:
                     category_icon=icon,
                     lat=lat,
                     lon=lon,
+                    confidence="exact_poi",
                 )
                 for name, sub, icon, _, lat, lon in self._landmark_catalog[:limit]
             ]
@@ -270,12 +328,13 @@ class AddressAutocompleteService:
         if not norm_search_core:
             norm_search_core = norm_search
 
-        results: List[Tuple[int, AddressSuggestion]] = []
+        results: List[Tuple[int, AddressSuggestion, bool]] = []
         search_tokens = [t for t in norm_search_core.split() if t]
+        hn_low = house_num.lower() if house_num else ""
 
-        # 1. Nếu người dùng KHÔNG nhập số nhà ở đầu -> Tìm kiếm cả trong Địa danh (POI)
-        if house_num is None:
-            for name, sub, icon, norm_key, lat, lon in self._landmark_catalog:
+        # 1. Tìm kiếm trong Địa danh (POI): nếu có số nhà -> khớp luôn POI mang đúng số nhà đó (VD: 469 Nguyễn Hữu Thọ)
+        for name, sub, icon, norm_key, lat, lon in self._landmark_catalog:
+            if house_num is None:
                 name_norm = strip_vietnamese_accents(name)
                 if name_norm == norm_search_core:
                     score = 100
@@ -289,24 +348,70 @@ class AddressAutocompleteService:
                     score = 70
                 else:
                     continue
-
-                results.append(
-                    (
-                        score,
-                        AddressSuggestion(
-                            display_text=name,
-                            primary_label=name,
-                            secondary_label=sub,
-                            category_icon=icon,
-                            lat=lat,
-                            lon=lon,
-                        ),
-                    )
+                sug_conf = "exact_poi"
+            else:
+                sub_norm = strip_vietnamese_accents(sub)
+                # Khớp chính xác số nhà đầu địa chỉ POI hoặc nằm trong dãy số (vd 547 trong 547-549)
+                has_exact_hn = bool(
+                    re.match(rf"^(?:so\s+)?{re.escape(hn_low)}(?:\b|[-/])", sub_norm)
                 )
+                if not has_exact_hn:
+                    continue
+                if norm_search_core and norm_search_core in sub_norm:
+                    score = 112
+                elif search_tokens and all(tok in sub_norm for tok in search_tokens):
+                    score = 104
+                else:
+                    continue
+                sug_conf = "exact_housenumber"
 
-        # 2. Tìm kiếm trên toàn bộ tuyến đường & hẻm thực tế (kèm ghép Số nhà tự động kiểu Google Maps)
+            results.append(
+                (
+                    score,
+                    AddressSuggestion(
+                        display_text=name,
+                        primary_label=f"{name} ({sub.split(',')[0]})" if house_num else name,
+                        secondary_label=sub,
+                        category_icon=icon,
+                        lat=lat,
+                        lon=lon,
+                        confidence=sug_conf,
+                    ),
+                    False,
+                )
+            )
+
+        # 1b. Tìm kiếm trong bảng `places` của SQLite (OSM POIs & số nhà nếu đã nạp)
+        full_norm = strip_vietnamese_accents(cleaned_raw)
+        for label, label_norm, sub, icon, norm_p, p_lat, p_lon, is_hn in self._places_catalog:
+            if full_norm == label_norm:
+                score = 115
+            elif label_norm.startswith(full_norm):
+                score = 96
+            elif house_num and label_norm.startswith(f"{hn_low} ") and norm_search_core and norm_search_core in label_norm:
+                score = 109
+            elif house_num is None and norm_search_core in norm_p:
+                score = 80
+            else:
+                continue
+            results.append(
+                (
+                    score,
+                    AddressSuggestion(
+                        display_text=label,
+                        primary_label=label,
+                        secondary_label=sub,
+                        category_icon=icon,
+                        lat=p_lat,
+                        lon=p_lon,
+                        confidence="exact_housenumber" if is_hn else "exact_poi",
+                    ),
+                    False,
+                )
+            )
+
+ # 2. Tìm kiếm trên toàn bộ tuyến đường & hẻm thực tế (kèm ghép Số nhà & nội suy tọa độ dọc tuyến)
         for road_display, dist_label, norm_road, lat, lon, is_alley in self._street_catalog:
-            # Kiểm tra khớp chuỗi hoặc khớp tất cả các từ khóa con
             if norm_road == norm_search_core:
                 base_score = 98
             elif norm_road.startswith(norm_search_core):
@@ -320,13 +425,11 @@ class AddressAutocompleteService:
             else:
                 continue
 
-            # Ưu tiên đường chính hơn hẻm nhỏ trừ khi người dùng chủ động gõ chữ "hẻm"
             if is_alley and not norm_search.startswith("hem"):
                 base_score -= 12
 
             short_dist = dist_label.split(",")[0].strip()
             if house_num and not is_alley:
-                # 1) Gợi ý ghép đúng số nhà người dùng vừa gõ (VD: "15 Đường Trần Xuân Soạn, Quận 7")
                 full_primary = f"{house_num} {road_display}"
                 full_display = f"{house_num} {road_display}, {short_dist}"
                 results.append(
@@ -339,10 +442,11 @@ class AddressAutocompleteService:
                             category_icon="📍",
                             lat=lat,
                             lon=lon,
+                            confidence="interpolated_along_street",
                         ),
+                        True,
                     )
                 )
-                # 2) Gợi ý thêm toàn tuyến đường đó ngay bên dưới
                 road_full_display = f"{road_display}, {short_dist}"
                 results.append(
                     (
@@ -354,11 +458,12 @@ class AddressAutocompleteService:
                             category_icon="🛣️",
                             lat=lat,
                             lon=lon,
+                            confidence="street_centroid",
                         ),
+                        False,
                     )
                 )
             else:
-                # Nếu là hẻm và trùng đúng số nhà người dùng đang gõ -> cộng điểm ưu tiên
                 alley_bonus = 6 if (house_num and is_alley and f" {house_num} " in f" {norm_road} ") else 0
                 full_display = f"{road_display}, {short_dist}"
                 results.append(
@@ -371,21 +476,37 @@ class AddressAutocompleteService:
                             category_icon="🛣️" if not is_alley else "🏘️",
                             lat=lat,
                             lon=lon,
+                            confidence="exact_housenumber" if alley_bonus > 0 else "street_centroid",
                         ),
+                        False,
                     )
                 )
 
-        # Sắp xếp điểm từ cao xuống thấp và loại bỏ trùng lặp display_text
+        # Sắp xếp điểm từ cao xuống thấp, lọc trùng và CHỈ nội suy tọa độ cho top `limit` gợi ý cuối cùng (< 2ms)
         results.sort(key=lambda item: (-item[0], len(item[1].primary_label)))
         unique_suggestions: List[AddressSuggestion] = []
         seen_display = set()
-        for _, sug in results:
+        for _, sug, needs_interp in results:
             key_lower = sug.display_text.lower()
-            if key_lower not in seen_display:
-                seen_display.add(key_lower)
-                unique_suggestions.append(sug)
-                if len(unique_suggestions) >= limit:
-                    break
+            if key_lower in seen_display:
+                continue
+            seen_display.add(key_lower)
+            if needs_interp:
+                r_lat, r_lon, r_conf = self._resolve_house_number_suggestion(
+                    sug.display_text, sug.lat, sug.lon
+                )
+                sug = AddressSuggestion(
+                    display_text=sug.display_text,
+                    primary_label=sug.primary_label,
+                    secondary_label=sug.secondary_label,
+                    category_icon=sug.category_icon,
+                    lat=r_lat,
+                    lon=r_lon,
+                    confidence=r_conf,
+                )
+            unique_suggestions.append(sug)
+            if len(unique_suggestions) >= limit:
+                break
 
         return unique_suggestions
 

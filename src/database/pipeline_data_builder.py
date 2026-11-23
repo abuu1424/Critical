@@ -166,6 +166,23 @@ def run_pipeline(
     total_inserted = db_mgr.insert_routing_edges_batch(routing_edges_data)
     print(f" -> Da nap thanh cong {total_inserted:,} phan doan con 50-100m vao bang routing_edges.")
 
+    # 3.3 Nap du lieu diem ngap lich su (flood_observations.csv) & Spatial Join + DEM len toan bo canh
+    obs_inserted = db_mgr.load_flood_observations_from_csv()
+    dem_summary = db_mgr.apply_spatial_flood_and_dem_to_edges()
+    print(
+        f" -> Da nap {obs_inserted:,} diem ngap lich su va anh xa DEM/Spatial Join len "
+        f"{dem_summary['updated_edges']:,} canh ({dem_summary['risk_nonzero_edges']:,} canh co rui ro ngap > 0)."
+    )
+
+    # 3.4 Nap danh muc Dia diem, POI va So nha OSM (places + places_fts FTS5)
+    from src.database.osm_places_ingestor import OSMPlacesIngestor
+
+    places_loaded = OSMPlacesIngestor.load_csv_to_sqlite(db_mgr)
+    if places_loaded == 0:
+        places_records = OSMPlacesIngestor.build_places_dataset_from_db(db_mgr, min_records=max(200, len(cleaned_roads) * 2))
+        places_loaded = OSMPlacesIngestor.load_records_to_sqlite(db_mgr, places_records)
+    print(f" -> Da nap thanh cong {places_loaded:,} dia diem/so nha vao bang places & FTS5 places_fts.")
+
     # =========================================================================
     # BƯỚC 4: NẠP DỰ BÁO LỊCH TRIỀU TRẠM PHÚ AN VÀO SQLITE (tide_schedule)
     # =========================================================================

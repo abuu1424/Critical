@@ -1,25 +1,10 @@
-"""
-app.py
-FloodAware — AI-Powered Flood-Aware Route Assistant
-Nền tảng hỗ trợ tìm đường tránh ngập tại TP. Hồ Chí Minh (Quận 7, Quận 8 và Nhà Bè).
-
-Giai đoạn 3 — Thiết kế tối ưu chi tiết cho từng Tab:
-- Tab 1 (`PAGE_MAP`)          : Cột trái ~380px gồm 3 khối rõ ràng (Ô nhập gộp có đường nối dọc + Segmented chips Phương tiện/Thời tiết + CTA lớn & Kết quả so sánh ngay bên dưới), Bản đồ cao sát màn hình có nút Toàn màn hình & chú giải góc bản đồ, Timeline từng chặng + Mở Google Maps / Sao chép link.
-- Tab 2 (`PAGE_AI_REPORT`)    : Khung chat ≥70vh kèm chỉ báo 3 chấm nhấp nháy, Gợi ý nhanh đồng bộ, Thẻ chọn mức ngập có viền sáng & Timeline Nhật ký báo cáo cộng đồng sửa triệt để lỗi hiển thị tên tuyến + thời gian tương đối ("x phút trước").
-- Tab 3 (`PAGE_HYDROLOGY`)    : 4 Stat-card có tooltip (i) giải thích γ, C_v; Lưới 2 cột các Card biểu đồ với tiêu đề HTML 15px tách rời (0% chồng chữ), Dải sai số dự báo triều ±0.06m và nút Đặt lại góc nhìn 3D.
-- Tab 4 (`PAGE_WEATHER`)       : Dự báo thời tiết theo phường/xã (Open-Meteo hoặc MET Norway, số liệu nguyên gốc), nút dùng mức mưa đó để tìm đường.
-  Trang "Kiểm chứng & Tham số (β, α)" cũ đã bỏ (11/2026); các hàm biểu đồ β/α vẫn còn trong src/ui/charts.py.
-
-Giao diện v2 (11/2026): mọi lựa chọn nhiều mục là danh sách sổ xuống (selectbox/popover), nút "Hỏi AI" nổi ở góc
-phải dưới bản đồ, CSS mới ở assets/ui_v2.css. Hướng dẫn cho cả nhóm: docs/UI_DESIGN_GUIDE.md.
-"""
+"""app.py — Entry-point router điều phối 4 tab FloodAware (Bản đồ, Trợ lý & Báo ngập, Thủy văn, Thời tiết)."""
 
 import html
 import os
 import subprocess
 import sys
 import urllib.parse
-from datetime import datetime, timezone
 from typing import List, Optional
 
 # Tự động khởi chạy qua Streamlit runtime nếu người dùng chạy `python app.py`
@@ -35,320 +20,99 @@ if __name__ == "__main__":
     if not _in_streamlit and os.environ.get("FLOOD_STREAMLIT_BOOTSTRAPPED") != "1":
         os.environ["FLOOD_STREAMLIT_BOOTSTRAPPED"] = "1"
         _anaconda_st = "/opt/anaconda3/bin/streamlit"
-        if os.path.exists(_anaconda_st):
-            sys.exit(subprocess.call([_anaconda_st, "run", os.path.abspath(__file__)]))
-        else:
-            sys.exit(subprocess.call([sys.executable, "-m", "streamlit", "run", os.path.abspath(__file__)]))
+        cmd = [_anaconda_st, "run", os.path.abspath(__file__)] if os.path.exists(_anaconda_st) else [
+            sys.executable, "-m", "streamlit", "run", os.path.abspath(__file__)
+        ]
+        sys.exit(subprocess.call(cmd))
 
 import streamlit as st
 
+from src.ai.conversation_context import understand_chat_turn
+from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.ai.llm_provider import SUPPORTED_MODELS
-from src.ai.conversation_context import ChatContext, ChatKind, understand_chat_turn
+from src.ai.conversation_context import ChatContext
 from src.database.demo_scenarios import (
     SCENARIO_1_DRY_WEATHER,
     SCENARIO_2_HEAVY_RAIN,
     SCENARIO_3_HEAVY_RAIN_HIGH_TIDE,
 )
-from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
-from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, VehicleType
+from src.schemas.pipeline_schemas import RainLevel, VehicleType
 from src.ui.address_autocomplete import AddressSuggestion, get_autocomplete_service
+from src.ui.ai_report_page import format_relative_time_vn, resolve_display_road_name
 from src.ui.charts import (
     _build_3d_terrain_surface_figure,
     build_flood_hub_forecast_chart,
     build_ors_elevation_chart,
 )
-from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
+from src.ui.chat_assistant import process_user_chat_turn
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 from src.ui.flood_data_explainer import render_flood_data_explainer
 from src.ui.route_warnings import snap_gap_warnings
 from src.ui.address_searchbox import HAS_SEARCHBOX, render_address_searchbox, reset_searchbox
-from src.ui.theme_mode import is_dark_mode as _is_dark_mode_for_inputs
+from src.ui.theme_mode import is_dark_mode as _is_dark_mode_for_inputs, themed_plotly_chart
 from src.ui.route_depth import path_max_water_depth_cm
 from src.ui.vn_time import now_vn, tide_now
+from src.ui.hydrology_page import render_page_hydrology_and_terrain
 from src.ui.liquid_glass_theme import (
     inject_liquid_glass_css,
     render_chat_history,
-    render_flood_risk_legend_card,
     render_hero_header,
     render_route_results_cards,
 )
+from src.ui.map_page import infer_turn_step_icon
 from src.ui.maps import (
     render_2d_route_map,
     render_3d_map,
     render_default_support_map,
 )
+from src.ui.session_actions import (
+    PAGE_KEYS, PAGE_LABELS, handle_user_chat_submit, init_session_state, run_route_search_from_form, start_quick_chat,
+)
+from src.ui.theme_mode import init_theme_state, render_theme_toggle
+from src.ui.translate_service import SUPPORTED_LANGUAGES, tr_icon_label, warm_ui_translations
 from src.ui.weather_page import render_weather_page
-from src.ui.theme_mode import init_theme_state, render_theme_toggle, themed_plotly_chart
 
 __all__ = [
-    "build_ors_elevation_chart",
-    "build_flood_hub_forecast_chart",
-    "_build_3d_terrain_surface_figure",
-    "render_3d_map",
-    "get_orchestrator",
-    "main",
+    "build_ors_elevation_chart", "build_flood_hub_forecast_chart",
+    "_build_3d_terrain_surface_figure", "render_3d_map", "get_orchestrator", "main",
 ]
-
-PAGE_KEYS = ["PAGE_MAP", "PAGE_AI_REPORT", "PAGE_HYDROLOGY", "PAGE_WEATHER"]
-PAGE_LABELS = {
-    "PAGE_MAP": ":material/map: Bản đồ & Tìm đường",
-    "PAGE_AI_REPORT": ":material/forum: Trợ lý & Báo ngập",
-    "PAGE_HYDROLOGY": ":material/water: Thủy văn & Địa hình",
-    "PAGE_WEATHER": ":material/partly_cloudy_day: Dự báo thời tiết",
-}
 
 
 @st.cache_resource
 def get_orchestrator(cache_version: str = "2026-11-10-floodaware-stage3-v5") -> FloodPipelineOrchestrator:
     """Khởi tạo và lưu cache bộ điều phối Pipeline 7 bước."""
+    del cache_version
     return FloodPipelineOrchestrator()
 
 
+# --- Facade tương thích ngược cho bộ test gọi/monkeypatch trực tiếp trên `app` ---
 def _init_session_state() -> None:
-    """Khởi tạo trạng thái mặc định cho toàn bộ 4 tab."""
-    if st.session_state.get("active_page") not in PAGE_KEYS:
-        st.session_state["active_page"] = "PAGE_MAP"
-    # Chuyển trang từ nút trong trang (VD: "Hỏi AI" trên bản đồ, "Tìm đường với mức mưa này"):
-    # phải đặt trước khi vẽ thanh điều hướng vì widget có key giữ giá trị riêng.
-    pending_page = st.session_state.pop("page_pending", None)
-    if pending_page in PAGE_KEYS:
-        st.session_state["active_page"] = pending_page
-        st.session_state["ui_top_page_nav"] = pending_page
-    if "origin_input" not in st.session_state:
-        st.session_state["origin_input"] = ""
-    if "dest_input" not in st.session_state:
-        st.session_state["dest_input"] = ""
-    if "vehicle_select" not in st.session_state:
-        st.session_state["vehicle_select"] = "scooter"
-    if "rain_select" not in st.session_state:
-        st.session_state["rain_select"] = "auto"
-    pending_rain = st.session_state.pop("rain_preset_pending", None)
-    if pending_rain is not None:
-        st.session_state["ui_rain_segmented"] = pending_rain
-    if "selected_route_highlight" not in st.session_state:
-        st.session_state["selected_route_highlight"] = "both"
-    if "active_map_mode" not in st.session_state:
-        st.session_state["active_map_mode"] = "3D"
-    if "map_fullscreen" not in st.session_state:
-        st.session_state["map_fullscreen"] = False
-    if "max_detour_pct" not in st.session_state:
-        st.session_state["max_detour_pct"] = 50
-    if "ai_model_choice" not in st.session_state:
-        st.session_state["ai_model_choice"] = "auto"
-    if "report_road_input" not in st.session_state:
-        st.session_state["report_road_input"] = "Đường Huỳnh Tấn Phát, Quận 7"
-    if "selected_report_status" not in st.session_state:
-        st.session_state["selected_report_status"] = "deep"
-    if "selected_pipeline_step" not in st.session_state:
-        st.session_state["selected_pipeline_step"] = 4
-    if "camera_reset_counter" not in st.session_state:
-        st.session_state["camera_reset_counter"] = 0
-
-    if "last_trace" not in st.session_state:
-        st.session_state["last_trace"] = None
-
-    if "chat_messages" not in st.session_state:
-        st.session_state["chat_messages"] = [
-            ChatMessage(
-                role="assistant",
-                content="Xin chào! Mình giúp tìm đường, xem mưa và báo ngập.",
-                timestamp=now_vn().strftime("%H:%M"),
-                branch_code="WELCOME",
-            )
-        ]
-    if "chat_context" not in st.session_state:
-        st.session_state["chat_context"] = ChatContext()
-    if "chat_memory_request_id" not in st.session_state:
-        st.session_state["chat_memory_request_id"] = 0
-        st.session_state["chat_memory_command"] = "read"
-        st.session_state["chat_memory_route"] = None
-        st.session_state["chat_memory_loaded"] = False
+    init_session_state(st_module=st)
 
 
-def _format_relative_time_vn(raw_ts: Optional[str]) -> str:
-    """
-    Chuyển đổi chuỗi timestamp từ SQLite (`YYYY-MM-DD HH:MM:SS`) sang định dạng tương đối
-    thân thiện tiếng Việt: 'Vừa xong', 'x phút trước', 'x giờ trước', 'x ngày trước'.
-    """
-    if not raw_ts or not str(raw_ts).strip():
-        return "Vừa xong"
-    ts_clean = str(raw_ts).strip()
-    try:
-        dt_parsed = datetime.strptime(ts_clean[:19], "%Y-%m-%d %H:%M:%S")
-        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
-        now_local = datetime.now()
-        # Chọn mốc chênh lệch dương nhỏ nhất giữa UTC (mặc định của SQLite CURRENT_TIMESTAMP) và giờ Local
-        diffs = [abs((now_utc - dt_parsed).total_seconds()), abs((now_local - dt_parsed).total_seconds())]
-        diff_sec = max(0.0, min(diffs))
-
-        if diff_sec < 90:
-            return "Vừa xong"
-        minutes = int(diff_sec // 60)
-        if minutes < 60:
-            return f"{minutes} phút trước"
-        hours = int(minutes // 60)
-        if hours < 24:
-            return f"{hours} giờ trước"
-        days = int(hours // 24)
-        return f"{days} ngày trước"
-    except Exception:
-        return ts_clean
+def _start_quick_chat(topic: str) -> None:
+    start_quick_chat(topic, st_module=st)
 
 
-def _resolve_display_road_name(row: dict) -> str:
-    """
-    Chuẩn hóa tên tuyến đường trong bảng user_feedback:
-    Đọc từ cột `edge_sub_id` (hoặc `road_name`), nếu là mã cạnh kỹ thuật thì chuyển thành nhãn tuyến đường rõ nghĩa.
-    """
-    raw_val = str(row.get("edge_sub_id") or row.get("road_name") or "").strip()
-    if not raw_val or raw_val.upper() == "UNKNOWN_ROAD":
-        return "Đường Huỳnh Tấn Phát, Quận 7"
-    if "_" in raw_val and raw_val.split("_")[0].isdigit():
-        return f"Phân đoạn đường #{raw_val.split('_')[0]} (Quận 7)"
-    return raw_val
-
-
-def _infer_turn_step_icon(step_text: str, idx: int, total: int) -> str:
-    """Chọn icon điều hướng trực quan cho từng bước trong Timeline lộ trình."""
-    low = step_text.lower()
-    if idx == 0:
-        return "🚩"
-    if idx == total - 1 or "đích" in low or "đến " in low:
-        return "🏁"
-    if "rẽ trái" in low or "quẹo trái" in low:
-        return "↰"
-    if "rẽ phải" in low or "quẹo phải" in low:
-        return "↱"
-    return "↑"
-
-
-def _run_route_search_from_form(
-    orchestrator: FloodPipelineOrchestrator,
-    origin_text: str,
-    dest_text: str,
-    rain_level: Optional[RainLevel],
-    vehicle_type: VehicleType,
-    force_offline: bool = False,
-    tide_level: Optional[float] = None,
-    departure_time: Optional[str] = None,
-) -> None:
-    """Thực thi tìm đường tránh ngập trực tiếp từ Form Tìm đường."""
-    orig_clean = origin_text.strip()
-    dest_clean = dest_text.strip()
-    if not orig_clean or not dest_clean:
-        return
-
-    rain_vn = {
-        RainLevel.NONE: "Trời bình thường không mưa",
-        RainLevel.LIGHT: "Trời mưa nhỏ",
-        RainLevel.MEDIUM: "Trời mưa vừa",
-        RainLevel.HEAVY: "Trời mưa lớn",
-    }.get(rain_level, "Mưa tự động theo Open-Meteo")
-
-    veh_vn = {
-        VehicleType.SCOOTER: "xe tay ga",
-        VehicleType.MOTORBIKE: "xe số",
-        VehicleType.CAR: "ô tô",
-    }.get(vehicle_type, "xe máy")
-
-    tide_suffix = f" (kèm triều cường Phú An {tide_level:.2f}m)" if (tide_level and tide_level >= 1.50) else ""
-    rain_prefix = f"{rain_vn}{tide_suffix}, " if rain_level is not None else ""
-    synthesized_query = f"{rain_prefix}mình đi {veh_vn} từ {orig_clean} đến {dest_clean} thì đi đường nào an toàn?"
-    now_str = now_vn().strftime("%H:%M")
-
-    form_intent = ExtractedIntent(
-        origin=orig_clean,
-        destination=dest_clean,
-        rain_level=rain_level or RainLevel.MEDIUM,
-        vehicle_type=vehicle_type,
-        tide_level=tide_level,
-        departure_time=departure_time,
-        confidence=1.0,
-        extraction_source="form_direct",
-    )
-
-    active_model = st.session_state.get("ai_model_choice", "auto")
-    groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
-    is_offline = force_offline or (active_model == "offline")
-
-    assistant_msg, new_trace = process_user_chat_turn(
-        raw_query=synthesized_query,
+def _handle_user_chat_submit(user_text: str, orchestrator: FloodPipelineOrchestrator, force_offline: bool) -> None:
+    before = st.session_state.get("last_trace")
+    handle_user_chat_submit(
+        user_text=user_text,
         orchestrator=orchestrator,
-        override_rain=rain_level,
-        override_vehicle=vehicle_type,
-        force_fallback=is_offline,
-        model_choice=active_model,
-        known_intent=form_intent,
-        groq_api_key=groq_k,
+        force_offline=force_offline,
+        st_module=st,
+        understand_fn=understand_chat_turn,
+        process_chat_fn=process_user_chat_turn,
     )
-    if new_trace is not None:
-        st.session_state["last_trace"] = new_trace
-    st.session_state["chat_messages"].append(
-        ChatMessage(
-            role="user",
-            content=f"Tìm đường: {orig_clean} ➔ {dest_clean} ({veh_vn}, {rain_vn.lower()}{tide_suffix})",
-            timestamp=now_str,
-        )
-    )
-    st.session_state["chat_messages"].append(assistant_msg)
-
-
-def _handle_user_chat_submit(
-    user_text: str,
-    orchestrator: FloodPipelineOrchestrator,
-    force_offline: bool,
-) -> None:
-    """Xử lý tin nhắn người dùng gửi vào khung Trợ lý AI."""
-    cleaned = user_text.strip()
-    if len(cleaned) < 2:
-        return
-
-    now_str = now_vn().strftime("%H:%M")
-    st.session_state["chat_messages"].append(
-        ChatMessage(role="user", content=cleaned, timestamp=now_str)
-    )
-
-    active_model = st.session_state.get("ai_model_choice", "auto")
-    groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
-    is_offline = force_offline or (active_model == "offline")
-
-    with st.spinner("Đang xử lý câu hỏi..."):
-        understood = understand_chat_turn(
-            cleaned,
-            st.session_state.get("chat_context", ChatContext()),
-            force_fallback=is_offline,
-            model_choice=active_model,
-            groq_api_key=groq_k,
-        )
-        assistant_msg, new_trace = process_user_chat_turn(
-            raw_query=cleaned,
-            orchestrator=orchestrator,
-            force_fallback=is_offline,
-            model_choice=active_model,
-            groq_api_key=groq_k,
-            understanding=understood,
-        )
-    st.session_state["chat_context"] = understood.context
-    if understood.source == "rule_based_fallback" and understood.kind not in (ChatKind.HELP, ChatKind.SOCIAL):
-        assistant_msg.content += "\nĐang dùng chế độ dự phòng."
-    st.session_state["chat_messages"].append(assistant_msg)
-    if new_trace is not None:
-        st.session_state["last_trace"] = new_trace
-        if new_trace.decision.branch.value == "clarify":
-            from dataclasses import replace
-            st.session_state["chat_context"] = replace(understood.context, pending=True)
-        if new_trace.intent.origin:
-            st.session_state["origin_input"] = new_trace.intent.origin
+    trace = st.session_state.get("last_trace")
+    if trace is not None and trace is not before:
+        # Đồng bộ điểm đi/đến mà trợ lý vừa hiểu vào hai ô nhập
+        if trace.intent.origin:
+            st.session_state["origin_input"] = trace.intent.origin
             _sync_route_field("ui_origin_field")
-        if new_trace.intent.destination:
-            st.session_state["dest_input"] = new_trace.intent.destination
+        if trace.intent.destination:
+            st.session_state["dest_input"] = trace.intent.destination
             _sync_route_field("ui_dest_field")
-        if understood.kind == ChatKind.ROUTE and new_trace.computation is not None:
-            saved = route_to_store(st.session_state["chat_context"])
-            if saved is not None:
-                st.session_state["chat_memory_request_id"] += 1
-                st.session_state["chat_memory_command"] = "save"
-                st.session_state["chat_memory_route"] = saved
 
 
 ROUTE_FIELD_STATE = {
@@ -452,6 +216,19 @@ def _render_map_layer_picker(map_mode: str) -> tuple:
             st.caption("Bản đồ 2D chỉ dùng lớp tuyến đường.")
     return tuple(bool(v) for v in states)
 
+_format_relative_time_vn = format_relative_time_vn
+_resolve_display_road_name = resolve_display_road_name
+_infer_turn_step_icon = infer_turn_step_icon
+
+
+def _run_route_search_from_form(**kwargs):
+    """Gọi hàm tìm đường của main, tự truyền st_module nếu hàm đó yêu cầu."""
+    import inspect
+
+    if "st_module" in inspect.signature(run_route_search_from_form).parameters:
+        kwargs.setdefault("st_module", st)
+    return run_route_search_from_form(**kwargs)
+
 
 def _render_map_ai_fab(orchestrator: FloodPipelineOrchestrator) -> None:
     """Nút "Hỏi AI" nổi ở góc phải dưới bản đồ.
@@ -528,6 +305,7 @@ def _render_page_map(
     vehicle_options: dict,
     current_rain_enum: RainLevel,
     current_vehicle_enum: VehicleType,
+    handle_chat_submit_fn=None,
 ) -> None:
     trace = st.session_state.get("last_trace")
     is_full = st.session_state.get("map_fullscreen", False)
@@ -1003,6 +781,8 @@ def _render_page_map(
 # =============================================================================
 def _render_page_ai_and_crowdsourcing(
     orchestrator: FloodPipelineOrchestrator,
+    start_quick_chat_fn=None,
+    handle_chat_submit_fn=None,
 ) -> None:
     col_chat, col_crowd = st.columns([1.35, 1.05], gap="medium")
 
@@ -1237,198 +1017,18 @@ def _render_page_ai_and_crowdsourcing(
 def _render_page_hydrology_and_terrain(
     current_rain_enum: RainLevel,
     current_vehicle_enum: VehicleType,
+    orchestrator: Optional[FloodPipelineOrchestrator] = None,
 ) -> None:
-    trace = st.session_state.get("last_trace")
-    c = trace.computation if trace else None
-    if trace is not None:
-        current_rain_enum = trace.intent.rain_level
-
-    # 4 Stat-Card đầu trang kèm icon, màu trạng thái, số đếm lên & biểu tượng (i) giải thích
-    k1, k2, k3, k4 = st.columns(4, gap="small")
-    rain_gamma_map = {
-        RainLevel.NONE: ("0.0", "Trời khô ráo, không phạt mưa"),
-        RainLevel.LIGHT: ("0.5", "Mưa nhỏ, nhân nhẹ hệ số ngập"),
-        RainLevel.MEDIUM: ("1.0", "Mưa vừa, mức chuẩn"),
-        RainLevel.HEAVY: ("2.0", "Mưa rất to, nhân đôi phạt ngập"),
-    }
-    gamma_str, rain_desc = rain_gamma_map.get(current_rain_enum, ("2.0", "Mưa rất to"))
-    clearance_cm = current_vehicle_enum.safe_clearance_m * 100.0
-
-    with k1:
-        tide_val = getattr(trace.intent, "tide_level", None) if trace else None
-        tide_warn_str = "Mực nước lịch triều theo giờ hiện tại"
-        if tide_val is None:
-            # Giờ Việt Nam; không dùng số của ngày khác khi bảng triều không có giờ này (trước đây hiện 1,32 m).
-            t_row = tide_now(get_orchestrator().db_manager)
-            if t_row is not None:
-                tide_val = float(t_row["muc_nuoc_hon_dau"])
-                tide_warn_str = f"Cấp: {t_row.get('canh_bao_muc', 'Bình thường')} (Geoid: {float(t_row.get('muc_nuoc_egm2008', tide_val - 0.18)):.2f}m)"
-            else:
-                tide_warn_str = "Bảng triều chưa có số liệu cho giờ này"
-        else:
-            tide_warn_str = f"Mực triều đã dùng để tìm đường ({tide_val:.2f}m Hòn Dấu)"
-        tide_value_html = (
-            f'<span class="count-up-num" data-target="{tide_val:.2f}" data-decimals="2" data-suffix=" m">{tide_val:.2f} m</span>'
-            if tide_val is not None
-            else "—"
-        )
-        st.markdown(
-            f"""
-            <div class="stat-card stagger-1">
-                <div class="stat-card-label">🌊 Phú An • Mực nước Thủy triều</div>
-                <div class="stat-card-value" style="color:var(--primary);">
-                    {tide_value_html}
-                </div>
-                <div class="stat-card-sub">🟦 {html.escape(tide_warn_str)}</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with k2:
-        st.markdown(
-            f"""
-            <div class="stat-card stagger-2">
-                <div class="stat-card-label">
-                    🌧️ Hệ số Vũ lượng Mưa (γ)
-                    <span class="info-tooltip-icon" title="Hệ số γ (Gamma) đo mức độ mưa khuếch đại ngập: γ=0 (Không mưa), γ=1 (Mưa vừa), γ=2 (Mưa rất to làm nước dâng nhanh gấp đôi).">i</span>
-                </div>
-                <div class="stat-card-value" style="color:#C2410C;">
-                    γ = <span class="count-up-num" data-target="{gamma_str}" data-decimals="1">{gamma_str}</span>
-                </div>
-                <div class="stat-card-sub">{rain_desc}</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with k3:
-        st.markdown(
-            f"""
-            <div class="stat-card stagger-3">
-                <div class="stat-card-label">
-                    🛵 Khoảng Sáng Gầm Xe (C_v)
-                    <span class="info-tooltip-icon" title="C_v là chiều cao ống pô / cổ hút gió an toàn của xe: Xe tay ga 15cm, Xe số 25cm, Ô tô 45cm. Nước ngập quá mức này xe sẽ chết máy.">i</span>
-                </div>
-                <div class="stat-card-value" style="color:var(--risk-safe);">
-                    <span class="count-up-num" data-target="{clearance_cm:.0f}" data-decimals="0" data-suffix=" cm">{clearance_cm:.0f} cm</span>
-                </div>
-                <div class="stat-card-sub">🟦 Cắt bỏ mọi đoạn ngập &gt; {clearance_cm:.0f} cm</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with k4:
-        # Độ sâu nước theo mô hình (src/ui/route_depth.py), không phải độ trũng mặt đường như trước (~120 cm).
-        short_cm = safe_cm = None
-        if c is not None:
-            pf = get_orchestrator().pathfinder
-            tide_used = getattr(trace.intent, "tide_level", None)
-            short_cm = path_max_water_depth_cm(pf, c.shortest_path, current_rain_enum, tide_used)
-            safe_cm = path_max_water_depth_cm(pf, c.flood_aware_path, current_rain_enum, tide_used)
-        if short_cm is None:
-            depth_value_html = "—"
-            depth_sub = "Tìm một tuyến ở trang Bản đồ để xem độ sâu nước dọc tuyến"
-            depth_color = "var(--muted-text-on-page)"
-        else:
-            depth_value_html = (
-                f'<span class="count-up-num" data-target="{short_cm:.0f}" data-decimals="0" data-prefix="~" '
-                f'data-suffix=" cm">~{short_cm:.0f} cm</span>'
-            )
-            over = short_cm > clearance_cm
-            depth_color = "var(--risk-high)" if over else ("#B45309" if short_cm >= 10 else "var(--risk-safe)")
-            safe_txt = f"tuyến an toàn ~{safe_cm:.0f} cm" if safe_cm is not None else "tuyến an toàn: —"
-            depth_sub = f"{'🟥 Vượt' if over else '🟦 Dưới'} ngưỡng xe {clearance_cm:.0f} cm • {safe_txt}"
-        st.markdown(
-            f"""
-            <div class="stat-card stagger-4">
-                <div class="stat-card-label">⚠️ Nước sâu nhất trên tuyến ngắn nhất</div>
-                <div class="stat-card-value" style="color:{depth_color};">
-                    {depth_value_html}
-                </div>
-                <div class="stat-card-sub">{html.escape(depth_sub)}</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
-
-    # Hàng 1 (Lưới 2 cột đều nhau): Biểu đồ Triều Phú An (kèm dải sai số ±0.06m) & Thang Mức độ Rủi ro
-    r1_col1, r1_col2 = st.columns(2, gap="medium")
-    with r1_col1:
-        with st.container(border=True):
-            st.markdown(
-                f"""
-                <div class="chart-card-header">
-                    <h3 class="chart-card-title">🌊 Mực nước &amp; Dự báo Thủy triều Trạm Phú An (Mô phỏng)</h3>
-                    <span class="chip">Mô phỏng • không phải số đo hiện tại</span>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            themed_plotly_chart(
-                build_flood_hub_forecast_chart(current_rain_enum),
-                width="stretch",
-                config={"displayModeBar": False},
-            )
-    with r1_col2:
-        with st.container(border=True):
-            render_flood_risk_legend_card()
-
-    # Hàng 2 (Lưới 2 cột đều nhau): Mặt cắt dọc ORS & Địa hình 3D Lòng chảo DEM (kèm nút Đặt lại góc nhìn)
-    if c is not None:
-        r2_col1, r2_col2 = st.columns(2, gap="medium")
-        with r2_col1:
-            with st.container(border=True):
-                st.markdown(
-                    """
-                    <div class="chart-card-header">
-                        <h3 class="chart-card-title">⛰️ Mặt cắt Cao độ Mặt đường (m, mốc Hòn Dấu) &amp; Ngập (cm)</h3>
-                        <span class="badge-risk-safe">OpenRouteService</span>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-                themed_plotly_chart(
-                    build_ors_elevation_chart(c, vehicle_type=current_vehicle_enum),
-                    width="stretch",
-                    config={"displayModeBar": False},
-                )
-        with r2_col2:
-            with st.container(border=True):
-                hdr_l, hdr_r = st.columns([2.2, 0.9], vertical_alignment="center")
-                with hdr_l:
-                    st.markdown(
-                        '<h3 class="chart-card-title">🏔️ Mô hình Địa hình 3D Lòng chảo (DEM 3D)</h3>',
-                        unsafe_allow_html=True,
-                    )
-                with hdr_r:
-                    if st.button("🔄 Đặt lại góc nhìn", key="btn_reset_3d_cam", width="stretch"):
-                        st.session_state["camera_reset_counter"] = st.session_state.get("camera_reset_counter", 0) + 1
-                        st.rerun()
-
-                orig_name = trace.intent.origin or st.session_state["origin_input"] or "Điểm đi"
-                dest_name = trace.intent.destination or st.session_state["dest_input"] or "Điểm đến"
-                fig3d = _build_3d_terrain_surface_figure(
-                    c,
-                    orig_name,
-                    dest_name,
-                    camera_eye={"x": 1.6, "y": 1.6, "z": 0.9},
-                )
-                themed_plotly_chart(
-                    fig3d,
-                    width="stretch",
-                    config={"displayModeBar": False},
-                    key=f"dem3d_chart_{st.session_state.get('camera_reset_counter', 0)}",
-                )
+    render_page_hydrology_and_terrain(
+        current_rain_enum=current_rain_enum,
+        current_vehicle_enum=current_vehicle_enum,
+        orchestrator=orchestrator or get_orchestrator(),
+    )
 
 
 def main() -> None:
-    st.set_page_config(
-        page_title="FloodAware — Trợ lý AI Tìm Đường Tránh Ngập 3D",
-        page_icon="🌊",
-        layout="wide",
-    )
-
+    """Khung điều phối chính của ứng dụng Streamlit FloodAware (4 tab)."""
+    st.set_page_config(page_title="FloodAware — Trợ lý AI Tìm Đường Tránh Ngập 3D", page_icon="🌊", layout="wide")
     init_theme_state()
     inject_liquid_glass_css()
     orchestrator = get_orchestrator()
@@ -1449,32 +1049,77 @@ def main() -> None:
 
     current_rain_enum = rain_options.get(st.session_state["rain_select"], ("", None))[1]
     if current_rain_enum is None:
-        current_rain_enum = st.session_state["last_trace"].intent.rain_level if st.session_state.get("last_trace") else RainLevel.MEDIUM
+        current_rain_enum = (
+            st.session_state["last_trace"].intent.rain_level
+            if st.session_state.get("last_trace")
+            else RainLevel.MEDIUM
+        )
     current_vehicle_enum = vehicle_options.get(st.session_state["vehicle_select"], ("", VehicleType.SCOOTER))[1]
 
-    # 1. Header Thương hiệu
-    render_hero_header(
-        active_rain=current_rain_enum,
-        active_page=st.session_state.get("active_page", "PAGE_MAP"),
-    )
+    render_hero_header(active_rain=current_rain_enum, active_page=st.session_state.get("active_page", "PAGE_MAP"))
 
-    # 2. Thanh điều hướng 4 trang (radio được CSS vẽ thành thanh tab; giữ st.radio vì test của nhóm khóa CSS này)
-    nav_col, theme_col = st.columns([5.2, 1.0], vertical_alignment="center")
+    # Thanh điều hướng 4 trang (radio được CSS vẽ thành thanh tab; giữ st.radio vì test của nhóm khóa CSS này)
+    nav_col, lang_col, theme_col = st.columns([4.6, 1.15, 0.95], vertical_alignment="center")
+    active_ui_lang = st.session_state.get("ui_lang", "vi")
+    if active_ui_lang != "vi":
+        warm_ui_translations(
+            [
+                *[v.split(": ", 1)[-1] for v in PAGE_LABELS.values()],
+                "Tìm đường tránh ngập",
+                "Điểm xuất phát",
+                "Điểm đến",
+                "Phương tiện",
+                "Thời tiết",
+                "Chấp nhận đi vòng tối đa (%)",
+                "Tìm đường an toàn",
+                "Tuyến mẫu & danh bạ 2.256 đường",
+                "Chỉ đường từng chặng",
+                "Mở trong Google Maps",
+                "Sao chép link",
+                "Hỏi trợ lý",
+                "Trợ lý AI Hội thoại Đa Lượt",
+                "Báo ngập Cộng đồng (Crowdsourcing)",
+                "Mức ngập bạn thấy",
+                "Nhật ký Báo cáo Cộng đồng (Timeline Mới nhất)",
+                "Tài khoản Firebase & Đồng bộ Cloud (Lab 07)",
+                "🛵 Xe ga",
+                "🏍️ Xe số",
+                "🚗 Ô tô",
+                "📡 Tự động",
+                "🌧️ Mưa lớn",
+                "🌦️ Mưa vừa",
+                "🌤️ Mưa nhỏ",
+                "☀️ Khô ráo",
+            ],
+            active_ui_lang,
+        )
     with nav_col:
         selected_page = st.radio(
             "Điều hướng trang chức năng:",
             options=PAGE_KEYS,
             index=PAGE_KEYS.index(st.session_state.get("active_page", "PAGE_MAP")),
-            format_func=lambda k: PAGE_LABELS[k],
+            format_func=lambda k: tr_icon_label(PAGE_LABELS[k], active_ui_lang),
             horizontal=True,
             label_visibility="collapsed",
             key="ui_top_page_nav",
         )
+    with lang_col:
+        lang_keys = list(SUPPORTED_LANGUAGES.keys())
+        cur_lang = st.session_state.get("ui_lang", "vi")
+        if cur_lang not in lang_keys:
+            cur_lang = "vi"
+        st.selectbox(
+            "Ngôn ngữ",
+            options=lang_keys,
+            index=lang_keys.index(cur_lang),
+            format_func=lambda k: SUPPORTED_LANGUAGES[k],
+            label_visibility="collapsed",
+            key="ui_lang",
+        )
     with theme_col:
-        render_theme_toggle()  # công tắc giao diện Sáng / Tối
+        render_theme_toggle()
     st.session_state["active_page"] = selected_page
 
-    # 3. Render Tab chuyên biệt với hiệu ứng chuyển trang mượt 250ms (.tab-view-enter)
     st.markdown('<div class="tab-view-enter">', unsafe_allow_html=True)
     if selected_page == "PAGE_MAP":
         _render_page_map(
@@ -1483,15 +1128,19 @@ def main() -> None:
             vehicle_options=vehicle_options,
             current_rain_enum=current_rain_enum,
             current_vehicle_enum=current_vehicle_enum,
+            handle_chat_submit_fn=_handle_user_chat_submit,
         )
     elif selected_page == "PAGE_AI_REPORT":
         _render_page_ai_and_crowdsourcing(
             orchestrator=orchestrator,
+            start_quick_chat_fn=_start_quick_chat,
+            handle_chat_submit_fn=_handle_user_chat_submit,
         )
     elif selected_page == "PAGE_HYDROLOGY":
         _render_page_hydrology_and_terrain(
             current_rain_enum=current_rain_enum,
             current_vehicle_enum=current_vehicle_enum,
+            orchestrator=orchestrator,
         )
     elif selected_page == "PAGE_WEATHER":
         render_weather_page()

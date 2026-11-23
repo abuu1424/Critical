@@ -909,6 +909,214 @@ div.element-container:has(.fa-header) {
     color: var(--muted-text);
 }
 
+.chat-answer {
+    display: grid;
+    gap: 6px;
+}
+
+.chat-answer-line {
+    margin: 0;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+
+.chat-answer-line.lead {
+    color: var(--heading);
+    font-weight: 700;
+}
+
+.chat-answer-line.note {
+    padding-left: 9px;
+    border-left: 2px solid var(--border-color);
+    color: var(--muted-text);
+    font-size: 12.5px;
+}
+
+.chat-answer-line.source {
+    color: var(--muted-text);
+    font-size: 12px;
+}
+
+.chat-md-heading {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--heading);
+    margin: 10px 0 4px;
+}
+
+.chat-table-wrap {
+    overflow-x: auto;
+    margin: 8px 0;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+    background: var(--surface, #FFFFFF);
+}
+
+.chat-md-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.chat-md-table th,
+.chat-md-table td {
+    padding: 8px 11px;
+    text-align: left;
+    border-bottom: 1px solid var(--border-color);
+    vertical-align: top;
+}
+
+.chat-md-table th {
+    background: var(--surface-subtle, #F1F5F9);
+    color: var(--heading);
+    font-weight: 700;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.chat-md-table td {
+    white-space: normal;
+}
+
+.chat-md-table td:first-child {
+    min-width: 125px;
+    font-weight: 600;
+}
+
+.chat-md-table td.num,
+.chat-md-table th.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.chat-md-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.chat-md-table tbody tr:hover td {
+    background: rgba(14, 165, 233, 0.05);
+}
+
+.chat-table-pill-ok {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.14);
+    color: #047857;
+    font-weight: 700;
+    font-size: 11.5px;
+}
+
+.chat-table-pill-warn {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.16);
+    color: #B45309;
+    font-weight: 700;
+    font-size: 11.5px;
+}
+
+.chat-route-details {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-color);
+}
+
+.chat-route-details summary {
+    cursor: pointer;
+    color: var(--primary);
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.chat-route-details-body {
+    display: grid;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 12px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.chat-route-details-body p,
+.chat-route-details-body h4 {
+    margin: 0;
+}
+
+.chat-detail-title {
+    color: var(--heading);
+    font-size: 14px;
+    font-weight: 650;
+}
+
+.chat-detail-metric {
+    padding: 8px 10px;
+    background: var(--surface);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+.chat-detail-heading {
+    padding-top: 4px;
+    color: var(--heading);
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.chat-detail-step {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    align-items: start;
+    gap: 9px;
+}
+
+.chat-detail-step-number {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--primary);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.chat-detail-note {
+    padding-left: 9px;
+    border-left: 2px solid var(--border-color);
+    color: var(--muted-text);
+    font-size: 12.5px;
+}
+
+.chat-detail-rain {
+    padding-top: 8px;
+    border-top: 1px solid var(--border-color);
+}
+
+.chat-detail-source,
+.chat-detail-narration > span {
+    color: var(--muted-text);
+    font-size: 12px;
+}
+
+.chat-detail-narration {
+    display: grid;
+    gap: 3px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-color);
+}
+
+.chat-route-details-body ::selection {
+    background: #BDE8DF;
+    color: #0F172A;
+}
+
 .chat-route-pill {
     margin-top: 6px;
     padding: 4px 10px;
