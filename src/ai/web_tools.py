@@ -6,16 +6,22 @@ Open-Meteo/MET Norway, 20 điểm ngập lịch sử 2022–2026, kho tri thức
 
 from __future__ import annotations
 
+import html
 import os
 import re
 import tempfile
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import requests
+
 from src.ai.fallback_rules import StaticFallbackExtractor
 from src.ai.flood_history_service import FloodHistoryRecord, FloodHistoryService
-from src.ai.guardrails import normalize_for_security
+from src.ai.guardrails import detect_prompt_injection, normalize_for_security
 from src.ai.web_knowledge import (
     get_provenance_summary,
     match_weather_ward_area,
@@ -35,6 +41,7 @@ CANONICAL_TOOL_NAMES = (
     "tool_tide_schedule",
     "tool_flood_history_media",
     "tool_route_search",
+    "tool_live_web_search",
 )
 
 TOOL_ALIASES: Dict[str, str] = {
@@ -43,6 +50,50 @@ TOOL_ALIASES: Dict[str, str] = {
     "get_tide_info": "tool_tide_schedule",
     "get_flood_history": "tool_flood_history_media",
     "get_domain_knowledge": "tool_web_knowledge_and_stats",
+    "search_web_news": "tool_live_web_search",
+}
+
+_TRUSTED_PRESS_DOMAINS = (
+    "vnexpress.net",
+    "tuoitre.vn",
+    "thanhnien.vn",
+    "dantri.com.vn",
+    "laodong.vn",
+    "nld.com.vn",
+    "sggp.org.vn",
+    "vietnamplus.vn",
+    "vov.vn",
+    "vovgiaothong.vn",
+    "thoatnuocdothi.com.vn",
+    "hochiminhcity.gov.vn",
+    "kttvnb.org.vn",
+)
+_TRUSTED_PUBLISHER_HINTS = (
+    "vnexpress", "tuổi trẻ", "tuoi tre", "thanh niên", "thanh nien",
+    "dân trí", "dan tri", "lao động", "lao dong", "người lao động",
+    "sài gòn giải phóng", "vietnamplus", "vov", "thoát nước", "đài khí tượng",
+)
+_LIVE_NEWS_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+_LIVE_NEWS_TTL_S = 1200.0
+_PLACE_DISPLAY_ALIASES: Dict[str, str] = {
+    "rmit": "ĐH RMIT",
+    "dh rmit": "ĐH RMIT",
+    "dai hoc rmit": "ĐH RMIT",
+    "cau kenh te": "Cầu Kênh Tẻ",
+    "lotte": "Lotte Mart Quận 7",
+    "lotte q7": "Lotte Mart Quận 7",
+    "lotte mart": "Lotte Mart Quận 7",
+    "lotte mart q7": "Lotte Mart Quận 7",
+    "dh tdt": "ĐH Tôn Đức Thắng",
+    "tdt": "ĐH Tôn Đức Thắng",
+    "tdtu": "ĐH Tôn Đức Thắng",
+    "ton duc thang": "ĐH Tôn Đức Thắng",
+    "crescent mall": "Crescent Mall",
+    "sc vivocity": "SC VivoCity",
+    "vivocity": "SC VivoCity",
+    "kdc trung son": "KDC Trung Sơn",
+    "kdc him lam": "KDC Him Lam",
+    "ben xe quan 8": "Bến xe Quận 8",
 }
 
 _VEHICLE_INFO: Dict[VehicleType, Tuple[str, int]] = {
@@ -227,6 +278,19 @@ def extract_in_scope_place_standalone(
     return None
 
 
+def _restore_accented_place_name(raw_span: str) -> str:
+    """Khôi phục tên địa điểm tiếng Việt có dấu từ chuỗi đã chuẩn hóa."""
+    norm = normalize_for_security(raw_span)
+    if norm in _PLACE_DISPLAY_ALIASES:
+        return _PLACE_DISPLAY_ALIASES[norm]
+    if norm in _ACCENTED_PLACE_DISPLAY:
+        return _ACCENTED_PLACE_DISPLAY[norm]
+    for candidate_key, display_val in _ACCENTED_PLACE_DISPLAY.items():
+        if len(norm) >= 4 and (norm == candidate_key or candidate_key.endswith(f" {norm}")):
+            return display_val
+    return raw_span.strip().title()
+
+
 def _extract_origin_dest_pair(
     raw_query: str,
     *,
@@ -241,7 +305,7 @@ def _extract_origin_dest_pair(
             dest_raw = m.group("dest").strip(" ,.?")
             dest = _DEST_TRAILING_STOP_RE.split(dest_raw, maxsplit=1)[0].strip(" ,.?")
             if len(orig) >= 2 and len(dest) >= 2:
-                return orig.title(), dest.title()
+                return _restore_accented_place_name(orig), _restore_accented_place_name(dest)
 
     if prior_trace is not None and getattr(prior_trace, "intent", None) is not None:
         intent = prior_trace.intent
@@ -688,7 +752,7 @@ class WebMasterToolkit:
         destination: Optional[str] = None,
         limit: int = 4,
     ) -> Dict[str, Any]:
-        """Tool 6: Truy xuất 20 điểm ngập trọng điểm 2022–2026 & tư liệu mặt cắt SVG."""
+        """Tool 6: Truy xuất điểm ngập trọng điểm 2022–2026, bài báo dẫn chứng & ảnh hiện trường."""
         stats = self.flood_service.get_summary_stats()
         hints = [h for h in (place_name, origin, destination) if h]
         if place_name:
@@ -700,13 +764,20 @@ class WebMasterToolkit:
         else:
             records = self.flood_service.query(raw_query, limit=limit)
 
-        media_items = self.flood_service.get_media_for_records(records, max_items=3)
+        road_hints = [r.road_name for r in records] or hints
+        articles = self.flood_service.query_articles(raw_query, road_names=road_hints, limit=3)
+        svg_items = self.flood_service.get_media_for_records(records, max_items=3)
+        real_photos = self.flood_service.get_real_photo_media(articles, max_items=2)
+        media_items = svg_items + real_photos
         return {
             "stats": stats,
             "queried_hints": hints,
             "records": [r.to_dict() for r in records],
+            "articles": [a.to_dict() for a in articles],
+            "real_photos": real_photos,
             "media_items": media_items,
             "_raw_records": records,
+            "_raw_articles": articles,
         }
 
     def tool_route_search(
@@ -848,3 +919,103 @@ class WebMasterToolkit:
             _add({"label": "🗺️ Mở Tab Bản đồ & Tìm đường", "action_type": "open_tab", "page": "PAGE_MAP"})
 
         return actions
+
+    def tool_live_web_search(
+        self,
+        raw_query: str,
+        *,
+        place_name: Optional[str] = None,
+        limit: int = 3,
+        force_fallback: bool = False,
+    ) -> Dict[str, Any]:
+        """Tool 9: Tự tìm kiếm bài báo ngập lụt TP.HCM mới nhất qua Google News RSS (lọc nguồn uy tín)."""
+        if force_fallback or os.getenv("LIVE_WEB_SEARCH_ENABLED", "1") == "0":
+            return {"status": "offline_skipped", "query": raw_query, "articles": []}
+
+        norm_q = normalize_for_security(raw_query)
+        focus = place_name or ""
+        if not focus:
+            for candidate in (
+                "Huỳnh Tấn Phát", "Trần Xuân Soạn", "Nguyễn Hữu Thọ", "Nguyễn Thị Thập",
+                "Nguyễn Văn Linh", "Lê Văn Lương", "Nguyễn Bình", "Đào Trí", "Phú Thuận",
+                "Bến Phú Định", "Phạm Thế Hiển", "Quốc lộ 50", "Bến Bình Đông", "Dương Bá Trạc",
+                "Quận 7", "Quận 8", "Nhà Bè",
+            ):
+                if normalize_for_security(candidate) in norm_q:
+                    focus = candidate
+                    break
+        if not focus:
+            focus = "Quận 7 Quận 8 Nhà Bè"
+
+        search_phrase = f"{focus} ngập TP HCM".strip()
+        cache_key = normalize_for_security(search_phrase)
+        now_ts = time.time()
+        cached = _LIVE_NEWS_CACHE.get(cache_key)
+        if cached and (now_ts - cached[0]) < _LIVE_NEWS_TTL_S:
+            return {"status": "cached_live", "query": search_phrase, "articles": cached[1][:limit]}
+
+        rss_url = (
+            "https://news.google.com/rss/search?"
+            + urllib.parse.urlencode({"q": search_phrase, "hl": "vi", "gl": "VN", "ceid": "VN:vi"})
+        )
+        try:
+            resp = requests.get(
+                rss_url,
+                headers={"User-Agent": "FloodAware-WebAgent/1.0"},
+                timeout=3.2,
+            )
+            resp.raise_for_status()
+            root = ET.fromstring(resp.text)
+        except Exception:
+            return {"status": "network_unavailable", "query": search_phrase, "articles": []}
+
+        live_articles: List[Dict[str, Any]] = []
+        seen_titles: set[str] = set()
+        for item in root.findall(".//item"):
+            title_raw = html.unescape((item.findtext("title") or "").strip())
+            link_raw = (item.findtext("link") or "").strip()
+            pub_date_raw = (item.findtext("pubDate") or "").strip()
+            source_el = item.find("source")
+            publisher = html.unescape((source_el.text or "").strip()) if source_el is not None else ""
+            source_url_attr = (source_el.attrib.get("url", "") if source_el is not None else "").lower()
+            desc_raw = re.sub(r"<[^>]+>", " ", html.unescape(item.findtext("description") or "")).strip()
+
+            if not title_raw or not link_raw.startswith(("https://", "http://")):
+                continue
+            if detect_prompt_injection(title_raw) or detect_prompt_injection(desc_raw):
+                continue
+
+            pub_norm = normalize_for_security(publisher)
+            trusted = any(d in source_url_attr or d in link_raw.lower() for d in _TRUSTED_PRESS_DOMAINS) or any(
+                hint in pub_norm for hint in _TRUSTED_PUBLISHER_HINTS
+            )
+            if not trusted:
+                continue
+
+            clean_title = title_raw.rsplit(" - ", 1)[0].strip() if publisher and title_raw.endswith(f" - {publisher}") else title_raw
+            title_key = normalize_for_security(clean_title)
+            if not title_key or title_key in seen_titles:
+                continue
+            seen_titles.add(title_key)
+
+            iso_date = pub_date_raw[:16] if pub_date_raw else "Mới cập nhật"
+            live_articles.append(
+                {
+                    "article_id": f"LIVE_{len(live_articles) + 1:03d}",
+                    "road_name": focus,
+                    "district": "TP.HCM (Nam Sài Gòn)",
+                    "evidence_type": "live_press",
+                    "article_title": clean_title,
+                    "publisher": publisher or "Báo chí chính thống",
+                    "published_date": iso_date,
+                    "article_url": link_raw,
+                    "article_summary": desc_raw[:240] if desc_raw else f"Tin cập nhật về tình trạng ngập tại {focus}.",
+                    "real_image_file": "",
+                    "photo_credit": "",
+                }
+            )
+            if len(live_articles) >= max(limit, 5):
+                break
+
+        _LIVE_NEWS_CACHE[cache_key] = (now_ts, live_articles)
+        return {"status": "live_ok", "query": search_phrase, "articles": live_articles[:limit]}

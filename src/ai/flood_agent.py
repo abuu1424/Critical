@@ -81,14 +81,35 @@ _QUESTION_WORDS_RE = re.compile(r"\b(?:bao nhieu|may|nao|sao|the nao|ra sao|khon
 
 _EXPLICIT_FLOOD_HISTORY_RE = re.compile(
     r"\b(?:"
-    r"diem ngap|du lieu ngap|lich su ngap|qua khu|hinh anh|anh ngap|"
+    r"diem ngap|du lieu ngap|lich su ngap|qua khu|hinh anh|anh ngap|anh thuc te|"
+    r"bai bao|bao chi|tin tuc ngap|bao cao ngap|bao cao thuy van|dan chung|"
     r"nguyen nhan ngap|nguon du lieu|danh sach ngap|thong ke ngap|ho so ngap|ron ngap|"
     r"bao nhieu diem ngap|co may diem ngap|mua hay trieu"
     r")\b"
 )
+_DEEP_RESPONSE_RE = re.compile(
+    r"\b(?:"
+    r"tai sao|vi sao|giai thich|chi tiet|cu the|phan tich|nguyen nhan|co che|"
+    r"so sanh|khac nhau|khac gi|ewma|dijkstra|gamma|bang|"
+    r"bai bao|bao chi|dan chung|hinh anh|anh thuc te|tu lieu|lich su|ho so|"
+    r"thong ke|bao nhieu diem|co may diem|cong thuc|thuat toan|nhung tab nao|co may tab"
+    r")\b"
+)
+
+
+def detect_response_depth(raw_query: str, ui_surface: str = "tab_chat") -> str:
+    """Phân loại độ sâu câu trả lời: 'concise' mặc định (hoặc ở FAB), 'detailed' khi hỏi sâu/tư liệu."""
+    if ui_surface == "map_fab":
+        return "concise"
+    norm = normalize_for_security(raw_query or "")
+    if not norm:
+        return "concise"
+    if _DEEP_RESPONSE_RE.search(norm):
+        return "detailed"
+    return "concise"
 _CURRENT_WEATHER_RE = re.compile(r"\b(?:thoi tiet|hom nay|bay gio|hien tai)\b")
 _FLOOD_HOW_RE = re.compile(
-    r"\b(?:ngap (?:nhu )?the nao|ngap ra sao|hay ngap|thuong ngap|co hay ngap|ngap sau bao nhieu|ngap do dau)\b"
+    r"\b(?:ngap (?:sau )?(?:nhu )?the nao|ngap (?:sau )?ra sao|hay ngap|thuong ngap|co hay ngap|ngap sau bao nhieu|ngap do dau)\b"
 )
 
 _EXPLAIN_TRIGGER_RE = re.compile(
@@ -219,8 +240,9 @@ def _synthesize_grounded_analysis(
     force_fallback: bool = False,
     model_choice: str = "auto",
     groq_api_key: Optional[str] = None,
+    response_depth: str = "concise",
 ) -> Optional[str]:
-    """Dùng LLM tổng hợp câu trả lời tự nhiên, mạch lạc chỉ từ JSON dữ kiện đã kiểm chứng."""
+    """Dùng LLM tổng hợp câu trả lời theo độ sâu ('concise' vs 'detailed') chỉ từ JSON dữ kiện."""
     if force_fallback or (model_choice or "").lower() == "offline":
         return None
     g_key = os.getenv("GEMINI_API_KEY")
@@ -232,17 +254,23 @@ def _synthesize_grounded_analysis(
     if (model_choice or "auto").lower() == "auto" and q_key:
         effective_choice = "openai/gpt-oss-120b"
 
+    depth_rule = (
+        "3. CHẾ ĐỘ NGẮN GỌN (mặc định): Trả lời cực kỳ súc tích trong 2–4 dòng ngắn (dưới 420 ký tự), "
+        "chốt thẳng câu trả lời (đi/tránh tuyến nào, mức mưa/triều hoặc độ ngập then chốt), không vẽ bảng Markdown dài.\n"
+        if response_depth != "detailed"
+        else "3. CHẾ ĐỘ CHI TIẾT: Khi có dữ liệu so sánh nhiều loại xe (15/25/45cm), dự báo 24h/7 ngày, EWMA, 4 Tab Web "
+        "hoặc bài báo/báo cáo (mục `verified_press_articles`/`articles`), trình bày bảng Markdown gọn hoặc gạch đầu dòng phân nhóm rõ, "
+        "nêu tóm tắt tên bài báo/đơn vị phát hành tự nhiên (dưới 1800 ký tự).\n"
+    )
     system_prompt = (
         "Bạn là FloodAware Web Master Agent — chuyên gia am hiểu toàn diện ứng dụng Web định tuyến tránh ngập "
         "tại TP.HCM (Quận 7, Quận 8, Nhà Bè). "
-        "Hãy trả lời tự nhiên, mạch lạc, sâu sắc và dễ hành động dựa DUY NHẤT vào JSON dữ kiện từ các công cụ Web. "
+        "Hãy trả lời tự nhiên, mạch lạc, đúng trọng tâm dựa DUY NHẤT vào JSON dữ kiện từ các công cụ Web. "
         "Quy tắc bắt buộc:\n"
-        "1. Chỉ sử dụng con số, tên đường, tên phường/xã, tên Tab/chức năng và nguồn có trong JSON; tuyệt đối không tự bịa số liệu.\n"
+        "1. Chỉ sử dụng con số, tên đường, tên phường/xã, tên Tab/chức năng, tiêu đề bài báo và nguồn có trong JSON; tuyệt đối không tự bịa số liệu hay đường link.\n"
         "2. Không khẳng định hay cam kết 100% không ngập; luôn coi mọi kết quả là ước lượng rủi ro mô hình.\n"
-        "3. Khi có dữ liệu so sánh nhiều loại xe (15/25/45cm), dự báo 24h/7 ngày, báo cáo cộng đồng EWMA hoặc 4 Tab Web, "
-        "hãy trình bày bảng Markdown gọn hoặc gạch đầu dòng phân nhóm rõ ràng.\n"
-        "4. Không nhắc tên biến hay trường JSON kỹ thuật tiếng Anh (như phu_an_peak_windows, cause_type, ewma_alpha); diễn đạt hoàn toàn tự nhiên bằng tiếng Việt.\n"
-        "5. Viết tiếng Việt rõ ràng, dưới 1800 ký tự."
+        f"{depth_rule}"
+        "4. Không nhắc tên biến hay trường JSON kỹ thuật tiếng Anh; diễn đạt hoàn toàn tự nhiên bằng tiếng Việt."
     )
     prompt = (
         f"CÂU HỎI NGƯỜI DÙNG: {user_query}\n\n"
@@ -307,8 +335,14 @@ class FloodAwareWebAgent:
         if parsed_clock is not None and _TIDE_OR_ROAD_RE.search(norm):
             return True
 
-        # Nếu hỏi đích danh dữ liệu/ảnh lịch sử mà không hỏi giờ/khung giờ đỉnh triều -> nhường FLOOD_HISTORY
-        if any(k in norm for k in ("hinh anh", "anh ngap", "du lieu ngap", "lich su ngap", "qua khu", "bao nhieu diem")):
+        # Nếu hỏi đích danh dữ liệu/ảnh/bài báo lịch sử mà không hỏi giờ/khung giờ đỉnh triều -> nhường FLOOD_HISTORY
+        if any(
+            k in norm
+            for k in (
+                "hinh anh", "anh ngap", "anh thuc te", "du lieu ngap", "lich su ngap",
+                "qua khu", "bao nhieu diem", "bai bao", "bao chi", "dan chung", "tin tuc ngap",
+            )
+        ):
             if parsed_clock is None and not re.search(r"\b(?:khung gio|thoi diem|dinh trieu|trieu rut)\b", norm):
                 return False
 
@@ -349,10 +383,10 @@ class FloodAwareWebAgent:
         force_fallback: bool = False,
         model_choice: str = "auto",
         groq_api_key: Optional[str] = None,
+        ui_surface: str = "tab_chat",
     ) -> Dict[str, Any]:
         """Giải thích lý do chọn tuyến tránh ngập, đánh đổi độ dài và hồ sơ điểm ngập liên quan."""
         records = self.flood_service.query(raw_query, limit=3)
-        # Nếu câu hỏi hỏi về đường cao ráo như Lê Văn Lương / Nguyễn Thị Thập đối chiếu với đường ngập như Nguyễn Hữu Thọ
         norm_q = normalize_for_security(raw_query)
         if "nguyen huu tho" in norm_q:
             nht_recs = self.flood_service.query("Nguyễn Hữu Thọ", limit=2)
@@ -362,7 +396,14 @@ class FloodAwareWebAgent:
                     records.append(r)
                     seen_ids.add(r.obs_id)
         records = records[:3]
-        media_items = self.flood_service.get_media_for_records(records, max_items=2)
+        articles = self.flood_service.query_articles(
+            raw_query, road_names=[r.road_name for r in records], limit=2
+        )
+        media_items = (
+            self.flood_service.get_media_for_records(records, max_items=2)
+            + self.flood_service.get_real_photo_media(articles, max_items=2)
+        )
+        response_depth = detect_response_depth(raw_query, ui_surface=ui_surface)
 
         facts: Dict[str, Any] = {
             "user_question": raw_query,
@@ -370,6 +411,7 @@ class FloodAwareWebAgent:
             "vehicle_clearances_cm": {"scooter": 15, "motorbike": 25, "car": 45},
             "deontic_warn_rule": "Nếu tuyến tránh ngập dài hơn tuyến ngắn nhất > 50% hoặc vẫn còn đoạn vượt gầm xe -> gắn cờ WARN (chỉ để tham khảo).",
             "matched_flood_hotspots": [r.to_dict() for r in records],
+            "verified_press_articles": [a.to_dict() for a in articles],
         }
 
         lines: List[str] = []
@@ -432,6 +474,7 @@ class FloodAwareWebAgent:
             force_fallback=force_fallback,
             model_choice=model_choice,
             groq_api_key=groq_api_key,
+            response_depth=response_depth,
         )
         final_text = llm_text if llm_text else "\n".join(lines)
 
@@ -451,7 +494,9 @@ class FloodAwareWebAgent:
         return {
             "content": final_text,
             "flood_records": [r.to_dict() for r in records],
+            "articles": [a.to_dict() for a in articles],
             "media_items": media_items,
+            "response_depth": response_depth,
             "clarification_question": clarify,
             "follow_up_prompts": followups,
             "ui_actions": ui_actions,
@@ -466,6 +511,7 @@ class FloodAwareWebAgent:
         force_fallback: bool = False,
         model_choice: str = "auto",
         groq_api_key: Optional[str] = None,
+        ui_surface: str = "tab_chat",
     ) -> Dict[str, Any]:
         """Tra cứu lịch triều Phú An theo giờ hỏi và đối chiếu dữ liệu điểm ngập triều cường."""
         from src.ui.vn_time import now_vn, tide_now
@@ -485,11 +531,17 @@ class FloodAwareWebAgent:
             )
 
         tide_row = tide_now(db_manager, when=target_dt) if db_manager is not None else None
+        response_depth = detect_response_depth(raw_query, ui_surface=ui_surface)
 
-        # Ưu tiên tìm theo đường được nhắc tên; nếu chưa nêu đường, lấy các điểm TIDE/COMPOUND tiêu biểu
         records = self.flood_service.query(raw_query, limit=4)
         tide_records = [r for r in records if r.cause_type in ("TIDE", "COMPOUND")] or records
-        media_items = self.flood_service.get_media_for_records(tide_records, max_items=2)
+        articles = self.flood_service.query_articles(
+            raw_query, road_names=[r.road_name for r in tide_records], limit=2
+        )
+        media_items = (
+            self.flood_service.get_media_for_records(tide_records, max_items=2)
+            + self.flood_service.get_real_photo_media(articles, max_items=2)
+        )
 
         facts: Dict[str, Any] = {
             "user_question": raw_query,
@@ -504,6 +556,7 @@ class FloodAwareWebAgent:
             },
             "tide_observation": tide_row,
             "matched_tide_hotspots": [r.to_dict() for r in tide_records[:3]],
+            "verified_press_articles": [a.to_dict() for a in articles],
             "vehicle_clearances_cm": {"scooter": 15, "motorbike": 25, "car": 45},
         }
 
@@ -513,44 +566,62 @@ class FloodAwareWebAgent:
             h_egm = float(tide_row.get("muc_nuoc_egm2008", round(h_hd - 0.18, 2)))
             warn_lvl = tide_row.get("canh_bao_muc", "Chưa phân cấp")
             lines.append(
-                f"🌊 **Mực triều trạm Phú An cho mốc {time_label}:** **{h_hd:.2f} m** (mốc Hòn Dấu) | "
-                f"Geoid EGM2008: **{h_egm:.2f} m** — Mức: **{warn_lvl}**."
+                f"🌊 **Mực triều Phú An lúc {time_label}:** **{h_hd:.2f} m** (mốc Hòn Dấu) | "
+                f"Geoid EGM2008: **{h_egm:.2f} m** — **{warn_lvl}**."
             )
         else:
             lines.append(
-                f"🌊 **Đối chiếu thủy triều trạm Phú An tại mốc {time_label}:** "
-                "Bảng dữ liệu triều hiện có chưa có số đo trực tiếp cho ngày/giờ này."
+                f"🌊 **Thủy triều Phú An ({time_label}):** "
+                "Chưa có số đo trực tiếp cho giờ này trong bảng lịch triều."
             )
 
-        if parsed_time is not None:
-            if in_peak_window:
+        if response_depth != "detailed":
+            if parsed_time is not None:
                 lines.append(
-                    f"• **Đánh giá khung giờ {time_label}:** Đây là **khung giờ nhạy cảm trùng nhịp triều dâng buổi sáng/chiều tại sông Sài Gòn – Kênh Tẻ** "
-                    "(thường dâng mạnh từ **16:30–19:30** và **04:30–07:00**, đặc biệt vào ngày **Rằm và Mùng 1 âm lịch**). "
-                    "Khi mực triều đạt Báo động II–III (**1.50–1.60 m**), các tuyến trũng ven kênh rạch có thể ngập **kể cả khi trời không mưa**."
+                    f"• Khung `{time_label}` **nằm trong giờ nhạy cảm triều dâng** (16:30–19:30 / 04:30–07:00); "
+                    "đoạn trũng ven kênh có thể ngập ngay cả khi không mưa."
+                    if in_peak_window
+                    else f"• Ngoài hai khung đỉnh triều phổ biến (`04:30–07:00`, `16:30–19:30`), nguy cơ ngập thuần do triều giảm mạnh."
                 )
             else:
                 lines.append(
-                    f"• **Đánh giá khung giờ {time_label}:** Ngoài hai khung đỉnh triều phổ biến (`04:30–07:00` và `16:30–19:30`), "
-                    "nguy cơ ngập thuần do triều thường giảm đáng kể; tuy nhiên vẫn cần kiểm tra mưa lớn cục bộ."
+                    "• Đỉnh triều Phú An dễ gây ngập nhất vào **04:30–07:00** và **16:30–19:30** "
+                    "(Báo động II: **1.50 m**, Báo động III: **1.60 m**)."
+                )
+            if tide_records:
+                top_r = tide_records[0]
+                lines.append(
+                    f"• **Điểm cần lưu ý:** {top_r.road_name} ({top_r.segment_desc}) — ngập lịch sử TB ~**{top_r.typical_depth_cm:.0f} cm** "
+                    f"(cực đại ~**{top_r.max_depth_cm:.0f} cm**)."
                 )
         else:
-            lines.append(
-                "• **Quy luật đỉnh triều trạm Phú An (bán nhật triều không đều):** Mỗi ngày có 2 lần triều lên và 2 lần triều rút; "
-                "khung giờ dễ gây ngập nhất là **04:30–07:00** và **16:30–19:30** vào kỳ triều cường **Rằm (15 ÂL) & Mùng 1 ÂL** (đỉnh năm tháng 9–11 âm lịch). "
-                "Ngưỡng cảnh báo: Báo động I (**1.40 m**), Báo động II (**1.50 m**), Báo động III (**1.60 m**)."
-            )
-
-        if tide_records:
-            lines.append("**Các đoạn đường liên quan chịu ảnh hưởng triều cường (2022–2026):**")
-            for rec in tide_records[:3]:
+            if parsed_time is not None:
+                if in_peak_window:
+                    lines.append(
+                        f"• **Đánh giá khung giờ {time_label}:** Đây là **khung giờ nhạy cảm trùng nhịp triều dâng buổi sáng/chiều tại sông Sài Gòn – Kênh Tẻ** "
+                        "(thường dâng mạnh từ **16:30–19:30** và **04:30–07:00**, đặc biệt vào ngày **Rằm và Mùng 1 âm lịch**). "
+                        "Khi mực triều đạt Báo động II–III (**1.50–1.60 m**), các tuyến trũng ven kênh rạch có thể ngập **kể cả khi trời không mưa**."
+                    )
+                else:
+                    lines.append(
+                        f"• **Đánh giá khung giờ {time_label}:** Ngoài hai khung đỉnh triều phổ biến (`04:30–07:00` và `16:30–19:30`), "
+                        "nguy cơ ngập thuần do triều thường giảm đáng kể; tuy nhiên vẫn cần kiểm tra mưa lớn cục bộ."
+                    )
+            else:
                 lines.append(
-                    f"• **{rec.road_name}** ({rec.district} — {rec.segment_desc}): ngập TB **~{rec.typical_depth_cm:.0f} cm** "
-                    f"(cực đại **~{rec.max_depth_cm:.0f} cm**), {rec.active_time_window}. "
-                    "(Vượt ngưỡng gầm xe tay ga 15 cm và xe số 25 cm)."
+                    "• **Quy luật đỉnh triều trạm Phú An (bán nhật triều không đều):** Mỗi ngày có 2 lần triều lên và 2 lần triều rút; "
+                    "khung giờ dễ gây ngập nhất là **04:30–07:00** và **16:30–19:30** vào kỳ triều cường **Rằm (15 ÂL) & Mùng 1 ÂL** (đỉnh năm tháng 9–11 âm lịch). "
+                    "Ngưỡng cảnh báo: Báo động I (**1.40 m**), Báo động II (**1.50 m**), Báo động III (**1.60 m**)."
                 )
-
-        lines.append("⚠️ Đây là phân tích dựa trên quy luật lịch triều & hồ sơ ngập quá khứ, không phải cam kết 100% không ngập.")
+            if tide_records:
+                lines.append("**Các đoạn đường liên quan chịu ảnh hưởng triều cường (2022–2026):**")
+                for rec in tide_records[:3]:
+                    lines.append(
+                        f"• **{rec.road_name}** ({rec.district} — {rec.segment_desc}): ngập TB **~{rec.typical_depth_cm:.0f} cm** "
+                        f"(cực đại **~{rec.max_depth_cm:.0f} cm**), {rec.active_time_window}. "
+                        "(Vượt ngưỡng gầm xe tay ga 15 cm và xe số 25 cm)."
+                    )
+            lines.append("⚠️ Đây là phân tích dựa trên quy luật lịch triều & hồ sơ ngập quá khứ, không phải cam kết 100% không ngập.")
 
         llm_text = _synthesize_grounded_analysis(
             raw_query,
@@ -558,6 +629,7 @@ class FloodAwareWebAgent:
             force_fallback=force_fallback,
             model_choice=model_choice,
             groq_api_key=groq_api_key,
+            response_depth=response_depth,
         )
         final_text = llm_text if llm_text else "\n".join(lines)
 
@@ -573,18 +645,83 @@ class FloodAwareWebAgent:
         return {
             "content": final_text,
             "flood_records": [r.to_dict() for r in tide_records[:3]],
+            "articles": [a.to_dict() for a in articles],
             "media_items": media_items,
+            "response_depth": response_depth,
             "clarification_question": clarify,
             "follow_up_prompts": followups,
             "ui_actions": ui_actions,
             "badge": "TIDE_ADVISOR • Lịch triều Phú An & Tư vấn giờ đi",
         }
 
-    def handle_flood_history_query(self, raw_query: str) -> Dict[str, Any]:
-        """Truy xuất số liệu thống kê, các điểm ngập khớp nhất và hình ảnh lịch sử quá khứ."""
+    def _merge_articles_with_live_search(
+        self,
+        raw_query: str,
+        local_articles: List[Dict[str, Any]],
+        *,
+        place_name: Optional[str] = None,
+        force_fallback: bool = False,
+        model_choice: str = "auto",
+    ) -> Tuple[List[Dict[str, Any]], bool]:
+        """Gọi tool_live_web_search khi online để bổ sung tin báo chí uy tín mới nhất."""
+        norm_q = normalize_for_security(raw_query)
+        wants_live = any(
+            k in norm_q
+            for k in (
+                "bai bao", "bao chi", "tin tuc", "tim tren mang", "moi nhat",
+                "gan day", "hom nay", "tuan nay", "dan chung", "cap nhat",
+            )
+        )
+        offline_mode = force_fallback or (model_choice or "").lower() == "offline"
+        if offline_mode or (not wants_live and len(local_articles) >= 2):
+            return local_articles, False
+
+        live_res = self.toolkit.tool_live_web_search(
+            raw_query,
+            place_name=place_name,
+            limit=3,
+            force_fallback=offline_mode,
+        )
+        live_rows = live_res.get("articles") or []
+        if not live_rows:
+            return local_articles, False
+
+        merged = list(local_articles)
+        seen_titles = {normalize_for_security(a.get("article_title", "")) for a in merged}
+        for row in live_rows:
+            t_key = normalize_for_security(row.get("article_title", ""))
+            if t_key and t_key not in seen_titles:
+                seen_titles.add(t_key)
+                merged.append(row)
+        return merged[:4], True
+
+    def handle_flood_history_query(
+        self,
+        raw_query: str,
+        *,
+        ui_surface: str = "tab_chat",
+        force_fallback: bool = False,
+        model_choice: str = "auto",
+    ) -> Dict[str, Any]:
+        """Truy xuất số liệu thống kê, bài báo dẫn chứng (kèm tìm kiếm mạng), điểm ngập và ảnh hiện trường."""
         stats = self.flood_service.get_summary_stats()
         records: List[FloodHistoryRecord] = self.flood_service.query(raw_query, limit=4)
-        media_items = self.flood_service.get_media_for_records(records, max_items=3)
+        articles = self.flood_service.query_articles(
+            raw_query, road_names=[r.road_name for r in records], limit=3
+        )
+        svg_items = self.flood_service.get_media_for_records(records, max_items=3)
+        real_photos = self.flood_service.get_real_photo_media(articles, max_items=2)
+        media_items = svg_items + real_photos
+        response_depth = detect_response_depth(raw_query, ui_surface=ui_surface)
+
+        article_dicts = [a.to_dict() for a in articles]
+        article_dicts, used_live_search = self._merge_articles_with_live_search(
+            raw_query,
+            article_dicts,
+            place_name=records[0].road_name if records else None,
+            force_fallback=force_fallback,
+            model_choice=model_choice,
+        )
 
         by_dist_text = ", ".join(f"{dist}: {cnt} điểm" for dist, cnt in stats["by_district"].items())
         periods_text = ", ".join(stats["recorded_periods"])
@@ -603,26 +740,37 @@ class FloodAwareWebAgent:
                 f"(Nguồn: {rec.source_name}, {rec.recorded_period})."
             )
 
+        if article_dicts:
+            lines.append("")
+            lines.append("**📰 Bài báo & báo cáo dẫn chứng:**")
+            for art in article_dicts[:2]:
+                lines.append(
+                    f"• **{art['article_title']}** ({art['publisher']}, {art['published_date']}) — {art['article_summary']}"
+                )
+
         if media_items:
             lines.append("")
             lines.append(
-                "🖼️ Kèm theo **tư liệu mặt cắt & hồ sơ điểm ngập lịch sử** bên dưới "
-                "(đây là ảnh tư liệu đối chiếu ngưỡng xe 15/25/45 cm trong quá khứ, không phải camera trực tiếp)."
+                "🖼️ Kèm theo **ảnh tư liệu hiện trường & mặt cắt ngưỡng xe** bên dưới "
+                "(đây là tư liệu báo chí/lịch sử để đối chiếu mức ngập 15/25/45 cm, không phải camera trực tiếp)."
             )
 
         clarify, followups = generate_proactive_followups(
             "FLOOD_HISTORY",
             flood_roads=[r.road_name for r in records],
         )
+        tools_used = ["tool_flood_history_media"] + (["tool_live_web_search"] if used_live_search else [])
         ui_actions = self.toolkit.build_ui_actions(
             raw_query,
-            tools_executed=["tool_flood_history_media"],
+            tools_executed=tools_used,
             observations={"flood_history": {"records": [r.to_dict() for r in records]}},
         )
         return {
             "content": "\n".join(lines),
             "flood_records": [r.to_dict() for r in records],
+            "articles": article_dicts,
             "media_items": media_items,
+            "response_depth": response_depth,
             "clarification_question": clarify,
             "follow_up_prompts": followups,
             "ui_actions": ui_actions,
@@ -639,6 +787,7 @@ class FloodAwareWebAgent:
         enable_llm: bool,
         model_choice: str,
         groq_api_key: Optional[str],
+        response_depth: str = "concise",
     ) -> Optional[str]:
         """Tạo phần phân tích chuyên sâu có căn cứ cho lộ trình Dijkstra vừa tính."""
         comp = getattr(trace, "computation", None)
@@ -676,11 +825,12 @@ class FloodAwareWebAgent:
 
         if enable_llm and raw_query:
             llm_summary = _synthesize_grounded_analysis(
-                f"Phân tích ngắn gọn kết quả định tuyến cho câu hỏi: {raw_query}",
+                f"Phân tích kết quả định tuyến cho câu hỏi: {raw_query}",
                 facts,
                 force_fallback=False,
                 model_choice=model_choice,
                 groq_api_key=groq_api_key,
+                response_depth=response_depth,
             )
             if llm_summary:
                 return llm_summary
@@ -714,6 +864,7 @@ class FloodAwareWebAgent:
         enable_llm: bool = False,
         model_choice: str = "auto",
         groq_api_key: Optional[str] = None,
+        ui_surface: str = "tab_chat",
     ) -> Dict[str, Any]:
         """Tạo câu hỏi hỏi lại kiểu Gemini, follow-up chips, phân tích tuyến và tư liệu cảnh báo ngập."""
         origin = None
@@ -722,8 +873,10 @@ class FloodAwareWebAgent:
         rain_level = None
         is_warning = branch_code.upper() == "WARN"
         matched_records: List[FloodHistoryRecord] = []
+        matched_articles: List[Any] = []
         media_items: List[Dict[str, str]] = []
         ai_analysis: Optional[str] = None
+        response_depth = detect_response_depth(raw_query or "", ui_surface=ui_surface)
 
         if understanding is not None:
             ctx = getattr(understanding, "context", None)
@@ -764,7 +917,13 @@ class FloodAwareWebAgent:
                 if is_warning and not matched_records:
                     matched_records = self.flood_service.query(raw_query or f"{origin or ''} {destination or ''}", limit=2)
                 if is_warning and matched_records:
-                    media_items = self.flood_service.get_media_for_records(matched_records, max_items=2)
+                    matched_articles = self.flood_service.query_articles(
+                        raw_query or "", road_names=[r.road_name for r in matched_records], limit=2
+                    )
+                    media_items = (
+                        self.flood_service.get_media_for_records(matched_records, max_items=2)
+                        + self.flood_service.get_real_photo_media(matched_articles, max_items=2)
+                    )
 
                 ai_analysis = self._build_route_analysis(
                     trace,
@@ -774,6 +933,7 @@ class FloodAwareWebAgent:
                     enable_llm=enable_llm,
                     model_choice=model_choice,
                     groq_api_key=groq_api_key,
+                    response_depth=response_depth,
                 )
 
         clarify, followups = generate_proactive_followups(
@@ -796,8 +956,10 @@ class FloodAwareWebAgent:
             "clarification_question": clarify,
             "follow_up_prompts": followups,
             "flood_records": [r.to_dict() for r in matched_records] if is_warning and matched_records else None,
+            "articles": [a.to_dict() for a in matched_articles] if is_warning and matched_articles else None,
             "media_items": media_items if is_warning and media_items else None,
             "ai_analysis": ai_analysis,
+            "response_depth": response_depth,
             "ui_actions": ui_actions,
         }
 
@@ -1027,8 +1189,11 @@ class FloodAwareWebAgent:
     def _format_offline_web_master_answer(
         raw_query: str,
         observations: Dict[str, Any],
+        *,
+        response_depth: str = "detailed",
     ) -> str:
-        """Định dạng câu trả lời giàu cấu trúc từ dữ kiện thật khi offline hoặc không có LLM key."""
+        """Định dạng câu trả lời giàu cấu trúc từ dữ kiện thật theo độ sâu ('concise' vs 'detailed')."""
+        del raw_query
         parts: List[str] = []
 
         # 0. Ngữ cảnh địa điểm đã định vị (nếu chưa có block thời tiết / so sánh xe riêng)
@@ -1109,10 +1274,20 @@ class FloodAwareWebAgent:
         if "vehicle_comparison" in observations:
             vc = observations["vehicle_comparison"]
             comps = vc.get("comparisons") or []
+            rain_vn_map = {
+                "none": "không mưa",
+                "light": "mưa nhỏ",
+                "medium": "mưa vừa",
+                "heavy": "mưa lớn",
+            }
+            rain_vn_lbl = rain_vn_map.get(
+                str(vc.get("rain_level") or "medium").lower(),
+                str(vc.get("rain_level") or "mưa vừa"),
+            )
             if comps:
                 parts.append(
                     f"**🛵🚗 So sánh 3 loại phương tiện** từ **{vc.get('origin')}** đến **{vc.get('destination')}** "
-                    f"(điều kiện mưa `{vc.get('rain_level')}`):"
+                    f"(điều kiện **{rain_vn_lbl}**):"
                 )
                 parts.append("| Phương tiện | Gầm an toàn | Ngắn nhất | Ít ngập | Đi vòng | Giảm rủi ro | Trạng thái |")
                 parts.append("|---|---:|---:|---:|---:|---:|---|")
@@ -1141,23 +1316,30 @@ class FloodAwareWebAgent:
             if wf.get("status") == "live" and wf.get("mode") == "area_forecast_24h_7d":
                 cur = wf["current"]
                 n24 = wf["next_24h_summary"]
-                parts.append(
-                    f"🌦️ **Dự báo tại {wf['area_label']}** (mở rộng từ Open-Meteo — {wf.get('area_note', '')}):"
-                )
-                parts.append(
-                    f"• **Hiện tại ({cur['time_vn']}):** {cur['label']}, nhiệt độ **{cur.get('temperature_c')}°C**, "
-                    f"độ ẩm **{cur.get('humidity_pct')}%**, cường độ mưa **{cur.get('rain_rate_mm_h')} mm/giờ** "
-                    f"(mức mô hình `{cur.get('rain_level')}`), gió **{cur.get('wind_kmh')} km/giờ**."
-                )
-                parts.append(
-                    f"• **24 giờ tới:** Tổng lượng mưa dự kiến **{n24['total_rain_mm']} mm** "
-                    f"(đỉnh theo giờ **{n24['max_hourly_rain_mm']} mm** lúc {n24.get('peak_rain_time_vn') or 'đang cập nhật'}), "
-                    f"nhiệt độ từ **{n24.get('temp_min_c')}°C đến {n24.get('temp_max_c')}°C**."
-                )
-                d7 = wf.get("next_7d_summary") or []
-                if d7:
-                    d_preview = " | ".join(f"{d['day']}: {d['label']} ({d.get('precip_sum_mm') or 0:.1f} mm)" for d in d7[:3])
-                    parts.append(f"• **Xu hướng 3–7 ngày tới:** {d_preview}.")
+                if response_depth != "detailed":
+                    parts.append(
+                        f"🌦️ **{wf['area_label']} ({cur['time_vn']}):** {cur['label']}, **{cur.get('temperature_c')}°C**, "
+                        f"mưa **{cur.get('rain_rate_mm_h')} mm/giờ** (mức `{cur.get('rain_level')}`). "
+                        f"24h tới: tổng mưa ~**{n24['total_rain_mm']} mm** (đỉnh **{n24['max_hourly_rain_mm']} mm/giờ**)."
+                    )
+                else:
+                    parts.append(
+                        f"🌦️ **Dự báo tại {wf['area_label']}** (mở rộng từ Open-Meteo — {wf.get('area_note', '')}):"
+                    )
+                    parts.append(
+                        f"• **Hiện tại ({cur['time_vn']}):** {cur['label']}, nhiệt độ **{cur.get('temperature_c')}°C**, "
+                        f"độ ẩm **{cur.get('humidity_pct')}%**, cường độ mưa **{cur.get('rain_rate_mm_h')} mm/giờ** "
+                        f"(mức mô hình `{cur.get('rain_level')}`), gió **{cur.get('wind_kmh')} km/giờ**."
+                    )
+                    parts.append(
+                        f"• **24 giờ tới:** Tổng lượng mưa dự kiến **{n24['total_rain_mm']} mm** "
+                        f"(đỉnh theo giờ **{n24['max_hourly_rain_mm']} mm** lúc {n24.get('peak_rain_time_vn') or 'đang cập nhật'}), "
+                        f"nhiệt độ từ **{n24.get('temp_min_c')}°C đến {n24.get('temp_max_c')}°C**."
+                    )
+                    d7 = wf.get("next_7d_summary") or []
+                    if d7:
+                        d_preview = " | ".join(f"{d['day']}: {d['label']} ({d.get('precip_sum_mm') or 0:.1f} mm)" for d in d7[:3])
+                        parts.append(f"• **Xu hướng 3–7 ngày tới:** {d_preview}.")
             elif wf.get("status") == "live":
                 mm = wf["mm_per_hour"]
                 place_name = wf.get("location_name", "khu vực đã chọn")
@@ -1170,11 +1352,16 @@ class FloodAwareWebAgent:
                 if wf.get("wind_kmh") is not None:
                     extra.append(f"gió {wf['wind_kmh']:.1f} km/giờ")
                 extra_str = f" ({', '.join(extra)})" if extra else ""
-                parts.append(
-                    f"🌦️ Tại **{place_name}** (tọa độ {wf['latitude']:.4f}, {wf['longitude']:.4f}): Open-Meteo ước tính **{rain_desc}** "
-                    f"lúc {wf['valid_at_vn']} giờ Việt Nam{extra_str}."
-                )
-                parts.append("• Lưu ý: Đây là ước tính mô hình tại điểm mẫu gần tuyến, không phải cảm biến ngập mặt đường.")
+                if response_depth != "detailed":
+                    parts.append(
+                        f"🌦️ **{place_name}**: Open-Meteo ước tính **{rain_desc}** lúc {wf['valid_at_vn']} giờ VN{extra_str} (ước tính mô hình gần tuyến)."
+                    )
+                else:
+                    parts.append(
+                        f"🌦️ Tại **{place_name}** (tọa độ {wf['latitude']:.4f}, {wf['longitude']:.4f}): Open-Meteo ước tính **{rain_desc}** "
+                        f"lúc {wf['valid_at_vn']} giờ Việt Nam{extra_str}."
+                    )
+                    parts.append("• Lưu ý: Đây là ước tính mô hình tại điểm mẫu gần tuyến, không phải cảm biến ngập mặt đường.")
             else:
                 target_lbl = wf.get("target_label") or wf.get("area_label") or wf.get("location_name") or "khu vực đã chọn"
                 parts.append(f"🌦️ **{target_lbl}:** {wf.get('note', 'Chưa tải được dữ liệu thời tiết.')}")
@@ -1191,7 +1378,7 @@ class FloodAwareWebAgent:
                     f"Geoid EGM2008: **{h_egm:.2f} m** — **{obs_row.get('canh_bao_muc', '')}**."
                 )
 
-        # 6. Dữ liệu ngập lịch sử
+        # 6. Dữ liệu ngập lịch sử & Bài báo dẫn chứng
         if "flood_history" in observations:
             fh = observations["flood_history"]
             if fh.get("records"):
@@ -1203,6 +1390,12 @@ class FloodAwareWebAgent:
                 )
             elif fh.get("note"):
                 parts.append(f"• **Hồ sơ ngập:** {fh['note']}")
+            if response_depth == "detailed" and fh.get("articles"):
+                top_art = fh["articles"][0]
+                parts.append(
+                    f"• **📰 Báo chí & báo cáo dẫn chứng:** *{top_art['article_title']}* "
+                    f"({top_art['publisher']}, {top_art['published_date']}) — {top_art['article_summary']}"
+                )
 
         if not parts:
             return (
@@ -1222,8 +1415,10 @@ class FloodAwareWebAgent:
         force_fallback: bool = False,
         model_choice: str = "auto",
         groq_api_key: Optional[str] = None,
+        ui_surface: str = "tab_chat",
     ) -> Dict[str, Any]:
         """Vòng lặp ReAct Web Master Agent (Plan 8 Tools -> Execute & Observe -> Synthesize -> UI Actions)."""
+        response_depth = detect_response_depth(raw_query, ui_surface=ui_surface)
         ward_area = match_weather_ward_area(raw_query)
         place_info = self.extract_in_scope_place(
             raw_query,
@@ -1297,7 +1492,15 @@ class FloodAwareWebAgent:
 
         # Tool: tool_flood_history_media
         matched_records: List[FloodHistoryRecord] = []
+        matched_articles: List[Any] = []
+        fh_res: Dict[str, Any] = {}
         attach_records_to_ui = False
+        attach_articles_to_ui = False
+        norm_raw = normalize_for_security(raw_query)
+        asks_articles_or_media = any(
+            k in norm_raw
+            for k in ("bai bao", "bao chi", "hinh anh", "anh ngap", "anh thuc te", "tu lieu", "tin tuc", "dan chung")
+        )
         if "tool_flood_history_media" in planned_tools or "get_flood_history" in planned_tools:
             observations["tools_executed"].append("tool_flood_history_media")
             fh_res = self.toolkit.tool_flood_history_media(
@@ -1306,29 +1509,49 @@ class FloodAwareWebAgent:
                 limit=3,
             )
             matched_records = fh_res.pop("_raw_records", [])
+            matched_articles = fh_res.pop("_raw_articles", [])
+            merged_art_dicts, used_live = self._merge_articles_with_live_search(
+                raw_query,
+                fh_res.get("articles") or [a.to_dict() for a in matched_articles],
+                place_name=place_info[0] if place_info is not None else (matched_records[0].road_name if matched_records else None),
+                force_fallback=force_fallback,
+                model_choice=model_choice,
+            )
+            fh_res["articles"] = merged_art_dicts
+            if used_live:
+                observations["tools_executed"].append("tool_live_web_search")
             if place_info is not None and not matched_records:
                 fh_res["note"] = (
-                    f"{place_info[0]} không nằm trong 20 rốn ngập trọng điểm 2022–2026 đã lưu; "
+                    f"{place_info[0]} không nằm trong danh mục điểm ngập trọng điểm 2022–2026 đã lưu; "
                     "vẫn cần chú ý các nút giao trũng lân cận khi mưa lớn."
                 )
             observations["flood_history"] = fh_res
             attach_records_to_ui = bool(matched_records) and (
-                place_info is not None or "ngap" in normalize_for_security(raw_query)
+                place_info is not None or "ngap" in norm_raw or asks_articles_or_media
             )
+            attach_articles_to_ui = bool(merged_art_dicts) and (attach_records_to_ui or asks_articles_or_media)
+        else:
+            merged_art_dicts = []
 
-        # Bước Synthesize: Tổng hợp tự nhiên có căn cứ qua LLM (hoặc định dạng tất định nếu offline)
+        # Bước Synthesize: Tổng hợp tự nhiên có căn cứ qua LLM (hoặc định dạng tất định theo response_depth)
         llm_answer = _synthesize_grounded_analysis(
             raw_query,
             observations,
             force_fallback=force_fallback,
             model_choice=model_choice,
             groq_api_key=groq_api_key,
+            response_depth=response_depth,
         )
-        content = llm_answer if llm_answer else self._format_offline_web_master_answer(raw_query, observations)
+        content = (
+            llm_answer
+            if llm_answer
+            else self._format_offline_web_master_answer(raw_query, observations, response_depth=response_depth)
+        )
 
         media_items = (
-            self.flood_service.get_media_for_records(matched_records, max_items=2)
-            if attach_records_to_ui and matched_records else None
+            fh_res.get("media_items")
+            if (attach_records_to_ui or asks_articles_or_media) and fh_res.get("media_items")
+            else None
         )
 
         ui_actions = self.toolkit.build_ui_actions(
@@ -1389,7 +1612,9 @@ class FloodAwareWebAgent:
         return {
             "content": content,
             "flood_records": [r.to_dict() for r in matched_records] if attach_records_to_ui and matched_records else None,
+            "articles": merged_art_dicts if attach_articles_to_ui and merged_art_dicts else None,
             "media_items": media_items,
+            "response_depth": response_depth,
             "clarification_question": clarify,
             "follow_up_prompts": followups,
             "ui_actions": ui_actions,
