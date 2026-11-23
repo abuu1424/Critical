@@ -107,7 +107,7 @@ def render_address_searchbox(
         default_use_searchterm=True,
         default_options=None,
         edit_after_submit="disabled",
-        debounce=200,
+        debounce=60,
         key=sb_key,
         reset_function=_on_clear,
         style_overrides=_style(dark),
