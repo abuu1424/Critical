@@ -69,7 +69,8 @@ from src.ui.session_actions import (
     PAGE_KEYS, PAGE_LABELS, handle_user_chat_submit, init_session_state, run_route_search_from_form, start_quick_chat,
 )
 from src.ui.theme_mode import init_theme_state, render_theme_toggle
-from src.ui.translate_service import SUPPORTED_LANGUAGES, tr_icon_label, warm_ui_translations
+from src.ui.i18n import finish_run as _finish_i18n_run, install_ui_translation
+from src.ui.translate_service import SUPPORTED_LANGUAGES
 from src.ui.weather_page import render_weather_page
 
 __all__ = [
@@ -1029,6 +1030,7 @@ def _render_page_hydrology_and_terrain(
 def main() -> None:
     """Khung điều phối chính của ứng dụng Streamlit FloodAware (4 tab)."""
     st.set_page_config(page_title="FloodAware — Trợ lý AI Tìm Đường Tránh Ngập 3D", page_icon="🌊", layout="wide")
+    install_ui_translation(st)  # dịch mọi nhãn theo ngôn ngữ đang chọn (Tiếng Việt: không đổi gì)
     init_theme_state()
     inject_liquid_glass_css()
     orchestrator = get_orchestrator()
@@ -1060,45 +1062,12 @@ def main() -> None:
 
     # Thanh điều hướng 4 trang (radio được CSS vẽ thành thanh tab; giữ st.radio vì test của nhóm khóa CSS này)
     nav_col, lang_col, theme_col = st.columns([4.6, 1.15, 0.95], vertical_alignment="center")
-    active_ui_lang = st.session_state.get("ui_lang", "vi")
-    if active_ui_lang != "vi":
-        warm_ui_translations(
-            [
-                *[v.split(": ", 1)[-1] for v in PAGE_LABELS.values()],
-                "Tìm đường tránh ngập",
-                "Điểm xuất phát",
-                "Điểm đến",
-                "Phương tiện",
-                "Thời tiết",
-                "Chấp nhận đi vòng tối đa (%)",
-                "Tìm đường an toàn",
-                f"Tuyến mẫu & danh bạ {get_autocomplete_service().street_count_label()} đường",
-                "Chỉ đường từng chặng",
-                "Mở trong Google Maps",
-                "Sao chép link",
-                "Hỏi trợ lý",
-                "Trợ lý AI Hội thoại Đa Lượt",
-                "Báo ngập Cộng đồng (Crowdsourcing)",
-                "Mức ngập bạn thấy",
-                "Nhật ký Báo cáo Cộng đồng (Timeline Mới nhất)",
-                "Tài khoản Firebase & Đồng bộ Cloud (Lab 07)",
-                "🛵 Xe ga",
-                "🏍️ Xe số",
-                "🚗 Ô tô",
-                "📡 Tự động",
-                "🌧️ Mưa lớn",
-                "🌦️ Mưa vừa",
-                "🌤️ Mưa nhỏ",
-                "☀️ Khô ráo",
-            ],
-            active_ui_lang,
-        )
     with nav_col:
         selected_page = st.radio(
             "Điều hướng trang chức năng:",
             options=PAGE_KEYS,
             index=PAGE_KEYS.index(st.session_state.get("active_page", "PAGE_MAP")),
-            format_func=lambda k: tr_icon_label(PAGE_LABELS[k], active_ui_lang),
+            format_func=lambda k: PAGE_LABELS[k],
             horizontal=True,
             label_visibility="collapsed",
             key="ui_top_page_nav",
@@ -1145,6 +1114,7 @@ def main() -> None:
     elif selected_page == "PAGE_WEATHER":
         render_weather_page()
     st.markdown("</div>", unsafe_allow_html=True)
+    _finish_i18n_run(st)
 
 
 if __name__ == "__main__":
