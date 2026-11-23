@@ -1,8 +1,3 @@
-"""
-src/ui/translate_service.py
-Dich vu dich da ngon ngu su dung `googletrans` (mien phi, ho tro dong bo & bat dong bo,
-nhan dien ngon ngu tu dong, dich hang loat va cache RAM + fallback an toan khi offline).
-"""
 
 from __future__ import annotations
 

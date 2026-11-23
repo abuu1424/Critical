@@ -1,8 +1,4 @@
-"""
-src/database/firebase_service.py
-Tich hop Firebase Authentication (Email/Password, Xac minh Email, An danh, Google OAuth2)
-va Firebase Realtime Database qua `firebase-rest-api` cho he thong Bao ngap Cong dong FloodAware.
-"""
+
 
 from __future__ import annotations
 
@@ -224,7 +220,7 @@ class FirebaseCommunityService:
             return {"ok": False, "error": self._format_error(exc)}
 
     def get_google_login_url(self) -> Dict[str, Any]:
-        """Tao duong dan dang nhap Google OAuth2 (Nang cao 1)."""
+        """Tao duong dan dang nhap Google OAuth2."""
         try:
             if not self.is_google_oauth_configured():
                 return {
@@ -247,10 +243,7 @@ class FirebaseCommunityService:
             return {"ok": False, "error": self._format_error(exc)}
 
     def sign_in_with_google_browser_flow(self, timeout_s: int = 60, open_browser: bool = True) -> Dict[str, Any]:
-        """
-        Khoi dong HTTP callback server tam thoi tai localhost:8000, mo trinh duyet Google OAuth
-        va tu dong doi callback URL thanh token Firebase (theo tutorial Nang cao 1).
-        """
+        """Khoi dong HTTP callback server tai localhost:8000, mo Google OAuth va doi callback URL thanh token Firebase."""
         url_res = self.get_google_login_url()
         if not url_res.get("ok"):
             return url_res

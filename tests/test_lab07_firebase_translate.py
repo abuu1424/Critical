@@ -152,12 +152,10 @@ def test_firebase_auth_lifecycle_google_oauth_and_realtime_db(monkeypatch: pytes
     assert svc.update_profile("tok_123", "Van Hai")["ok"] is True
     assert svc.change_password("tok_123", "newpass123")["ok"] is True
 
-    # Google OAuth URL & callback URL exchange (hoàn toàn offline, không mở socket TCP)
     assert svc.get_google_login_url()["ok"] is True
     g_res = svc.sign_in_with_google_callback_url("http://localhost:8000/callback?code=abc&state=xyz")
     assert g_res["ok"] is True and g_res["user"]["email"] == "hai@gmail.com"
 
-    # Realtime DB push & fetch
     push_res = svc.push_flood_report(
         road_name="Đường Huỳnh Tấn Phát",
         reported_status="deep",
@@ -204,7 +202,7 @@ def test_google_translate_service_async_mock_cache_and_offline(monkeypatch: pyte
     t1 = translate_service.translate_text("Ngập sâu 55cm", dest_lang="en")
     t2 = translate_service.translate_text("Ngập sâu 55cm", dest_lang="en")
     assert t1 == "[en] Ngập sâu 55cm" and t2 == t1
-    assert calls["n"] == 1  # Hit RAM cache ở lần thứ 2
+    assert calls["n"] == 1
 
     bulk = translate_service.translate_bulk(["Ngập sâu 55cm", "Đường Trần Xuân Soạn"], dest_lang="en")
     assert bulk == ["[en] Ngập sâu 55cm", "[en] Đường Trần Xuân Soạn"]
