@@ -783,6 +783,20 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 }
 
 @media (max-width: 767px) {
+    /* ô nhập điểm đi/đến: giữ nút ✕ và ⇅ cùng hàng với ô (Streamlit mặc định xếp mỗi cột một hàng) */
+    .st-key-route_inputs [data-testid="stHorizontalBlock"] {
+        flex-direction: row !important;   /* Streamlit đổi sang column ở màn hình hẹp */
+        flex-wrap: nowrap !important;
+        gap: 6px !important;
+    }
+    .st-key-route_inputs [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+        min-width: 0 !important;
+        width: auto !important;
+        flex: 0 0 44px !important;
+    }
+    .st-key-route_inputs [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child {
+        flex: 1 1 auto !important;
+    }
     .st-key-map_ai_fab { right: 14px; bottom: 150px; }  /* chú giải độ sâu xuống 3 dòng trên điện thoại */
     .st-key-map_ai_fab button[data-testid="stPopoverButton"] { min-height: 44px !important; }
     .st-key-ui_top_page_nav label[data-testid="stRadioOption"] { padding: 0 12px !important; }
@@ -882,3 +896,23 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 .st-key-route_inputs [data-testid="stWidgetLabel"] { margin-bottom: 2px !important; min-height: 0 !important; }
 [data-testid="stSlider"] { padding-bottom: 0 !important; margin-bottom: -6px; }
 .empty-state-box { padding: 10px 12px !important; margin-top: 0 !important; }
+
+/* ===== Khung "Số liệu ngập này từ đâu?" dưới thẻ kết quả ===== */
+.flood-explainer { font-size: 13px; line-height: 1.5; color: #334155; }
+.flood-explainer .fx-title { font-weight: 700; color: #0F172A; margin: 8px 0 4px; font-size: 13px; }
+.flood-explainer .fx-title:first-child { margin-top: 0; }
+.flood-explainer .fx-row { display: grid; grid-template-columns: 112px 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px dashed #E2E8F0; }
+.flood-explainer .fx-row:last-of-type { border-bottom: 0; }
+.flood-explainer .fx-key { font-weight: 700; color: #0F766E; }
+.flood-explainer .fx-formula { background: #F1F5F9; border-radius: 8px; padding: 6px 10px; color: #0F172A; }
+.flood-explainer .fx-sources { margin: 6px 0 4px 18px; padding: 0; }
+.flood-explainer .fx-sources li { margin: 2px 0; }
+.flood-explainer .fx-counts { color: #475569; font-size: 12px; margin-top: 4px; }
+.flood-explainer .fx-limit { margin-top: 6px; font-size: 12px; color: #92400E; background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 8px; padding: 6px 10px; }
+.flood-explainer .fx-warn { margin-bottom: 8px; font-size: 12px; color: #B91C1C; background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; padding: 6px 10px; }
+.flood-explainer .fx-sources li, .flood-explainer .fx-sources li p { font-size: 13px !important; line-height: 1.45; }
+[data-testid="stMarkdownContainer"] .flood-explainer ul.fx-sources li { font-size: 13px !important; line-height: 1.45 !important; margin: 2px 0 !important; }
+
+/* Nhãn ô Điểm đi / Điểm đến khi dùng ô gợi ý (searchbox vẽ trong iframe nên nhãn đặt bên ngoài) */
+.route-field-label { font-size: 14px; font-weight: 500; color: var(--v2-text, #0F172A); margin: 0 0 4px 2px; line-height: 1.3; }
+.st-key-route_inputs iframe[title="streamlit_searchbox.searchbox"] { width: 100%; }
