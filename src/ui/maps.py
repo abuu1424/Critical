@@ -83,6 +83,29 @@ def _point_at_fraction(
     return coords[-1]
 
 
+
+def _routes_identical(computation) -> bool:
+    """Tuyến ngắn nhất trùng tuyến an toàn (cùng chuỗi nút hoặc chênh dưới 1 m)."""
+    try:
+        sp, fp = computation.shortest_path, computation.flood_aware_path
+        return list(getattr(sp, "node_ids", None) or [None]) == list(getattr(fp, "node_ids", None) or []) or abs(sp.total_length_m - fp.total_length_m) < 1.0
+    except Exception:
+        return False
+
+
+def _short_route_label(computation) -> str:
+    """Nhãn tuyến ngắn nhất: độ trũng mặt đường (không phải độ sâu nước), chỉ ghi "Nguy hiểm" khi thật sự trũng."""
+    sink_cm = computation.shortest_path.max_sink_depth_m * 100.0
+    tag = " • Nguy hiểm" if sink_cm >= 30.0 else (" • Cần chú ý" if sink_cm >= 10.0 else "")
+    return f"Trũng sâu nhất ~{sink_cm:.0f}cm (ước tính){tag}"
+
+
+def _safe_route_label(computation) -> str:
+    if _routes_identical(computation):
+        return "Trùng tuyến ngắn nhất • Không cần đi vòng"
+    return f"Giảm {computation.risk_reduction_percent:.0f}% rủi ro • An toàn"
+
+
 def profile_positions(path) -> List[Tuple[float, float, object]]:
     """
     Gắn mỗi điểm mặt cắt độ cao với vị trí thật trên tuyến: [(lat, lon, ElevationPoint), ...].
@@ -196,7 +219,7 @@ def render_2d_route_map(
                 dash_array="8, 8",
                 tooltip=(
                     f"🔴 Tuyến ngắn nhất ({computation.shortest_path.total_length_m:.0f}m - "
-                    f"Ngập sâu ~{computation.shortest_path.max_sink_depth_m*100:.0f}cm)"
+                    f"{_short_route_label(computation)})"
                 ),
             ).add_to(m)
 
@@ -206,7 +229,10 @@ def render_2d_route_map(
                 color="#10B981",
                 weight=9 if selected_route == "both" else 10,
                 opacity=0.98,
-                tooltip=f"🟢 Tuyến an toàn ({computation.flood_aware_path.total_length_m:.0f}m - Khuyến nghị ★)",
+                tooltip=(
+                    f"🟢 Tuyến an toàn ({computation.flood_aware_path.total_length_m:.0f}m - Khuyến nghị ★) • "
+                    f"{_safe_route_label(computation)}"
+                ),
             ).add_to(m)
 
     folium.Marker(
@@ -426,7 +452,7 @@ def render_3d_map(
                 data=[
                     {
                         "name": f"🔴 Tuyến ngắn nhất ({computation.shortest_path.total_length_m:.0f}m)",
-                        "label": f"Ngập sâu ~{computation.shortest_path.max_sink_depth_m*100:.0f}cm • Nguy hiểm",
+                        "label": _short_route_label(computation),
                         "path": short_path_lonlat,
                         "color": [220, 38, 38, 235],
                     }
@@ -447,7 +473,7 @@ def render_3d_map(
                 data=[
                     {
                         "name": f"🟢 Tuyến an toàn ({computation.flood_aware_path.total_length_m:.0f}m - Khuyến nghị ★)",
-                        "label": f"Giảm {computation.risk_reduction_percent:.0f}% rủi ro • An toàn",
+                        "label": _safe_route_label(computation),
                         "path": safe_path_lonlat,
                         "color": [16, 185, 129, 255],
                     }

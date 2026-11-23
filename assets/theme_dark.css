@@ -397,8 +397,13 @@ div[data-baseweb="tooltip"] > div {
     border: 1px solid rgba(45, 212, 191, 0.45) !important;
 }
 
-.stApp button[kind="primary"]:hover {
+.stApp button[kind="primary"]:hover,
+.stApp button[kind="primary"]:hover:not(:disabled),
+.stApp button[kind="primary"]:focus:not(:disabled),
+.stApp button[kind="primary"]:active:not(:disabled) {
+    /* ui_v2.css dùng --v2-primary-hover (teal-300) cho hover: chữ trắng trên nền đó gần như không đọc được */
     background: #14857B !important;
+    color: #FFFFFF !important;
 }
 
 .stApp button[kind="secondary"],
