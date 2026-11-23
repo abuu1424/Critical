@@ -52,16 +52,16 @@ def test_user_feedback_sqlite_insertion_and_consensus():
         )
 
         # Báo cáo lần 1 & 2: chưa đủ ngưỡng đồng thuận (consensus_threshold = 3)
-        r1 = db.insert_user_feedback("Huỳnh Tấn Phát", "deep", water_depth_cm=45.0)
+        r1 = db.insert_user_feedback("1001_0_0", "deep", water_depth_cm=45.0, routing_eligible=True)
         assert r1["consensus_reached"] is False
         assert r1["recent_matching_reports"] == 1
 
-        r2 = db.insert_user_feedback("Huỳnh Tấn Phát", "deep", water_depth_cm=50.0)
+        r2 = db.insert_user_feedback("1001_0_0", "deep", water_depth_cm=50.0, routing_eligible=True)
         assert r2["consensus_reached"] is False
         assert r2["recent_matching_reports"] == 2
 
         # Báo cáo lần 3: đạt ngưỡng đồng thuận >= 3 -> tự động nâng risk_score trong routing_edges
-        r3 = db.insert_user_feedback("Huỳnh Tấn Phát", "deep", water_depth_cm=55.0)
+        r3 = db.insert_user_feedback("1001_0_0", "deep", water_depth_cm=55.0, routing_eligible=True)
         assert r3["consensus_reached"] is True
         assert r3["recent_matching_reports"] == 3
         assert r3["updated_routing_edges"] >= 1
@@ -118,8 +118,8 @@ def test_benchmark_runner_100_queries_sla():
         assert os.path.exists(out_json)
 
 
-def test_single_report_does_not_change_in_memory_graph_until_consensus():
-    """Một báo cáo lẻ không được làm đổi đồ thị RAM; đủ 3 báo cáo trùng khớp mới cập nhật."""
+def test_name_only_reports_never_change_in_memory_graph():
+    """Ba báo cáo chỉ có tên đường vẫn không được tô cả tuyến trong đồ thị RAM."""
     with tempfile.TemporaryDirectory() as tmpdir:
         orch = FloodPipelineOrchestrator(db_path=os.path.join(tmpdir, "gate.db"))
 
@@ -129,8 +129,8 @@ def test_single_report_does_not_change_in_memory_graph_until_consensus():
         assert r2["consensus_reached"] is False and r2["in_memory_edges_updated"] == 0
 
         r3 = orch.record_community_feedback("Nguyễn Thị Thập", "deep", 50.0)
-        assert r3["consensus_reached"] is True
-        assert r3["in_memory_edges_updated"] > 0
+        assert r3["consensus_reached"] is False
+        assert r3["in_memory_edges_updated"] == 0
 
 
 def test_alpha_sensitivity_is_deterministic_math():

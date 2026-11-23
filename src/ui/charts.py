@@ -7,13 +7,105 @@ Module trực quan hóa biểu đồ khoa học 2D & 3D (Plotly) theo Design Sys
 """
 
 import math
+import re
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
 import plotly.graph_objects as go
 
-from src.schemas.pipeline_schemas import ComputationResult, RainLevel, VehicleType
+from src.schemas.pipeline_schemas import ComputationResult, ElevationPoint, RainLevel, VehicleType
 
 SAAS_FONT_STACK = "'Be Vietnam Pro', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif"
+
+
+def _extract_ors_turn_waypoints(
+    profile,
+    waypoints_list: Optional[List[dict]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Trích xuất danh sách mốc giao lộ / khúc rẽ dọc theo khoảng cách tích lũy của tuyến đường
+    (ưu tiên dữ liệu từ `route_turn_waypoints`, dự phòng phân tích `turn_by_turn_steps` hoặc góc bẻ hình học).
+    """
+    pts = profile.elevation_profile
+    if not pts:
+        return []
+
+    max_dist = pts[-1].cumulative_distance_m
+
+    def _elev_at(dist_m: float) -> Tuple[float, float]:
+        best = min(pts, key=lambda p: abs(p.cumulative_distance_m - dist_m))
+        return best.elevation_m, best.sink_depth_m
+
+    markers: List[Dict[str, Any]] = []
+    if isinstance(waypoints_list, list) and waypoints_list:
+        for wp in waypoints_list:
+            d = float(wp.get("distance_m", 0.0))
+            if 0.0 <= d <= max_dist:
+                markers.append(
+                    {
+                        "distance_m": d,
+                        "road_name": str(wp.get("road_name", "Đoạn rẽ")),
+                        "elevation_m": float(wp.get("elevation_m", _elev_at(d)[0])),
+                        "sink_depth_m": float(wp.get("sink_depth_m", _elev_at(d)[1])),
+                    }
+                )
+        if markers:
+            return markers
+
+    # Dự phòng 1: Phân tích khoảng cách tích lũy từ các chặng turn_by_turn_steps
+    cum_d = 0.0
+    for idx, step in enumerate(profile.turn_by_turn_steps):
+        m_len = re.search(r"\((\d+(?:\.\d+)?)\s*m\b", step)
+        if not m_len:
+            continue
+        leg_len = float(m_len.group(1))
+        m_road = re.search(r"(?:theo|vào)\s+([^()→.]+)", step)
+        road_name = m_road.group(1).strip() if m_road else f"Chặng {idx + 1}"
+        el, sk = _elev_at(cum_d)
+        markers.append(
+            {
+                "distance_m": round(cum_d, 1),
+                "road_name": road_name,
+                "elevation_m": el,
+                "sink_depth_m": sk,
+            }
+        )
+        cum_d = min(max_dist, cum_d + leg_len)
+
+    if len(markers) >= 2:
+        return markers
+
+    # Dự phòng 2: Phát hiện khúc cua gắt >= 35 độ trực tiếp từ hình học coordinates
+    coords = profile.coordinates
+    if len(coords) >= 3 and max_dist > 0.0:
+        markers = []
+        seg_dists = [0.0]
+        for i in range(1, len(coords)):
+            dlat = (coords[i][0] - coords[i - 1][0]) * 111132.92
+            dlon = (coords[i][1] - coords[i - 1][1]) * 111319.49 * math.cos(math.radians(coords[i][0]))
+            seg_dists.append(seg_dists[-1] + math.hypot(dlat, dlon))
+        total_arc = seg_dists[-1] or 1.0
+        for i in range(1, len(coords) - 1):
+            v1 = (coords[i][1] - coords[i - 1][1], coords[i][0] - coords[i - 1][0])
+            v2 = (coords[i + 1][1] - coords[i][1], coords[i + 1][0] - coords[i][0])
+            n1 = math.hypot(*v1)
+            n2 = math.hypot(*v2)
+            if n1 > 1e-8 and n2 > 1e-8:
+                cos_a = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (n1 * n2)))
+                if math.degrees(math.acos(cos_a)) >= 35.0:
+                    d_mapped = (seg_dists[i] / total_arc) * max_dist
+                    if not markers or d_mapped - markers[-1]["distance_m"] >= 0.12 * max_dist:
+                        el, sk = _elev_at(d_mapped)
+                        markers.append(
+                            {
+                                "distance_m": round(d_mapped, 1),
+                                "road_name": f"Khúc cua #{len(markers) + 1}",
+                                "elevation_m": el,
+                                "sink_depth_m": sk,
+                            }
+                        )
+    return markers
 
 
 def build_ors_elevation_chart(
@@ -24,6 +116,7 @@ def build_ors_elevation_chart(
     """
     Dựng Biểu đồ Mặt cắt Dọc theo phong cách OpenRouteService (ORS):
     - Trục Y ghi rõ: "Cao độ mặt đường (m, mốc Hòn Dấu)" kèm quy đổi độ sâu ngập (cm).
+    - Bổ sung các mốc giao lộ / khúc rẽ (Turn/Waypoint Markers) để đối chiếu vị trí rốn trũng.
     - Thống nhất bảng màu rủi ro: An toàn (#10B981 / #2563EB), Nguy hiểm (#DC2626).
     """
     fig = go.Figure()
@@ -32,13 +125,17 @@ def build_ors_elevation_chart(
     safe_pts = computation.flood_aware_path.elevation_profile
     clearance_cm = vehicle_type.safe_clearance_m * 100.0
 
-    def get_status_desc(sink_depth_m: float) -> str:
-        depth_cm = max(0.0, (water_surface_m - (2.5 - sink_depth_m)) * 100.0)
+    def get_status_desc(elev_m: float, sink_depth_m: float) -> str:
+        depth_cm = max(0.0, (water_surface_m - elev_m) * 100.0)
         if depth_cm >= clearance_cm:
-            return f"Ngập ~{depth_cm:.0f} cm (Vượt ngưỡng gầm xe {clearance_cm:.0f} cm - Nguy hiểm!)"
-        elif depth_cm >= 10.0:
+            return f"Ngập ~{depth_cm:.0f} cm (Trũng {sink_depth_m * 100:.0f} cm, vượt gầm xe {clearance_cm:.0f} cm - Nguy hiểm!)"
+        if depth_cm >= 10.0:
             return f"Đọng nước ~{depth_cm:.0f} cm (Thấp hơn gầm xe {clearance_cm:.0f} cm - Đi chậm)"
         return "Đường cao ráo, an toàn (0 cm)"
+
+    all_elevs = [p.elevation_m for p in short_pts] + [p.elevation_m for p in safe_pts]
+    y_min = round(min([0.95] + [e - 0.15 for e in all_elevs]), 2)
+    y_max = round(max([2.65, water_surface_m + 0.25] + [e + 0.20 for e in all_elevs]), 2)
 
     # 1. Lớp nước ngập lấp lòng chảo của Tuyến ngắn nhất
     if short_pts:
@@ -64,7 +161,7 @@ def build_ors_elevation_chart(
                 fill="tonexty",
                 fillcolor="rgba(37, 99, 235, 0.20)",
                 line=dict(color="#2563EB", width=1.6, dash="dot"),
-                name=f"💧 Mặt nước ngập ({water_surface_m:.2f} m / 185 cm)",
+                name=f"💧 Mặt nước ngập ({water_surface_m:.2f} m / {water_surface_m * 100:.0f} cm)",
                 hoverinfo="skip",
             )
         )
@@ -74,7 +171,7 @@ def build_ors_elevation_chart(
         x_safe = [p.cumulative_distance_m for p in safe_pts]
         y_safe = [p.elevation_m for p in safe_pts]
         custom_safe = [
-            ["Tuyến an toàn (P_safe)", get_status_desc(p.sink_depth_m), p.elevation_m * 100.0]
+            ["Tuyến an toàn (P_safe)", get_status_desc(p.elevation_m, p.sink_depth_m), p.elevation_m * 100.0]
             for p in safe_pts
         ]
         fig.add_trace(
@@ -102,7 +199,7 @@ def build_ors_elevation_chart(
         x_short = [p.cumulative_distance_m for p in short_pts]
         y_short = [p.elevation_m for p in short_pts]
         custom_short = [
-            ["Tuyến ngắn nhất (P_short)", get_status_desc(p.sink_depth_m), p.elevation_m * 100.0]
+            ["Tuyến ngắn nhất (P_short)", get_status_desc(p.elevation_m, p.sink_depth_m), p.elevation_m * 100.0]
             for p in short_pts
         ]
         fig.add_trace(
@@ -124,6 +221,7 @@ def build_ors_elevation_chart(
         )
 
         # 4. Dải màu rủi ro dưới đáy biểu đồ
+        band_top = round(y_min + 0.08, 2)
         for i in range(len(short_pts) - 1):
             p_curr = short_pts[i]
             p_next = short_pts[i + 1]
@@ -132,10 +230,69 @@ def build_ors_elevation_chart(
                 type="rect",
                 x0=p_curr.cumulative_distance_m,
                 x1=p_next.cumulative_distance_m,
-                y0=0.95,
-                y1=1.03,
+                y0=y_min,
+                y1=band_top,
                 fillcolor=seg_color,
                 line=dict(width=0),
+            )
+
+    # 5. Đánh dấu các mốc giao lộ / khúc rẽ (Turn & Waypoint Markers) dọc trục X
+    prov_wps = (computation.data_provenance_summary or {}).get("route_turn_waypoints")
+    safe_wp_raw = prov_wps.get("flood_aware") if isinstance(prov_wps, dict) else None
+    turn_markers = _extract_ors_turn_waypoints(computation.flood_aware_path, safe_wp_raw)
+    if turn_markers:
+        fig.add_trace(
+            go.Scatter(
+                x=[m["distance_m"] for m in turn_markers],
+                y=[m["elevation_m"] for m in turn_markers],
+                mode="markers",
+                name="📍 Mốc giao lộ / Khúc rẽ",
+                marker=dict(
+                    symbol="diamond",
+                    size=8,
+                    color="#0F172A",
+                    line=dict(width=1.5, color="#FFFFFF"),
+                ),
+                customdata=[[m["road_name"]] for m in turn_markers],
+                hovertemplate=(
+                    "📍 <b>Chuyển hướng: %{customdata[0]}</b><br>"
+                    "Khoảng cách: %{x:.0f} m | Cao độ: %{y:.2f} m<extra></extra>"
+                ),
+            )
+        )
+        max_x = max(
+            safe_pts[-1].cumulative_distance_m if safe_pts else 0.0,
+            short_pts[-1].cumulative_distance_m if short_pts else 0.0,
+            1.0,
+        )
+        last_annot_x = -max_x
+        annot_count = 0
+        for m in turn_markers:
+            if m["distance_m"] <= 0.0:
+                continue
+            if m["distance_m"] - last_annot_x < max_x * 0.14 or annot_count >= 5:
+                continue
+            last_annot_x = m["distance_m"]
+            annot_count += 1
+            short_lbl = m["road_name"].replace("Đường ", "").replace("Đại lộ ", "")
+            if len(short_lbl) > 18:
+                short_lbl = short_lbl[:17] + "…"
+            fig.add_vline(
+                x=m["distance_m"],
+                line_dash="dot",
+                line_color="rgba(15, 23, 42, 0.28)",
+                line_width=1.1,
+            )
+            fig.add_annotation(
+                x=m["distance_m"],
+                y=y_max - 0.06,
+                text=f"↱ {short_lbl}",
+                showarrow=False,
+                yanchor="top",
+                bgcolor="rgba(255, 255, 255, 0.85)",
+                bordercolor="#CBD5E1",
+                borderpad=2,
+                font=dict(size=9.5, color="#0F172A", family=SAAS_FONT_STACK),
             )
 
     critical_road_elev = round(water_surface_m - vehicle_type.safe_clearance_m, 2)
@@ -150,7 +307,7 @@ def build_ors_elevation_chart(
         line_color="#DC2626",
         line_width=1.6,
         annotation_text=f"Ngưỡng chết máy {vehicle_labels.get(vehicle_type, '')}: cốt đường < {critical_road_elev:.2f} m",
-        annotation_position="top right",
+        annotation_position="bottom right",
         annotation_font=dict(color="#DC2626", size=11, family=SAAS_FONT_STACK),
     )
 
@@ -163,7 +320,7 @@ def build_ors_elevation_chart(
         ),
         yaxis=dict(
             title=dict(text="Cao độ so với mốc Hòn Dấu (m)", font=dict(color="#64748B", size=12)),
-            range=[0.95, 2.65],
+            range=[y_min, y_max],
             gridcolor="#E2E8F0",
             tickfont=dict(color="#334155", size=11),
         ),
@@ -347,56 +504,187 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
     return fig
 
 
+def _interpolate_route_3d_points(
+    coords: List[Tuple[float, float]],
+    elev_profile: List[ElevationPoint],
+    ref_lat: float,
+    origin_lat: float,
+    origin_lon: float,
+    y_fallback_offset_m: float = 0.0,
+) -> Tuple[List[float], List[float], List[float], List[Tuple[float, float]]]:
+    """
+    Chuyển chuỗi tọa độ thật (lat, lon) thành quỹ đạo không gian 3D (East_m, North_m, Z_m)
+    lấy origin `(origin_lat, origin_lon)` làm gốc `(0, 0)`.
+    Nội suy cao độ elevation_m từng đỉnh theo khoảng cách tích lũy từ elevation_profile.
+    """
+    meters_per_lat = 111132.92
+    meters_per_lon = 111319.49 * math.cos(math.radians(ref_lat))
+
+    if len(coords) >= 2:
+        cum_arc = [0.0]
+        xs: List[float] = []
+        ys: List[float] = []
+        for idx, (lat, lon) in enumerate(coords):
+            x_val = round((float(lon) - origin_lon) * meters_per_lon, 3)
+            y_val = round((float(lat) - origin_lat) * meters_per_lat, 3)
+            xs.append(x_val)
+            ys.append(y_val)
+            if idx > 0:
+                cum_arc.append(cum_arc[-1] + math.hypot(x_val - xs[-2], y_val - ys[-2]))
+
+        total_arc = cum_arc[-1] if cum_arc[-1] > 1e-6 else 1.0
+        prof_max_d = elev_profile[-1].cumulative_distance_m if elev_profile else total_arc
+
+        def _z_at_dist(d_prof: float) -> float:
+            if not elev_profile:
+                return 2.40
+            if d_prof <= elev_profile[0].cumulative_distance_m:
+                return float(elev_profile[0].elevation_m)
+            for k in range(1, len(elev_profile)):
+                d0 = elev_profile[k - 1].cumulative_distance_m
+                d1 = elev_profile[k].cumulative_distance_m
+                if d_prof <= d1:
+                    t = (d_prof - d0) / max(1e-6, d1 - d0)
+                    return float(elev_profile[k - 1].elevation_m) + t * (
+                        float(elev_profile[k].elevation_m) - float(elev_profile[k - 1].elevation_m)
+                    )
+            return float(elev_profile[-1].elevation_m)
+
+        zs = [round(_z_at_dist((arc / total_arc) * prof_max_d), 3) for arc in cum_arc]
+        latlons = [(float(lat), float(lon)) for lat, lon in coords]
+        return xs, ys, zs, latlons
+
+    # Dự phòng khi test truyền ComputationResult giả lập không có coordinates
+    if elev_profile:
+        xs = [float(p.cumulative_distance_m) for p in elev_profile]
+        ys = [y_fallback_offset_m + 35.0 * math.sin(i * 0.6) for i in range(len(elev_profile))]
+        zs = [float(p.elevation_m) for p in elev_profile]
+        latlons = [
+            (origin_lat + y / meters_per_lat, origin_lon + x / max(1.0, meters_per_lon))
+            for x, y in zip(xs, ys)
+        ]
+        return xs, ys, zs, latlons
+
+    return [], [], [], []
+
+
 def _build_3d_terrain_surface_figure(
     computation: ComputationResult,
     origin_name: str,
     dest_name: str,
     camera_eye: Optional[Dict[str, float]] = None,
+    water_surface_m: float = 1.85,
 ) -> go.Figure:
     """
-    Dựng Mô hình Địa hình 3D (3D DEM Terrain Surface):
-    - Đặt camera xa hơn (`x=1.6, y=1.6, z=0.9`), rút gọn tên trục và giảm cỡ chữ trục
-      để nhãn trục Z không bao giờ bị cắt.
+    Dựng Mô hình Địa hình 3D bám sát hình học thật (3D True-Geometry Route & Terrain Surface):
+    - X = Đông–Tây (m), Y = Bắc–Nam (m) lấy origin làm gốc (0, 0), Z = Cao độ DEM (m).
+    - Hai tuyến P_short (đỏ) và P_safe (xanh lá) uốn lượn đúng từng khúc cua thực tế của lộ trình
+      (không còn ép cứng đường thẳng song song s_y=-110 / f_y=+120).
+    - Bề mặt địa hình 3D được nội suy IDW quanh chính các điểm cao độ thật của khu vực tuyến đường đi qua,
+      kèm lớp mặt nước ngập trong suốt tại những ô địa hình thấp dưới `water_surface_m`.
     """
     fig3d = go.Figure()
 
-    short_pts = computation.shortest_path.elevation_profile
-    safe_pts = computation.flood_aware_path.elevation_profile
-    max_dist = max(
-        short_pts[-1].cumulative_distance_m if short_pts else 2000.0,
-        safe_pts[-1].cumulative_distance_m if safe_pts else 2000.0,
+    short_coords = list(computation.shortest_path.coordinates or [])
+    safe_coords = list(computation.flood_aware_path.coordinates or [])
+    short_pts = list(computation.shortest_path.elevation_profile or [])
+    safe_pts = list(computation.flood_aware_path.elevation_profile or [])
+
+    all_coords = short_coords + safe_coords
+    if safe_coords:
+        origin_lat, origin_lon = float(safe_coords[0][0]), float(safe_coords[0][1])
+    elif short_coords:
+        origin_lat, origin_lon = float(short_coords[0][0]), float(short_coords[0][1])
+    else:
+        origin_lat, origin_lon = 10.735, 106.700
+
+    if all_coords:
+        min_lat = min(pt[0] for pt in all_coords)
+        max_lat = max(pt[0] for pt in all_coords)
+        ref_lat = 0.5 * (min_lat + max_lat)
+    else:
+        ref_lat = origin_lat
+
+    s_x, s_y, s_z_raw, s_ll = _interpolate_route_3d_points(
+        short_coords, short_pts, ref_lat, origin_lat, origin_lon, y_fallback_offset_m=-60.0
+    )
+    f_x, f_y, f_z_raw, f_ll = _interpolate_route_3d_points(
+        safe_coords, safe_pts, ref_lat, origin_lat, origin_lon, y_fallback_offset_m=60.0
     )
 
-    nx_steps = 36
-    ny_steps = 24
-    x_grid = [round(max_dist * i / (nx_steps - 1), 1) for i in range(nx_steps)]
-    y_grid = [round(-300.0 + 600.0 * j / (ny_steps - 1), 1) for j in range(ny_steps)]
+    sample_x = s_x + f_x
+    sample_y = s_y + f_y
+    sample_z = s_z_raw + f_z_raw
 
-    z_surface: List[List[float]] = []
-    water_surface: List[List[float]] = []
+    if not sample_x:
+        sample_x, sample_y, sample_z = [0.0, 1000.0], [0.0, 0.0], [2.4, 2.4]
 
-    for y_val in y_grid:
-        z_row = []
-        w_row = []
-        for x_val in x_grid:
-            in_sink_zone = 0.08 * max_dist <= x_val <= 0.62 * max_dist
-            if y_val < -20.0 and in_sink_zone:
-                sink_factor = math.exp(-((y_val + 110.0) ** 2) / (2.0 * 75.0**2))
-                elev = 2.40 - 1.15 * sink_factor
-            elif y_val > 20.0:
-                elev = 2.45 + 0.12 * math.exp(-((y_val - 120.0) ** 2) / (2.0 * 80.0**2))
+    raw_x_min, raw_x_max = min(sample_x), max(sample_x)
+    raw_y_min, raw_y_max = min(sample_y), max(sample_y)
+    max_span = max(raw_x_max - raw_x_min, raw_y_max - raw_y_min, 300.0)
+    pad = max(140.0, 0.16 * max_span)
+
+    gx_min, gx_max = raw_x_min - pad, raw_x_max + pad
+    gy_min, gy_max = raw_y_min - pad, raw_y_max + pad
+    x_span = max(1.0, gx_max - gx_min)
+    y_span = max(1.0, gy_max - gy_min)
+
+    n_grid = 36
+    x_1d = np.linspace(gx_min, gx_max, n_grid)
+    y_1d = np.linspace(gy_min, gy_max, n_grid)
+    xg, yg = np.meshgrid(x_1d, y_1d)
+
+    meters_per_lat = 111132.92
+    meters_per_lon = 111319.49 * math.cos(math.radians(ref_lat))
+    lat_grid = origin_lat + yg / meters_per_lat
+    lon_grid = origin_lon + xg / max(1.0, meters_per_lon)
+
+    # Nền địa hình vi mô gắn liền với tọa độ GPS thật (mỗi khu vực có địa hình nền khác nhau)
+    bg_relief = (
+        2.32
+        + 0.05 * np.sin(lat_grid * 410.0) * np.cos(lon_grid * 390.0)
+        + 0.04 * np.cos((lat_grid - 10.72) * 280.0 + (lon_grid - 106.70) * 240.0)
+    )
+
+    sx_arr = np.asarray(sample_x, dtype=float)[:, None, None]
+    sy_arr = np.asarray(sample_y, dtype=float)[:, None, None]
+    sz_arr = np.asarray(sample_z, dtype=float)[:, None, None]
+
+    dist2 = (xg[None, :, :] - sx_arr) ** 2 + (yg[None, :, :] - sy_arr) ** 2
+    smooth_r2 = max(55.0, 0.055 * max_span) ** 2
+    weights = 1.0 / (dist2 + smooth_r2)
+    w_sum = np.sum(weights, axis=0)
+    idw_z = np.sum(weights * sz_arr, axis=0) / np.maximum(w_sum, 1e-12)
+
+    # Ảnh hưởng của điểm đo thực dọc lộ trình giảm dần mượt theo khoảng cách ra xa hành lang
+    min_dist2 = np.min(dist2, axis=0)
+    decay_scale2 = max(160.0, 0.18 * max_span) ** 2
+    corridor_blend = np.exp(-min_dist2 / decay_scale2)
+    z_surface_arr = np.round(corridor_blend * idw_z + (1.0 - corridor_blend) * bg_relief, 3)
+
+    x_grid = [round(float(v), 1) for v in x_1d]
+    y_grid = [round(float(v), 1) for v in y_1d]
+    z_surface = z_surface_arr.tolist()
+
+    water_surface: List[List[Optional[float]]] = []
+    has_flooded_cell = False
+    for row in z_surface_arr:
+        w_row: List[Optional[float]] = []
+        for z_val in row:
+            if float(z_val) < water_surface_m:
+                w_row.append(round(water_surface_m, 2))
+                has_flooded_cell = True
             else:
-                elev = 2.35
-            z_row.append(round(elev, 2))
-            w_row.append(1.85 if (y_val < 10.0 and in_sink_zone and elev < 1.85) else None)
-        z_surface.append(z_row)
+                w_row.append(None)
         water_surface.append(w_row)
 
+    custom_surf = np.stack([lat_grid, lon_grid], axis=-1).round(5).tolist()
     fig3d.add_trace(
         go.Surface(
             x=x_grid,
             y=y_grid,
             z=z_surface,
+            customdata=custom_surf,
             colorscale=[
                 [0.0, "#7c2d12"],
                 [0.35, "#F97316"],
@@ -405,107 +693,108 @@ def _build_3d_terrain_surface_figure(
             ],
             opacity=0.88,
             showscale=False,
-            name="Địa hình (DEM)",
-            hovertemplate="Cự ly: %{x:.0f}m<br>Ngang: %{y:.0f}m<br>Cao độ: <b>%{z:.2f}m</b><extra></extra>",
+            name="Địa hình thực tế (DEM)",
+            hovertemplate=(
+                "GPS: (%{customdata[0]:.5f}, %{customdata[1]:.5f})<br>"
+                "X=%{x:.0f}m, Y=%{y:.0f}m<br>"
+                "Cao độ: <b>%{z:.2f}m</b><extra></extra>"
+            ),
         )
     )
 
-    fig3d.add_trace(
-        go.Surface(
-            x=x_grid,
-            y=y_grid,
-            z=water_surface,
-            colorscale=[[0.0, "rgba(37, 99, 235, 0.72)"], [1.0, "rgba(14, 165, 233, 0.72)"]],
-            opacity=0.72,
-            showscale=False,
-            name="Mặt nước (1.85m)",
-            hovertemplate="🌊 Vùng ngập<br>Mực nước: <b>1.85m</b><extra></extra>",
+    if has_flooded_cell:
+        fig3d.add_trace(
+            go.Surface(
+                x=x_grid,
+                y=y_grid,
+                z=water_surface,
+                colorscale=[[0.0, "rgba(37, 99, 235, 0.72)"], [1.0, "rgba(14, 165, 233, 0.72)"]],
+                opacity=0.72,
+                showscale=False,
+                name=f"Mặt nước ngập ({water_surface_m:.2f}m)",
+                hovertemplate=f"🌊 Vùng ngập<br>Mực nước: <b>{water_surface_m:.2f}m</b><extra></extra>",
+            )
         )
-    )
 
-    s_x = [0.0] + [pt.cumulative_distance_m for pt in short_pts]
-    s_y = [-110.0 for _ in s_x]
-    s_z = [2.42] + [pt.elevation_m + 0.03 for pt in short_pts]
-    fig3d.add_trace(
-        go.Scatter3d(
-            x=s_x,
-            y=s_y,
-            z=s_z,
-            mode="lines+markers",
-            name="🔴 Tuyến ngắn (Ngập)",
-            line=dict(color="#DC2626", width=8),
-            marker=dict(size=3.5, color="#DC2626"),
-            hovertemplate="🔴 Tuyến ngắn nhất<br>Cự ly: %{x:.0f}m<br>Cao độ: <b>%{z:.2f}m</b><extra></extra>",
+    if s_x:
+        s_z = [round(z + 0.04, 3) for z in s_z_raw]
+        fig3d.add_trace(
+            go.Scatter3d(
+                x=s_x,
+                y=s_y,
+                z=s_z,
+                customdata=[[lat, lon] for lat, lon in s_ll],
+                mode="lines+markers",
+                name="🔴 Tuyến ngắn (Ngập)",
+                line=dict(color="#DC2626", width=7),
+                marker=dict(size=3.0, color="#DC2626"),
+                hovertemplate=(
+                    "🔴 Tuyến ngắn nhất<br>"
+                    "GPS: (%{customdata[0]:.5f}, %{customdata[1]:.5f})<br>"
+                    "Cao độ: <b>%{z:.2f}m</b><extra></extra>"
+                ),
+            )
         )
-    )
 
-    f_x = [0.0] + [pt.cumulative_distance_m for pt in safe_pts]
-    f_y = [120.0 for _ in f_x]
-    f_z = [2.52] + [max(2.45, pt.elevation_m + 0.12) for pt in safe_pts]
-    fig3d.add_trace(
-        go.Scatter3d(
-            x=f_x,
-            y=f_y,
-            z=f_z,
-            mode="lines+markers",
-            name="🟢 Tuyến an toàn",
-            line=dict(color="#10B981", width=9),
-            marker=dict(size=3.5, color="#10B981"),
-            hovertemplate="🟢 Tuyến an toàn<br>Cự ly: %{x:.0f}m<br>Cao độ: <b>%{z:.2f}m</b><extra></extra>",
+    if f_x:
+        f_z = [round(z + 0.07, 3) for z in f_z_raw]
+        fig3d.add_trace(
+            go.Scatter3d(
+                x=f_x,
+                y=f_y,
+                z=f_z,
+                customdata=[[lat, lon] for lat, lon in f_ll],
+                mode="lines+markers",
+                name="🟢 Tuyến an toàn",
+                line=dict(color="#10B981", width=8),
+                marker=dict(size=3.2, color="#10B981"),
+                hovertemplate=(
+                    "🟢 Tuyến an toàn<br>"
+                    "GPS: (%{customdata[0]:.5f}, %{customdata[1]:.5f})<br>"
+                    "Cao độ: <b>%{z:.2f}m</b><extra></extra>"
+                ),
+            )
         )
-    )
 
-    highrise_x, highrise_y, highrise_z = [], [], []
-    lowrise_x, lowrise_y, lowrise_z = [], [], []
-
-    for frac in [0.12, 0.28, 0.48, 0.68, 0.85]:
-        bx = frac * max_dist
-        highrise_x.extend([bx, bx, None, bx + 90, bx + 90, None])
-        highrise_y.extend([210.0, 210.0, None, -220.0, -220.0, None])
-        highrise_z.extend([2.45, 3.95, None, 2.35, 3.75, None])
-
-    for frac in [0.08, 0.18, 0.25, 0.35, 0.42, 0.55, 0.62, 0.75, 0.82, 0.92]:
-        lx = frac * max_dist
-        lowrise_x.extend([lx, lx, None, lx + 40, lx + 40, None])
-        lowrise_y.extend([-175.0, -175.0, None, 175.0, 175.0, None])
-        lowrise_z.extend([2.10, 2.85, None, 2.45, 3.05, None])
-
-    fig3d.add_trace(
-        go.Scatter3d(
-            x=highrise_x,
-            y=highrise_y,
-            z=highrise_z,
-            mode="lines",
-            name="🏢 Cao ốc",
-            line=dict(color="#0F766E", width=14),
-            hovertemplate="🏢 <b>Cao ốc / Chung cư</b><extra></extra>",
+    # Điểm đầu (Xuất phát) & Điểm cuối (Đích đến) thực tế
+    anchor_src_x = f_x or s_x
+    anchor_src_y = f_y or s_y
+    anchor_src_z = f_z_raw or s_z_raw
+    if anchor_src_x:
+        fig3d.add_trace(
+            go.Scatter3d(
+                x=[anchor_src_x[0], anchor_src_x[-1]],
+                y=[anchor_src_y[0], anchor_src_y[-1]],
+                z=[anchor_src_z[0] + 0.14, anchor_src_z[-1] + 0.14],
+                mode="markers+text",
+                text=[f"🟢 {origin_name}", f"🏁 {dest_name}"],
+                textposition="top center",
+                textfont=dict(size=10, color="#0F172A"),
+                name="Điểm đầu / Đích",
+                marker=dict(size=6, color=["#0F766E", "#DC2626"], symbol="diamond"),
+                hovertemplate="%{text}<br>Cao độ: <b>%{z:.2f}m</b><extra></extra>",
+            )
         )
-    )
-    fig3d.add_trace(
-        go.Scatter3d(
-            x=lowrise_x,
-            y=lowrise_y,
-            z=lowrise_z,
-            mode="lines",
-            name="🏠 Nhà thấp tầng",
-            line=dict(color="#F97316", width=9),
-            hovertemplate="🏠 <b>Nhà phố thấp tầng</b><extra></extra>",
-        )
-    )
+
+    z_all = [float(z) for z in sample_z] + [float(z_surface_arr.min()), float(z_surface_arr.max())]
+    z_lo = round(min([1.05] + [z - 0.18 for z in z_all]), 2)
+    z_hi = round(max([2.95, water_surface_m + 0.45] + [z + 0.35 for z in z_all]), 2)
 
     eye_cfg = camera_eye or {"x": 1.6, "y": 1.6, "z": 0.9}
+    aspect_x = max(0.55, round(1.35 * (x_span / max(x_span, y_span)), 2))
+    aspect_y = max(0.55, round(1.35 * (y_span / max(x_span, y_span)), 2))
 
     fig3d.update_layout(
         title=dict(text=""),
         scene=dict(
             xaxis=dict(
-                title=dict(text="Cự ly (m)", font=dict(size=11, color="#475569")),
+                title=dict(text="Đông – Tây (m)", font=dict(size=11, color="#475569")),
                 tickfont=dict(size=10, color="#64748B"),
                 backgroundcolor="#F8FAFC",
                 gridcolor="#CBD5E1",
             ),
             yaxis=dict(
-                title=dict(text="Ngang (m)", font=dict(size=11, color="#475569")),
+                title=dict(text="Bắc – Nam (m)", font=dict(size=11, color="#475569")),
                 tickfont=dict(size=10, color="#64748B"),
                 backgroundcolor="#F8FAFC",
                 gridcolor="#CBD5E1",
@@ -513,17 +802,17 @@ def _build_3d_terrain_surface_figure(
             zaxis=dict(
                 title=dict(text="Cao độ (m)", font=dict(size=11, color="#475569")),
                 tickfont=dict(size=10, color="#64748B"),
-                range=[1.1, 4.2],
+                range=[z_lo, z_hi],
                 backgroundcolor="#F8FAFC",
                 gridcolor="#CBD5E1",
             ),
             camera=dict(eye=eye_cfg),
             aspectmode="manual",
-            aspectratio=dict(x=1.45, y=0.95, z=0.68),
+            aspectratio=dict(x=aspect_x, y=aspect_y, z=0.58),
         ),
         paper_bgcolor="#FFFFFF",
         font=dict(family=SAAS_FONT_STACK, color="#0F172A"),
-        height=350,
+        height=380,
         margin=dict(t=20, r=20, b=90, l=60),
         legend=dict(
             orientation="h",

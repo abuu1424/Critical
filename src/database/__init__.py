@@ -23,6 +23,7 @@ from src.database.tide_lookup import (
     HON_DAU_TO_EGM2008_OFFSET,
 )
 from src.database.google_maps_service import GoogleMapsService
+from src.database.osm_places_ingestor import OSMPlacesIngestor
 
 _DEMO_SCENARIO_EXPORTS = {
     "DemoScenarioSpec",
@@ -58,6 +59,7 @@ __all__ = [
     "DEFAULT_TIDE_CSV_PATH",
     "HON_DAU_TO_EGM2008_OFFSET",
     "GoogleMapsService",
+    "OSMPlacesIngestor",
     "DemoScenarioSpec",
     "DemoScenarioManager",
     "REPRESENTATIVE_DEMO_SCENARIOS",

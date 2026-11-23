@@ -148,12 +148,12 @@ def render_area_status(
         if compact:
             return (
                 f"Chưa có dữ liệu mưa hiện tại tại {reference.point} ({reference.area}). "
-                "Chế độ dự phòng; tình trạng ngập đường chưa được xác minh.",
+                "\nLưu ý: Chế độ dự phòng; tình trạng ngập đường chưa được xác minh.",
                 "AREA_STATUS • Offline",
             )
         return (
             f"Chế độ offline: chưa có dữ liệu mưa hiện tại tại {reference.point} ({reference.area}). "
-            + flood_note,
+            + "\nLưu ý: " + flood_note,
             "AREA_STATUS • Offline • Mẫu cố định",
         )
     try:
@@ -169,12 +169,13 @@ def render_area_status(
         if compact:
             return (
                 f"Chưa lấy được dữ liệu mưa hiện tại tại {reference.point} ({reference.area}): {reason}. "
-                "Tình trạng ngập đường chưa được xác minh.",
+                "\nLưu ý: Tình trạng ngập đường chưa được xác minh.",
                 "AREA_STATUS • Nguồn mưa lỗi",
             )
         return (
             f"Không lấy được ước tính mưa hiện tại tại {reference.point} ({reference.area}): {reason}. "
-            "Chưa có dữ liệu thời tiết hiện tại để trả lời câu hỏi này. " + flood_note,
+            "\nChưa có dữ liệu thời tiết hiện tại để trả lời câu hỏi này."
+            "\nLưu ý: " + flood_note,
             "AREA_STATUS • Nguồn mưa lỗi • Mẫu cố định",
         )
     when = snapshot.valid_at.strftime("%d/%m/%Y %H:%M")
@@ -219,32 +220,39 @@ def render_area_status(
         state_desc = "mưa lớn"
     if compact:
         focus = _weather_focus(user_query)
-        rain_fact = (f"{state_desc} tại {reference.point}, "
-                     f"{snapshot.mm_per_hour:.1f} mm/giờ lúc {when} (giờ Việt Nam)")
-        if focus == "flood":
-            answer = f"{reference.area}: {rain_fact}. {flood_note}"
-        elif focus in ("weather", "both"):
+        lines = [f"{reference.area}: {state_desc} tại {reference.point}."]
+        if focus in ("weather", "both"):
             conditions = _condition_details(weather)
-            lead = f"{conditions}; " if conditions else ""
-            answer = f"{reference.area}: {lead}{rain_fact}. "
-            if focus == "both":
-                answer += f"Đây là ước tính tại một điểm, không đại diện toàn {reference.area}. " + flood_note
-            else:
-                answer += (f"Đây là ước tính tại một điểm, không đại diện toàn {reference.area}; "
-                           "chưa xác nhận ngập mặt đường.")
+            if conditions:
+                lines.append(f"Điều kiện: {conditions}.")
+        lines.append(
+            f"Lượng mưa: {snapshot.mm_per_hour:.1f} mm/giờ lúc {when} (giờ Việt Nam)."
+        )
+        if focus in ("flood", "both"):
+            lines.append(f"Lưu ý: Ước tính mưa tại một điểm, không đại diện toàn {reference.area}. {flood_note}")
         else:
-            answer = (f"{reference.area}: {rain_fact}. "
-                      "Đây là ước tính tại một điểm, chưa xác nhận ngập mặt đường.")
+            lines.append(
+                f"Lưu ý: Đây là ước tính tại một điểm, không đại diện toàn {reference.area}; "
+                "chưa xác nhận ngập mặt đường."
+            )
+        lines.append("Nguồn: Open-Meteo.")
         return (
-            answer + " Nguồn: Open-Meteo.",
+            "\n".join(lines),
             "AREA_STATUS • Open-Meteo",
         )
     conditions = _condition_details(weather) if _weather_focus(user_query) in ("weather", "both") else ""
-    condition_sentence = f"Điều kiện hiện tại: {conditions}. " if conditions else ""
+    lines = [f"{reference.area}: {state_desc} tại {reference.point}."]
+    if intro:
+        lines.append(intro.strip())
+    if conditions:
+        lines.append(f"Điều kiện hiện tại: {conditions}.")
+    lines.extend((
+        f"Lượng mưa: {snapshot.mm_per_hour:.1f} mm/giờ gần {reference.point} "
+        f"lúc {when}; truy xuất {fetched} (giờ Việt Nam).",
+        f"Lưu ý: Đây là ước tính tại một điểm, không đại diện toàn {reference.area}. {flood_note}",
+        f"Nguồn: {snapshot.source_url}.",
+    ))
     return (
-        intro + condition_sentence + f"Open-Meteo ước tính mưa {snapshot.mm_per_hour:.1f} mm/giờ ({state_desc}) gần {reference.point} "
-        f"({reference.area}) lúc {when}; truy xuất {fetched} (giờ Việt Nam). "
-        f"Đây là ước tính tại một điểm, không đại diện toàn {reference.area}. "
-        f"Nguồn: {snapshot.source_url}. " + flood_note,
+        "\n".join(lines),
         badge,
     )

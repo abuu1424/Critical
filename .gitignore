@@ -33,6 +33,7 @@ ENV/
 # Environment Variables (Chứa API Keys bí mật - KHÔNG ĐƯỢC COMMIT)
 .env
 .env.local
+google_user_data.json
 
 # IDE configurations
 .vscode/

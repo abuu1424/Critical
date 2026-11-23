@@ -12,7 +12,7 @@
 
 - Ngôn ngữ: Python 3.10+, bắt buộc dùng `type hints` và `docstring` ngắn gọn giải thích công thức/thuật toán.
 - Không bao giờ lưu API key hoặc thông tin nhạy cảm vào code; chỉ đọc qua biến môi trường (`.env`) và cung cấp file `.env.example`.
-- Mọi lời gọi LLM phải có `timeout`, kiểm tra schema đầu ra, và luôn có hàm `fallback` tĩnh khi API lỗi hoặc hết quota.
+- Mọi lời gọi LLM phải có `timeout` và kiểm tra schema đầu ra. Chat trực tuyến thử Groq rồi Gemini trong ngân sách 10 giây; nếu cả hai không trả kết quả đủ căn cứ, hỏi lại hoặc báo AI tạm chưa phản hồi, không tự nhận đã hiểu bằng quy tắc tĩnh. Hàm `fallback` tĩnh vẫn có cho chế độ offline được chọn rõ ràng và cho kiểm thử.
 - Không tự sinh số liệu đánh giá giả tạo trong báo cáo hoặc test.
 
 ## 3. Quy trình Git & Kiểm thử của Nhóm

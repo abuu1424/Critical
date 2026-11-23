@@ -12,6 +12,8 @@ Cung cấp:
 
 import json
 import os
+import re
+import unicodedata
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
@@ -34,6 +36,7 @@ class GoogleMapsService:
 
     # Bo nho dem toan cuc (In-Memory Geocode Cache) de tiet kiem quota API
     _geocode_cache: Dict[str, Tuple[float, float]] = {}
+    _verified_address_cache: Dict[str, Tuple[float, float]] = {}
 
     @classmethod
     def get_api_key(cls) -> Optional[str]:
@@ -122,6 +125,57 @@ class GoogleMapsService:
             except Exception:
                 pass
 
+        return None
+
+    @classmethod
+    def geocode_verified_house_number(
+        cls, address: str, api_key: Optional[str] = None, timeout_seconds: float = 3.0
+    ) -> Optional[Tuple[float, float]]:
+        """Return a Google rooftop point only when the requested house number matches."""
+        number_match = re.match(r"^\s*(\d+[A-Za-z]?)\s+", address.strip())
+        key = api_key or cls.get_api_key()
+        if not number_match or not key:
+            return None
+        def plain_road(value: str) -> str:
+            value = "".join(char for char in unicodedata.normalize("NFD", value.casefold())
+                            if unicodedata.category(char) != "Mn").replace("đ", "d")
+            value = re.sub(r"^\s*duong\s+", "", value)
+            return " ".join(re.findall(r"[a-z0-9]+", value))
+        requested_road = plain_road(address[number_match.end():].split(",", 1)[0])
+        cache_key = address.strip().casefold()
+        if cache_key in cls._verified_address_cache:
+            return cls._verified_address_cache[cache_key]
+        params = urllib.parse.urlencode({
+            "address": f"{address.strip()}, TP. Hồ Chí Minh, Việt Nam",
+            "region": "vn", "key": key,
+        })
+        request = urllib.request.Request(
+            f"https://maps.googleapis.com/maps/api/geocode/json?{params}",
+            headers={"User-Agent": "FloodAware-Assistant/1.0"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            if payload.get("status") != "OK":
+                return None
+            for result in payload.get("results", []):
+                if result.get("partial_match") or result.get("geometry", {}).get("location_type") != "ROOFTOP":
+                    continue
+                numbers = [part.get("long_name", "") for part in result.get("address_components", [])
+                           if "street_number" in part.get("types", [])]
+                if number_match.group(1).casefold() not in [part.casefold() for part in numbers]:
+                    continue
+                routes = [part.get("long_name", "") for part in result.get("address_components", [])
+                          if "route" in part.get("types", [])]
+                if not requested_road or requested_road not in [plain_road(route) for route in routes]:
+                    continue
+                location = result["geometry"]["location"]
+                coords = (float(location["lat"]), float(location["lng"]))
+                if 10.64 <= coords[0] <= 10.77 and 106.61 <= coords[1] <= 106.77:
+                    cls._verified_address_cache[cache_key] = coords
+                    return coords
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
         return None
 
     @classmethod
