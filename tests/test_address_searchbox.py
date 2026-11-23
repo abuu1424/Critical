@@ -37,3 +37,9 @@ def test_app_falls_back_to_text_input_and_syncs_searchbox():
     src = inspect.getsource(_app_module)
     assert "if HAS_SEARCHBOX:" in src and 'key="ui_origin_field"' in src and 'key="ui_dest_field"' in src
     assert "reset_searchbox(widget_key)" in src
+
+
+def test_inner_clear_x_wipes_text_instead_of_resetting_to_current_value():
+    src = inspect.getsource(sb.render_address_searchbox)
+    assert "reset_function=_on_clear" in src
+    assert 'st.session_state[state_key] = ""' in src and "st.session_state.pop(sb_key, None)" in src
