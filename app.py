@@ -60,6 +60,7 @@ from src.ui.charts import (
 from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 from src.ui.flood_data_explainer import render_flood_data_explainer
+from src.ui.route_warnings import snap_gap_warnings
 from src.ui.route_depth import path_max_water_depth_cm
 from src.ui.vn_time import now_vn, tide_now
 from src.ui.liquid_glass_theme import (
@@ -790,6 +791,14 @@ def _render_page_map(
                 safe_water_cm=safe_water_cm,
             )
             if active_computation is not None and trace is not None:
+                for gap_msg in snap_gap_warnings(
+                    active_computation,
+                    getattr(trace.decision, "resolved_origin_coords", None),
+                    getattr(trace.decision, "resolved_dest_coords", None),
+                    origin_name=getattr(trace.intent, "origin", None) or "Điểm đi",
+                    dest_name=getattr(trace.intent, "destination", None) or "Điểm đến",
+                ):
+                    st.warning(gap_msg, icon=":material/wrong_location:")
                 intent_for_info = getattr(trace, "intent", None)
                 rain_for_info = getattr(intent_for_info, "rain_level", None)
                 render_flood_data_explainer(

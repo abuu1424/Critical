@@ -222,7 +222,13 @@ def render_route_results_cards(
     safe_len = c.flood_aware_path.total_length_m
     short_min = _estimate_travel_minutes(short_len, active_vehicle)
     safe_min = _estimate_travel_minutes(safe_len, active_vehicle)
-    diff_min = max(1, safe_min - short_min)
+    # Hai tuyến trùng nhau (tuyến ngắn nhất đã là tuyến ít rủi ro nhất): không hiện "đi vòng +1 phút" hay "Giảm 0%".
+    same_route = (
+        list(getattr(c.shortest_path, "node_ids", None) or [None]) == list(getattr(c.flood_aware_path, "node_ids", None) or [])
+        or abs(safe_len - short_len) < 1.0
+    )
+    diff_min = max(0, safe_min - short_min)
+    diff_min_txt = f"+{diff_min} phút" if diff_min >= 1 else "+&lt;1 phút"
 
     short_risk = c.shortest_path.average_risk_score * 100.0
     safe_risk = c.flood_aware_path.average_risk_score * 100.0
@@ -240,6 +246,8 @@ def render_route_results_cards(
     actual_detour_pct = (
         ((safe_len - short_len) / short_len * 100.0) if short_len > 0 else 0.0
     )
+    if same_route:
+        actual_detour_pct = 0.0
     within_tolerance = actual_detour_pct <= float(max_detour_pct)
     tol_badge_cls = "badge-risk-safe" if within_tolerance else "badge-risk-mid"
     tol_status_txt = (
@@ -247,6 +255,23 @@ def render_route_results_cards(
         if within_tolerance
         else f"Vượt ngưỡng {max_detour_pct}% (Cần đi vòng xa để tránh chết máy)"
     )
+
+    if same_route:
+        safe_risk_line = f'• Rủi ro: <b style="color:#0F172A;">{safe_risk:.0f}%</b> (trùng tuyến ngắn nhất)<br>'
+        safe_detour_line = '• Đi vòng: <b style="color:#0F172A;">không cần</b>'
+        footer_html = (
+            '<span>✅ Tuyến ngắn nhất cũng là tuyến ít rủi ro nhất, không cần đi vòng.</span>'
+        )
+    else:
+        safe_risk_line = (
+            f'• Rủi ro: <b style="color:#0F172A;">{safe_risk:.0f}%</b> '
+            f'(Giảm <b style="color:#0F172A;">{c.risk_reduction_percent:.1f}%</b>)<br>'
+        )
+        safe_detour_line = f'• Đi vòng: <b style="color:#0F172A;">+{detour_str}</b> ({diff_min_txt})'
+        footer_html = (
+            f'<span>↔️ Đi vòng thực tế: <b style="color:#0F172A;">+{detour_str} (+{actual_detour_pct:.0f}%)</b></span>'
+            f'<span class="{tol_badge_cls}">{tol_status_txt}</span>'
+        )
 
     short_is_km = short_len >= 1000
     safe_is_km = safe_len >= 1000
@@ -283,14 +308,13 @@ def render_route_results_cards(
         f'<span class="badge-risk-{safe_level}" style="{badge_style[safe_level]}">{html.escape(safe_badge)}</span>'
         f'</div>'
         f'<div class="route-meta-detail" style="color:#334155;">'
-        f'• Rủi ro: <b style="color:#0F172A;">{safe_risk:.0f}%</b> (Giảm <b style="color:#0F172A;">{c.risk_reduction_percent:.1f}%</b>)<br>'
-        f'• Đi vòng: <b style="color:#0F172A;">+{detour_str}</b> (+{diff_min} phút)'
+        f'{safe_risk_line}'
+        f'{safe_detour_line}'
         f'</div>'
         f'</div>'
         f'</div>'
         f'<div class="route-detour-footer stagger-3" style="background:#FFFFFF; border:1px solid #E2E8F0; color:#0F172A;">'
-        f'<span>↔️ Đi vòng thực tế: <b style="color:#0F172A;">+{detour_str} (+{actual_detour_pct:.0f}%)</b></span>'
-        f'<span class="{tol_badge_cls}">{tol_status_txt}</span>'
+        f'{footer_html}'
         f'</div>'
     )
     st.markdown(cards_html, unsafe_allow_html=True)
