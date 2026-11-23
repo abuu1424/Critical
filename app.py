@@ -61,6 +61,8 @@ from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 from src.ui.flood_data_explainer import render_flood_data_explainer
 from src.ui.route_warnings import snap_gap_warnings
+from src.ui.address_searchbox import HAS_SEARCHBOX, render_address_searchbox, reset_searchbox
+from src.ui.theme_mode import is_dark_mode as _is_dark_mode_for_inputs
 from src.ui.route_depth import path_max_water_depth_cm
 from src.ui.vn_time import now_vn, tide_now
 from src.ui.liquid_glass_theme import (
@@ -375,6 +377,7 @@ def _apply_route_field_sync() -> None:
         state_key = ROUTE_FIELD_STATE.get(widget_key)
         if state_key:
             st.session_state[widget_key] = st.session_state.get(state_key, "")
+            reset_searchbox(widget_key)  # ô gợi ý (nếu dùng) cũng hiện giá trị mới
     for widget_key, state_key in ROUTE_FIELD_STATE.items():
         if widget_key not in st.session_state:
             st.session_state[widget_key] = st.session_state.get(state_key, "")
@@ -390,6 +393,8 @@ def _render_address_autocomplete_suggestions(
     Hiển thị hộp gợi ý địa chỉ tự động kiểu Google Maps ngay dưới ô nhập liệu
     khi người dùng gõ từ khóa hoặc số nhà (VD: '15 trần xuân' -> '15 Đường Trần Xuân Soạn, Quận 7').
     """
+    if HAS_SEARCHBOX:
+        return  # gợi ý đã hiện ngay trong ô (searchbox)
     query_txt = (current_val or "").strip()
     if len(query_txt) < 2:
         return
@@ -547,13 +552,24 @@ def _render_page_map(
             # Trước đây khung mở/đóng bằng hai st.markdown riêng nên Streamlit vẽ một thanh rỗng phía trên.
             _apply_route_field_sync()
             with st.container(key="route_inputs"):
-                orig_col, orig_clr_col = st.columns([5.6, 1.0], vertical_alignment="bottom")
+                if HAS_SEARCHBOX:
+                    st.markdown('<div class="route-field-label">Điểm xuất phát</div>', unsafe_allow_html=True)
+                orig_col, orig_clr_col = st.columns([5.6, 1.0], vertical_alignment="bottom" if not HAS_SEARCHBOX else "top")
                 with orig_col:
-                    origin_val = st.text_input(
-                        "Điểm xuất phát",
-                        placeholder="Số nhà, tên đường hoặc địa điểm",
-                        key="ui_origin_field",
-                    )
+                    if HAS_SEARCHBOX:
+                        origin_val = render_address_searchbox(
+                            "Điểm xuất phát",
+                            "Số nhà, tên đường hoặc địa điểm",
+                            "ui_origin_field",
+                            st.session_state.get("origin_input", ""),
+                            dark=_is_dark_mode_for_inputs(),
+                        )
+                    else:
+                        origin_val = st.text_input(
+                            "Điểm xuất phát",
+                            placeholder="Số nhà, tên đường hoặc địa điểm",
+                            key="ui_origin_field",
+                        )
                     st.session_state["origin_input"] = origin_val
                 with orig_clr_col:
                     if st.button("✕", key="btn_clear_orig", help="Xóa điểm đi", width="stretch"):
@@ -568,13 +584,24 @@ def _render_page_map(
                     prefix_id="orig",
                 )
 
-                dest_col, swap_col, dest_clr_col = st.columns([4.5, 1.05, 1.05], vertical_alignment="bottom")
+                if HAS_SEARCHBOX:
+                    st.markdown('<div class="route-field-label">Điểm đến</div>', unsafe_allow_html=True)
+                dest_col, swap_col, dest_clr_col = st.columns([4.5, 1.05, 1.05], vertical_alignment="bottom" if not HAS_SEARCHBOX else "top")
                 with dest_col:
-                    dest_val = st.text_input(
-                        "Điểm đến",
-                        placeholder="VD: ĐH Tôn Đức Thắng",
-                        key="ui_dest_field",
-                    )
+                    if HAS_SEARCHBOX:
+                        dest_val = render_address_searchbox(
+                            "Điểm đến",
+                            "VD: ĐH Tôn Đức Thắng",
+                            "ui_dest_field",
+                            st.session_state.get("dest_input", ""),
+                            dark=_is_dark_mode_for_inputs(),
+                        )
+                    else:
+                        dest_val = st.text_input(
+                            "Điểm đến",
+                            placeholder="VD: ĐH Tôn Đức Thắng",
+                            key="ui_dest_field",
+                        )
                     st.session_state["dest_input"] = dest_val
                 with swap_col:
                     if st.button("⇅", key="btn_swap_route", help="Đổi chiều Điểm đi và Điểm đến", width="stretch"):
