@@ -122,6 +122,9 @@ PRIORITY_MAJOR_STREETS: List[Tuple[str, str, float, float]] = [
 
 def _infer_district_label(lat: float, lon: float) -> str:
     """Suy luận tên Quận/Huyện dựa theo tọa độ thực tế trong vùng Nam Sài Gòn."""
+    # Phía tây (Phú Định, Rạch Cát, KDC Phú Lợi…) vẫn thuộc Quận 8 dù vĩ độ thấp hơn 10,718.
+    if lon < 106.6600 and lat >= 10.6950:
+        return "Quận 8, TP. Hồ Chí Minh"
     if lat < 10.7180:
         return "Huyện Nhà Bè, TP. Hồ Chí Minh"
     if lon < 106.6900:

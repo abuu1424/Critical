@@ -126,3 +126,12 @@ def test_route_inputs_no_longer_reset_by_popping_widget_keys():
     src = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
     assert 'pop("ui_origin_field"' not in src and 'pop("ui_dest_field"' not in src
     assert src.index("_apply_route_field_sync()\n            with st.container(key=\"route_inputs\")") > 0
+
+
+def test_header_has_flood_count_chip():
+    import inspect
+
+    from src.ui import liquid_glass_theme
+
+    src = inspect.getsource(liquid_glass_theme.render_hero_header)
+    assert "flood_data_summary" in src and "{flood_chip_html}" in src

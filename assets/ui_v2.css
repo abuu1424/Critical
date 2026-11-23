@@ -783,6 +783,20 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 }
 
 @media (max-width: 767px) {
+    /* ô nhập điểm đi/đến: giữ nút ✕ và ⇅ cùng hàng với ô (Streamlit mặc định xếp mỗi cột một hàng) */
+    .st-key-route_inputs [data-testid="stHorizontalBlock"] {
+        flex-direction: row !important;   /* Streamlit đổi sang column ở màn hình hẹp */
+        flex-wrap: nowrap !important;
+        gap: 6px !important;
+    }
+    .st-key-route_inputs [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+        min-width: 0 !important;
+        width: auto !important;
+        flex: 0 0 44px !important;
+    }
+    .st-key-route_inputs [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child {
+        flex: 1 1 auto !important;
+    }
     .st-key-map_ai_fab { right: 14px; bottom: 150px; }  /* chú giải độ sâu xuống 3 dòng trên điện thoại */
     .st-key-map_ai_fab button[data-testid="stPopoverButton"] { min-height: 44px !important; }
     .st-key-ui_top_page_nav label[data-testid="stRadioOption"] { padding: 0 12px !important; }
