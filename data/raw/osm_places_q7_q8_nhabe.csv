@@ -29,8 +29,8 @@ PLC_00027,7 Đường Tân Phú,7 duong tan phu,7,Đường Tân Phú,duong tan 
 PLC_00028,UBND Quận 7,ubnd quan 7,7,Đường Tân Phú,duong tan phu,Quận 7,poi_landmark,10.7345,106.7305,osm_curated_poi
 PLC_00029,180 Đường Cao Lỗ,180 duong cao lo,180,Đường Cao Lỗ,duong cao lo,Quận 8,house_number,10.7385,106.6775,osm_verified_address
 PLC_00030,ĐH Công nghệ Sài Gòn (STU),dh cong nghe sai gon (stu),180,Đường Cao Lỗ,duong cao lo,Quận 8,poi_landmark,10.7385,106.6775,osm_curated_poi
-PLC_00031,82 Đường Cao Lỗ,82 duong cao lo,82,Đường Cao Lỗ,duong cao lo,Quận 8,house_number,10.7438,106.6805,osm_verified_address
-PLC_00032,Bệnh viện Quận 8,benh vien quan 8,82,Đường Cao Lỗ,duong cao lo,Quận 8,poi_landmark,10.7438,106.6805,osm_curated_poi
+PLC_00031,82 Đường Cao Lỗ,82 duong cao lo,82,Đường Cao Lỗ,duong cao lo,Quận 8,house_number,10.741945,106.677036,osm_verified_address
+PLC_00032,Bệnh viện Quận 8,benh vien quan 8,82,Đường Cao Lỗ,duong cao lo,Quận 8,poi_landmark,10.741945,106.677036,osm_curated_poi
 PLC_00033,547 Đường Tạ Quang Bửu,547 duong ta quang buu,547,Đường Tạ Quang Bửu,duong ta quang buu,Quận 8,house_number,10.7398,106.6825,osm_verified_address
 PLC_00034,Parc Mall Quận 8,parc mall quan 8,547,Đường Tạ Quang Bửu,duong ta quang buu,Quận 8,poi_landmark,10.7398,106.6825,osm_curated_poi
 PLC_00035,854 Đường Tạ Quang Bửu,854 duong ta quang buu,854,Đường Tạ Quang Bửu,duong ta quang buu,Quận 8,house_number,10.7405,106.678,osm_verified_address
@@ -39,7 +39,7 @@ PLC_00037,4 Đường Dương Quang Đông,4 duong duong quang dong,4,Đường 
 PLC_00038,UBND Quận 8,ubnd quan 8,4,Đường Dương Quang Đông,duong duong quang dong,Quận 8,poi_landmark,10.7422,106.677,osm_curated_poi
 PLC_00039,281A Đường Lê Văn Lương,281a duong le van luong,281A,Đường Lê Văn Lương,duong le van luong,Huyện Nhà Bè,house_number,10.718,106.7025,osm_verified_address
 PLC_00040,Bệnh viện Huyện Nhà Bè,benh vien huyen nha be,281A,Đường Lê Văn Lương,duong le van luong,Huyện Nhà Bè,poi_landmark,10.718,106.7025,osm_curated_poi
-PLC_00041,187A Đường Lê Văn Lương,187a duong le van luong,187A,Đường Lê Văn Lương,duong le van luong,Huyện Nhà Bè,house_number,10.7115,106.701,osm_verified_address
+PLC_00041,187A Đường Lê Văn Lương,187a duong le van luong,187A,Đường Lê Văn Lương,duong le van luong,Huyện Nhà Bè,house_number,10.711721,106.701688,osm_verified_address
 PLC_00042,Chung cư Hoàng Anh Gold House,chung cu hoang anh gold house,187A,Đường Lê Văn Lương,duong le van luong,Huyện Nhà Bè,poi_landmark,10.7115,106.701,osm_curated_poi
 PLC_00043,330 Đường Nguyễn Bình,330 duong nguyen binh,330,Đường Nguyễn Bình,duong nguyen binh,Huyện Nhà Bè,house_number,10.695,106.738,osm_verified_address
 PLC_00044,UBND Huyện Nhà Bè,ubnd huyen nha be,330,Đường Nguyễn Bình,duong nguyen binh,Huyện Nhà Bè,poi_landmark,10.695,106.738,osm_curated_poi

@@ -222,7 +222,7 @@ def _render_route_inputs() -> None:
 
 def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str], Optional[VehicleType]]:
     """Expander Tuyến mẫu, kịch bản demo và danh bạ 2.256 đường."""
-    preset_triggered = False
+    preset_triggered = bool(st.session_state.pop("dir_route_refresh_pending", False))
     preset_tide_level: Optional[float] = None
     preset_dep_time: Optional[str] = None
     override_vehicle_enum: Optional[VehicleType] = None
@@ -271,11 +271,15 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
             if st.button("🟢 Đặt Điểm đi", width="stretch", key="btn_dir_set_orig"):
                 st.session_state["origin_input"] = clean_picked
                 st.session_state.pop("ui_origin_field", None)
+                if st.session_state.get("dest_input", "").strip():
+                    st.session_state["dir_route_refresh_pending"] = True
                 st.rerun()
         with d_col2:
             if st.button("🔴 Đặt Điểm đến", width="stretch", key="btn_dir_set_dest"):
                 st.session_state["dest_input"] = clean_picked
                 st.session_state.pop("ui_dest_field", None)
+                if st.session_state.get("origin_input", "").strip():
+                    st.session_state["dir_route_refresh_pending"] = True
                 st.rerun()
 
     return preset_triggered, preset_tide_level, preset_dep_time, override_vehicle_enum

@@ -263,7 +263,8 @@ def _trim_place_phrase(slot: str) -> str:
     """Strip direction markers and trailing question words, keeping the name."""
     clean = re.sub(r"^(?:(?:đi|di)\s+)?(?:từ|tu)\s+", "", slot.strip(), flags=re.I)
     clean = re.split(
-        r"\s+(?:bằng\s+xe|bang\s+xe|bằng\s+ô\s+tô|bang\s+o\s+to|"
+        r"\s+(?:bằng\s+(?:xe|ô\s*tô|vision|lead|air\s*blade|airblade|vespa|wave|sirius|winner|exciter|future|tay\s+ga)|"
+        r"bang\s+(?:xe|o\s*to|vision|lead|air\s*blade|airblade|vespa|wave|sirius|winner|exciter|future|tay\s+ga)|"
         r"đi\s+sao|di\s+sao|đi\s+thế\s+nào|di\s+the\s+nao|"
         r"đi\s+đường\s+nào|di\s+duong\s+nao|đường\s+nào|duong\s+nao|"
         r"nhưng|nhung|thôi|thoi|mưa|mua|trời|troi|giờ|gio|"
@@ -528,6 +529,7 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
                 extraction_source="rule_based_fallback",
             )
             return ChatTurnResult(ChatKind.ROUTE, updated, intent=intent,
+                                  explicit_rain=updated.rain_level,
                                   corrections=(new_place.correction,) if new_place.correction else ())
     intent = StaticFallbackExtractor.extract(raw_query)
     if context.pending_report and not _is_status_question(raw_query) and not (
@@ -564,12 +566,19 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
         intent = intent.model_copy(update={"rain_level": explicit_rain})
     if re.search(r"\b(?:bon banh|xe bon banh)\b", text):
         intent = intent.model_copy(update={"vehicle_type": VehicleType.CAR})
-    if context.origin and context.destination and re.search(
-        r"\b(?:doi sang|chuyen sang|thay bang)\s+(?:xe\s+)?", text
+    if context.origin and context.destination and (
+        re.search(r"\b(?:doi sang|chuyen sang|thay bang)\s+(?:xe\s+)?", text)
+        or (
+            explicit_rain is not None
+            and not intent.origin
+            and not intent.destination
+            and re.search(r"\b(?:tinh lai|tuyen nay|duong nay|cap nhat)\b", text)
+        )
     ):
         updated = ChatContext(
             origin=context.origin, destination=context.destination,
-            vehicle_type=intent.vehicle_type, rain_level=context.rain_level,
+            vehicle_type=intent.vehicle_type if re.search(r"\b(?:doi sang|chuyen sang|thay bang)\b", text) else context.vehicle_type,
+            rain_level=explicit_rain if explicit_rain is not None else context.rain_level,
             area=context.area, pending_task=PendingTask.NONE,
         )
         combined = ExtractedIntent(
@@ -578,8 +587,30 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
             rain_level=updated.rain_level or RainLevel.MEDIUM,
             extraction_source="rule_based_fallback",
         )
-        return ChatTurnResult(ChatKind.ROUTE, updated, intent=combined)
-    route_like = bool(intent.destination or (intent.origin and re.search(r"\btu\b", text)))
+        return ChatTurnResult(ChatKind.ROUTE, updated, intent=combined, explicit_rain=updated.rain_level)
+    has_explicit_route_syntax = bool(
+        re.search(r"\btu\b.+\b(?:den|ve|toi|sang)\b|\b(?:tim duong|chi duong|di duong nao|di nga nao|lo trinh|di den|di toi|di tu)\b", text)
+    )
+    route_like = (
+        has_explicit_route_syntax
+        or (
+            bool(intent.destination or (intent.origin and re.search(r"\btu\b", text)))
+            and not is_area_status_question(raw_query)
+            and not _is_status_question(raw_query)
+            and not re.search(
+                r"\b(?:diem ngap|du lieu ngap|du lieu lich su|lich su ngap|ngap lich su|ho so diem ngap|do sau ngap|bai bao|bao chi|hinh anh)\b",
+                text,
+            )
+        )
+    )
+    if (
+        not has_explicit_route_syntax
+        and re.search(
+            r"\b(?:diem ngap|du lieu ngap|du lieu lich su|lich su ngap|ngap lich su|ho so diem ngap|do sau ngap)\b",
+            text,
+        )
+    ):
+        return ChatTurnResult(ChatKind.UNSUPPORTED, context)
     if is_area_status_question(raw_query) and not route_like and (
         not intent.is_community_report or _is_status_question(raw_query)
     ):
@@ -637,7 +668,7 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
         return ChatTurnResult(ChatKind.ROUTE, merged,
                               clarification=f"Bạn cho mình biết {missing} nhé.")
     return ChatTurnResult(ChatKind.ROUTE, merged, intent=intent,
-                          explicit_rain=None,
+                          explicit_rain=(context.rain_level if context.rain_level is not None and (context.origin or context.destination) else None),
                           secondary_weather_area=_secondary_weather_area(raw_query),
                           corrections=tuple(item for item in
                                             (origin_match.correction, destination_match.correction) if item))
