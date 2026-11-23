@@ -225,6 +225,49 @@ def test_fallback_extracts_report_location_and_depth(
     assert intent.report_depth_cm == expected_depth_cm
 
 
+@pytest.mark.parametrize(("query", "status", "depth_cm"), [
+    ("RMIT, ngập tới đầu gối", FloodReportStatus.DEEP, 40.0),
+    ("rmit, mưa lớn ngập tới gối", FloodReportStatus.DEEP, 40.0),
+    ("RMIT nước lên ngang gối, trời đang mưa", FloodReportStatus.DEEP, 40.0),
+    ("RMIT nước ngập đến đầu gối", FloodReportStatus.DEEP, 40.0),
+    ("RMIT nước ngang bắp chân", FloodReportStatus.DEEP, 40.0),
+    ("RMIT nước tới mắt cá chân", FloodReportStatus.SHALLOW, 20.0),
+    ("RMIT ngập nửa bánh xe", FloodReportStatus.SHALLOW, 20.0),
+    ("RMIT ngập nửa bánh xe máy", FloodReportStatus.SHALLOW, 20.0),
+    ("RMIT ngập nửa bánh ô tô", FloodReportStatus.DEEP, 40.0),
+])
+def test_fallback_understands_everyday_flood_comparisons(query, status, depth_cm):
+    """Body and wheel comparisons use labeled representative model depths."""
+    intent = StaticFallbackExtractor.extract(query)
+    assert intent.is_community_report is True
+    assert intent.report_location == "RMIT"
+    assert intent.report_flood_status is status
+    assert intent.report_depth_cm == depth_cm
+    assert intent.report_depth_source == "representative"
+
+
+def test_route_with_depth_comparison_stays_a_route():
+    for query in (
+        "Từ RMIT đến SECC đường ngập tới đầu gối đi sao?",
+        "Từ RMIT tới SECC, đường ngập tới gối",
+    ):
+        intent = StaticFallbackExtractor.extract(query)
+        assert intent.is_community_report is False
+        assert intent.origin == "RMIT"
+        assert intent.destination == "SECC"
+
+
+@pytest.mark.parametrize("query", [
+    "RMIT có ngập tới gối không?",
+    "RMIT không ngập tới gối",
+    "RMIT có ngập nửa bánh xe không?",
+])
+def test_depth_question_or_negation_is_not_saved_as_observation(query):
+    """Questions and negated comparisons cannot become community reports."""
+    intent = StaticFallbackExtractor.extract(query)
+    assert intent.is_community_report is False
+
+
 def test_fallback_ignores_out_of_range_depth():
     """
     So lieu > 200cm bi bo qua (khong tin cay), nhung bao cao van duoc ghi nhan
@@ -320,6 +363,24 @@ def test_response_fallback_shows_depth_and_status():
     assert "ngập sâu" in answer
     assert "35 cm" in answer
     assert "None" not in answer
+
+
+def test_representative_report_reply_is_short_without_measurement_note():
+    """A natural depth comparison gets one concise approximate depth."""
+    decision = RoutingDecision(
+        branch=RouteBranch.REPORT,
+        reason_code="COMMUNITY_FLOOD_REPORT_ACCEPTED",
+        report_data={
+            "location_name": "RMIT",
+            "flood_status": FloodReportStatus.DEEP,
+            "water_depth_cm": 40,
+            "depth_source": "representative",
+        },
+    )
+    answer = generate_response_fallback(decision)
+    assert "Độ sâu khoảng 40 cm." in answer
+    assert "số đo thực tế" not in answer
+    assert "giá trị đại diện" not in answer
 
 
 def test_response_fallback_dry_report_has_no_fake_depth():

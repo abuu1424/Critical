@@ -3,15 +3,14 @@
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Optional
+from typing import Optional
 
 import requests
 
 from src.ai.guardrails import contains_secret_leak, normalize_for_security
 from src.ai.llm_provider import execute_llm_request
-from src.database.open_meteo_rain import API_URL, OpenMeteoRainService, RainSnapshot
+from src.database.open_meteo_rain import OpenMeteoRainService, WeatherSnapshot
 
 
 class ChatIntent(str, Enum):
@@ -76,38 +75,61 @@ def area_status_reference(raw_query: str) -> Optional[AreaReference]:
     return AREA_REFERENCES[matches[0]] if len(matches) == 1 else None
 
 
-def fetch_rain_snapshot_resilient(
-    service: Any,
-    latitude: float,
-    longitude: float,
-    departure_time: Optional[str] = None,
-) -> RainSnapshot:
-    """Fetch Open-Meteo rain while handling simulated 2026 system clock skew gracefully."""
-    try:
-        if departure_time is None:
-            return service.fetch(latitude, longitude)
-        return service.fetch(latitude, longitude, departure_time=departure_time)
-    except ValueError as exc:
-        msg = str(exc).lower()
-        if not isinstance(service, OpenMeteoRainService) or not (
-            "stale" in msg or "outside forecast" in msg
-        ):
-            raise
-        params: dict[str, str | float] = {
-            "latitude": latitude,
-            "longitude": longitude,
-            "current": "rain",
-            "timezone": "Asia/Ho_Chi_Minh",
-            "timeformat": "unixtime",
-        }
-        resp = requests.get(API_URL, params=params, timeout=3.0)
-        resp.raise_for_status()
-        payload = resp.json()
-        current_ts = ((payload or {}).get("current") or {}).get("time")
-        if not isinstance(current_ts, (int, float)) or isinstance(current_ts, bool):
-            raise exc
-        server_now = datetime.fromtimestamp(float(current_ts), timezone.utc)
-        return service.fetch(latitude, longitude, departure_time=departure_time, now=server_now)
+def _weather_focus(query: Optional[str]) -> str:
+    """Choose which verified facts to show without another model request."""
+    words = normalize_for_security(query or "")
+    asks_flood = bool(re.search(r"\b(?:ngap|trieu cuong)\b", words))
+    asks_weather = bool(re.search(r"\b(?:thoi tiet|troi|nhiet do|do am|suc gio)\b", words))
+    asks_weather = asks_weather or "gió" in (query or "").casefold()
+    if asks_flood and asks_weather:
+        return "both"
+    if asks_flood:
+        return "flood"
+    if asks_weather:
+        return "weather"
+    return "rain"
+
+
+def _sky_description(code: Optional[int]) -> Optional[str]:
+    """Map documented WMO codes to conservative Vietnamese conditions."""
+    if code is None:
+        return None
+    return {
+        0: "trời quang", 1: "ít mây", 2: "có mây", 3: "nhiều mây",
+        45: "có sương mù", 48: "có sương mù",
+    }.get(code)
+
+
+def _condition_details(weather: Optional[WeatherSnapshot]) -> str:
+    """Show only condition fields that passed source-unit and range checks."""
+    if weather is None:
+        return ""
+    parts = []
+    sky = _sky_description(weather.weather_code)
+    if sky:
+        parts.append(sky)
+    if weather.temperature_c is not None:
+        parts.append(f"nhiệt độ {weather.temperature_c:.1f}°C")
+    if weather.feels_like_c is not None:
+        parts.append(f"cảm giác {weather.feels_like_c:.1f}°C")
+    if weather.humidity_percent is not None:
+        parts.append(f"độ ẩm {weather.humidity_percent:.0f}%")
+    if weather.wind_kmh is not None:
+        parts.append(f"gió {weather.wind_kmh:.1f} km/giờ")
+    return ", ".join(parts)
+
+
+def _source_failure_reason(error: Exception) -> str:
+    """Return a fixed user-safe reason without exposing provider exceptions."""
+    if isinstance(error, requests.Timeout):
+        return "nguồn thời tiết hết thời gian chờ"
+    if isinstance(error, requests.RequestException):
+        return "không kết nối được nguồn thời tiết"
+    if isinstance(error, ValueError) and str(error) == "Weather data is stale":
+        return "dữ liệu quá cũ"
+    if isinstance(error, ValueError):
+        return "dữ liệu không hợp lệ"
+    return "nguồn thời tiết tạm thời không khả dụng"
 
 
 def render_area_status(
@@ -126,36 +148,41 @@ def render_area_status(
         if compact:
             return (
                 f"Chưa có dữ liệu mưa hiện tại tại {reference.point} ({reference.area}). "
-                "Chế độ dự phòng; tình trạng ngập đường chưa được xác minh.",
+                "\nLưu ý: Chế độ dự phòng; tình trạng ngập đường chưa được xác minh.",
                 "AREA_STATUS • Offline",
             )
         return (
             f"Chế độ offline: chưa có dữ liệu mưa hiện tại tại {reference.point} ({reference.area}). "
-            + flood_note,
+            + "\nLưu ý: " + flood_note,
             "AREA_STATUS • Offline • Mẫu cố định",
         )
     try:
         service = rain_service or OpenMeteoRainService()
-        snapshot: RainSnapshot = fetch_rain_snapshot_resilient(
-            service, reference.latitude, reference.longitude
-        )
-    except Exception:
+        weather: Optional[WeatherSnapshot] = None
+        if hasattr(service, "fetch_weather"):
+            weather = service.fetch_weather(reference.latitude, reference.longitude)
+            snapshot = weather.rain
+        else:
+            snapshot = service.fetch(reference.latitude, reference.longitude)
+    except Exception as error:
+        reason = _source_failure_reason(error)
         if compact:
             return (
-                f"Chưa lấy được dữ liệu mưa hiện tại tại {reference.point} ({reference.area}). "
-                "Tình trạng ngập đường chưa được xác minh.",
+                f"Chưa lấy được dữ liệu mưa hiện tại tại {reference.point} ({reference.area}): {reason}. "
+                "\nLưu ý: Tình trạng ngập đường chưa được xác minh.",
                 "AREA_STATUS • Nguồn mưa lỗi",
             )
         return (
-            f"Không lấy được ước tính mưa hiện tại tại {reference.point} ({reference.area}). "
-            "Chưa có dữ liệu thời tiết hiện tại để trả lời câu hỏi này. " + flood_note,
+            f"Không lấy được ước tính mưa hiện tại tại {reference.point} ({reference.area}): {reason}. "
+            "\nChưa có dữ liệu thời tiết hiện tại để trả lời câu hỏi này."
+            "\nLưu ý: " + flood_note,
             "AREA_STATUS • Nguồn mưa lỗi • Mẫu cố định",
         )
     when = snapshot.valid_at.strftime("%d/%m/%Y %H:%M")
     fetched = snapshot.fetched_at.strftime("%d/%m/%Y %H:%M")
     intro = ""
     badge = "AREA_STATUS • Open-Meteo • Mẫu cố định"
-    if (user_query and model_choice != "offline"
+    if (user_query and not compact and model_choice != "offline"
             and (groq_api_key or os.getenv("GROQ_API_KEY") or os.getenv("GEMINI_API_KEY"))):
         try:
             result = execute_llm_request(
@@ -184,24 +211,48 @@ def render_area_status(
             pass
     rain_lvl = getattr(snapshot.rain_level, "value", str(snapshot.rain_level))
     if snapshot.mm_per_hour <= 0.0 or rain_lvl == "none":
-        state_desc = "☀️ Trời khô ráo, hiện không mưa"
+        state_desc = "không ghi nhận mưa theo ước tính"
     elif rain_lvl == "light":
-        state_desc = "🌤️ Mưa nhỏ"
+        state_desc = "mưa nhỏ"
     elif rain_lvl == "medium":
-        state_desc = "🌦️ Mưa vừa"
+        state_desc = "mưa vừa"
     else:
-        state_desc = "🌧️ Mưa lớn"
+        state_desc = "mưa lớn"
     if compact:
+        focus = _weather_focus(user_query)
+        lines = [f"{reference.area}: {state_desc} tại {reference.point}."]
+        if focus in ("weather", "both"):
+            conditions = _condition_details(weather)
+            if conditions:
+                lines.append(f"Điều kiện: {conditions}.")
+        lines.append(
+            f"Lượng mưa: {snapshot.mm_per_hour:.1f} mm/giờ lúc {when} (giờ Việt Nam)."
+        )
+        if focus in ("flood", "both"):
+            lines.append(f"Lưu ý: Ước tính mưa tại một điểm, không đại diện toàn {reference.area}. {flood_note}")
+        else:
+            lines.append(
+                f"Lưu ý: Đây là ước tính tại một điểm, không đại diện toàn {reference.area}; "
+                "chưa xác nhận ngập mặt đường."
+            )
+        lines.append("Nguồn: Open-Meteo.")
         return (
-            f"{reference.area}: {state_desc} tại {reference.point}, "
-            f"{snapshot.mm_per_hour:.1f} mm/giờ lúc {when}. Nguồn: Open-Meteo. "
-            "Đây là ước tính tại một điểm, chưa xác nhận ngập mặt đường.",
+            "\n".join(lines),
             "AREA_STATUS • Open-Meteo",
         )
+    conditions = _condition_details(weather) if _weather_focus(user_query) in ("weather", "both") else ""
+    lines = [f"{reference.area}: {state_desc} tại {reference.point}."]
+    if intro:
+        lines.append(intro.strip())
+    if conditions:
+        lines.append(f"Điều kiện hiện tại: {conditions}.")
+    lines.extend((
+        f"Lượng mưa: {snapshot.mm_per_hour:.1f} mm/giờ gần {reference.point} "
+        f"lúc {when}; truy xuất {fetched} (giờ Việt Nam).",
+        f"Lưu ý: Đây là ước tính tại một điểm, không đại diện toàn {reference.area}. {flood_note}",
+        f"Nguồn: {snapshot.source_url}.",
+    ))
     return (
-        intro + f"Open-Meteo ước tính mưa {snapshot.mm_per_hour:.1f} mm/giờ ({state_desc}) gần {reference.point} "
-        f"({reference.area}) lúc {when}; truy xuất {fetched} (giờ Việt Nam). "
-        f"Đây là ước tính tại một điểm, không đại diện toàn {reference.area}. "
-        f"Nguồn: {snapshot.source_url}. " + flood_note,
+        "\n".join(lines),
         badge,
     )

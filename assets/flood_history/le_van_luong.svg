@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 280" width="640" height="280">
+  <rect width="640" height="280" rx="14" fill="#0F172A"/>
+  <rect x="14" y="14" width="612" height="252" rx="10" fill="#1E293B" stroke="#334155"/>
+  <text x="28" y="42" fill="#F8FAFC" font-family="sans-serif" font-size="16" font-weight="700">Đường Lê Văn Lương (Quận 7 – Nhà Bè) — Tư liệu 2022–2026</text>
+  <text x="28" y="62" fill="#94A3B8" font-family="sans-serif" font-size="12">Đoạn Rạch Đĩa – Phước Kiển – Cầu Long Kiểng | Nguyên nhân: Ngập kép (Mưa + Triều)</text>
+  <rect x="28" y="84" width="584" height="122" rx="8" fill="#0B1220" stroke="#1E3A5F"/>
+  <rect x="28" y="124" width="584" height="66" fill="#2563EB" fill-opacity="0.45"/>
+  <line x1="28" y1="124" x2="612" y2="124" stroke="#38BDF8" stroke-width="2" stroke-dasharray="6 4"/>
+  <rect x="28" y="190" width="584" height="16" fill="#475569"/>
+  <line x1="28" y1="168" x2="612" y2="168" stroke="#FACC15" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="36" y="164" fill="#FACC15" font-family="sans-serif" font-size="11">Ngưỡng xe tay ga: 15 cm</text>
+  <line x1="28" y1="152" x2="612" y2="152" stroke="#FB923C" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="220" y="148" fill="#FB923C" font-family="sans-serif" font-size="11">Ngưỡng xe số: 25 cm</text>
+  <line x1="28" y1="120" x2="612" y2="120" stroke="#F87171" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="410" y="115" fill="#F87171" font-family="sans-serif" font-size="11">Ngưỡng ô tô: 45 cm</text>
+  <text x="36" y="106" fill="#BAE6FD" font-family="sans-serif" font-size="13" font-weight="700">Mức ngập lịch sử: 28–38 cm (TB) – 60 cm (Cực đại Nhà Bè)</text>
+  <text x="28" y="232" fill="#CBD5E1" font-family="sans-serif" font-size="11">Thời điểm thường ngập: Triều rạch Long Kiểng / Mương Chuối dâng cao kết hợp mưa</text>
+  <text x="28" y="250" fill="#94A3B8" font-family="sans-serif" font-size="11">Nguồn: Sở Xây dựng TP.HCM / VnExpress / Tuổi Trẻ (Tư liệu minh họa lịch sử)</text>
+</svg>

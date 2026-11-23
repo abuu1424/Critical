@@ -23,5 +23,9 @@ pydeck>=0.8.0
 # AI / LLM Integration (Gemini SDK)
 google-generativeai>=0.8.0
 
+# Firebase Client REST API & Multilingual Translation
+firebase-rest-api>=1.11.0
+googletrans>=4.0.2
+
 # Testing & Quality Assurance
 pytest>=8.0.0

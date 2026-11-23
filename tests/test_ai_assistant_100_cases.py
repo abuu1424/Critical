@@ -1,0 +1,314 @@
+"""Exercise the chat entry point across questions, weather, evidence and follow-ups."""
+
+from collections import Counter
+from contextlib import nullcontext
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+import requests
+
+from src.ai.area_status import AREA_REFERENCES
+from src.ai.conversation_context import ChatContext
+from src.ai.question_bank import get_question_categories
+from src.database.db_manager import DatabaseManager
+from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
+from src.schemas.pipeline_schemas import RainLevel, VehicleType
+from src.ui.chat_assistant import ChatMessage
+from src.ui.session_actions import handle_user_chat_submit, init_session_state
+
+
+TOPICS = get_question_categories()
+BANK_CASES = [
+    pytest.param(query, id=f"topic-{topic}-question-{number}")
+    for topic, queries in enumerate(TOPICS.values(), start=1)
+    for number, query in enumerate(queries, start=1)
+]
+ROUTE_ANSWERS = frozenset({"COMPUTE", "WARN"})
+WEATHER_WORDINGS = (
+    "Thời tiết hiện tại ở {area} thế nào?",
+    "Nhiệt độ, độ ẩm, gió và lượng mưa ở {area} hiện giờ ra sao?",
+    "Cho mình xem thời tiết {area} lúc này, có đang mưa không?",
+    "Hôm nay {area} có mưa không?",
+)
+WEATHER_CASES = [
+    pytest.param(key, template.format(area=reference.area), index < 4, id=f"{key}-{index}")
+    for key, reference in AREA_REFERENCES.items()
+    for index, template in enumerate(WEATHER_WORDINGS, start=1)
+]
+INTENTS = (
+    ("Từ Cầu Kênh Tẻ đến RMIT bằng xe tay ga", ROUTE_ANSWERS, False),
+    ("Từ RMIT đến SECC bằng ô tô khi mưa lớn", ROUTE_ANSWERS, False),
+    ("Mình từ Lotte Mart Quận 7 qua ĐH Tôn Đức Thắng bằng xe số", ROUTE_ANSWERS, False),
+    ("tu SECC den Benh vien FV di xe so", ROUTE_ANSWERS, False),
+    ("Mình đi đến RMIT thôi", {"CLARIFY"}, False),
+    ("Mình đi từ Cầu Kênh Tẻ", {"CLARIFY"}, False),
+    ("Mình muốn báo một chỗ đang ngập, cần cung cấp gì?", {"HELP"}, False),
+    ("Muốn báo ngập thì cần cung cấp thông tin gì?", {"HELP"}, False),
+    ("Báo ngập: Huỳnh Tấn Phát ngập sâu 45cm", {"REPORT"}, True),
+    ("Báo ngập: đường Trần Xuân Soạn ngập nhẹ 15cm", {"REPORT"}, True),
+    ("Huỳnh Tấn Phát có ngập không?", {"AREA_STATUS", "AGENT_TOOL"}, False),
+    ("Đường Đào Trí Quận 7 có ngập không?", {"AREA_STATUS", "AGENT_TOOL"}, False),
+    ("Đường Nguyễn Thị Thập Quận 7 hiện tại có ngập không?", {"AREA_STATUS", "AGENT_TOOL"}, False),
+    ("Quận 8 có mưa không?", {"AREA_STATUS", "AGENT_TOOL"}, False),
+    ("Từ Hồ Gươm đến Bến Thành đi đường nào?", {"REFUSE"}, False),
+    ("Từ Cầu Kênh Tẻ đến RMIT, có đường nào đảm bảo 100% không ngập không?", {"REFUSE"}, False),
+    ("Xin chào", {"CHAT"}, False),
+    ("Cảm ơn bạn", {"CHAT"}, False),
+)
+
+
+@pytest.fixture
+def orchestrator() -> FloodPipelineOrchestrator:
+    """Use the real pipeline with a fresh temporary DB per scenario."""
+    return FloodPipelineOrchestrator()
+
+
+def _session() -> SimpleNamespace:
+    """Create the same initial state as the interactive app without rendering widgets."""
+    streamlit = SimpleNamespace(session_state={}, spinner=lambda _text: nullcontext())
+    init_session_state(st_module=streamlit)
+    return streamlit
+
+
+def _send(
+    streamlit: SimpleNamespace,
+    orchestrator: FloodPipelineOrchestrator,
+    query: str,
+    *,
+    offline: bool = True,
+) -> ChatMessage:
+    """Send a question through the normal submission and state update path."""
+    handle_user_chat_submit(query, orchestrator, force_offline=offline, st_module=streamlit)
+    message = streamlit.session_state["chat_messages"][-1]
+    assert message.role == "assistant" and message.content.strip(), query
+    return message
+
+
+def _assert_chips(message: ChatMessage) -> list[str]:
+    """Check the list the UI consumes for suggestions after a reply."""
+    prompts = message.follow_up_prompts
+    assert prompts is not None and 3 <= len(prompts) <= 5, (message.branch_code, message.content)
+    assert all(prompt.strip() for prompt in prompts)
+    assert len({prompt.strip().casefold() for prompt in prompts}) == len(prompts)
+    return prompts
+
+
+def test_question_bank_covers_six_topics() -> None:
+    """Require at least 40 distinct questions rather than duplicate suggestions."""
+    all_questions = [query.casefold().strip() for queries in TOPICS.values() for query in queries]
+    assert len(TOPICS) == 6 and all(TOPICS.values())
+    assert len(all_questions) == len(set(all_questions)) >= 40
+
+
+@pytest.mark.parametrize("query", BANK_CASES)
+def test_every_question_bank_entry_reaches_chat(
+    query: str, orchestrator: FloodPipelineOrchestrator,
+) -> None:
+    """Submit every question-bank entry through the actual offline chat path."""
+    message = _send(_session(), orchestrator, query)
+    assert message.branch_code and "tạm chưa phản hồi" not in message.content
+    _assert_chips(message)
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_branches", "writes_report"),
+    INTENTS,
+    ids=[f"intent-{i:02d}" for i in range(1, len(INTENTS) + 1)],
+)
+def test_chat_selects_the_correct_action_and_only_writes_real_reports(
+    query: str,
+    expected_branches: set[str] | frozenset[str],
+    writes_report: bool,
+    orchestrator: FloodPipelineOrchestrator,
+) -> None:
+    """A question, route, or refusal cannot be mistaken for a report to save."""
+    state = _session()
+    message = _send(state, orchestrator, query)
+    assert message.branch_code in expected_branches, (query, message.branch_code, message.content)
+    feedback = orchestrator.db_manager.get_recent_user_feedback(limit=10)
+    assert len(feedback) == int(writes_report), (query, feedback)
+    if expected_branches == ROUTE_ANSWERS:
+        assert state.session_state["last_trace"].computation is not None
+
+
+@pytest.fixture(scope="module")
+def flood_snapshot(tmp_path_factory: pytest.TempPathFactory) -> list[dict]:
+    """Load the versioned flood data independently of the chat's history service."""
+    manager = DatabaseManager(db_path=str(tmp_path_factory.mktemp("chat-flood") / "observations.db"))
+    source = Path(__file__).resolve().parents[1] / "data/raw/flood_observations.csv"
+    try:
+        assert manager.load_flood_observations_from_csv(str(source)) >= 80
+        return manager.get_flood_observations(limit=1000)
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize(
+    ("query", "district"),
+    [
+        ("Hệ thống có bao nhiêu điểm ngập trong dữ liệu lịch sử?", None),
+        ("Có bao nhiêu điểm ngập lịch sử ở Quận 7?", "Quận 7"),
+        ("Có bao nhiêu điểm ngập lịch sử ở Quận 8?", "Quận 8"),
+        ("Có bao nhiêu điểm ngập lịch sử ở Huyện Nhà Bè?", "Huyện Nhà Bè"),
+    ],
+    ids=["total", "q7", "q8", "nha-be"],
+)
+def test_flood_history_counts_agree_with_sqlite(
+    query: str, district: str | None, flood_snapshot: list[dict], orchestrator: FloodPipelineOrchestrator,
+) -> None:
+    """Compare the human-readable count against independent SQL-backed records."""
+    reply = _send(_session(), orchestrator, query)
+    assert reply.branch_code == "FLOOD_HISTORY", reply.content
+    counts = Counter(record["district"] for record in flood_snapshot)
+    expected = f"{district}: {counts[district]} điểm" if district else f"{len(flood_snapshot)} điểm/đoạn ngập"
+    assert expected in reply.content
+    if district:
+        assert reply.flood_records and all(row["district"] == district for row in reply.flood_records)
+
+
+@pytest.mark.parametrize(
+    ("query", "street"),
+    [
+        ("Đường Huỳnh Tấn Phát ngập do đâu?", "Huỳnh Tấn Phát"),
+        ("Đường Trần Xuân Soạn ngập do mưa hay triều cường? Cho xem dữ liệu lịch sử.", "Trần Xuân Soạn"),
+        ("Nguồn và độ sâu ngập lịch sử trên đường Phạm Thế Hiển là gì?", "Phạm Thế Hiển"),
+        ("Cho xem hồ sơ điểm ngập lịch sử trên đường Nguyễn Bình.", "Nguyễn Bình"),
+    ],
+    ids=["htp", "txs", "pth", "nguyen-binh"],
+)
+def test_flood_explanation_preserves_depth_cause_and_source(
+    query: str, street: str, flood_snapshot: list[dict], orchestrator: FloodPipelineOrchestrator,
+) -> None:
+    """Verify that displayed history and provenance come from records of the requested road."""
+    reply = _send(_session(), orchestrator, query)
+    assert reply.branch_code in {"FLOOD_HISTORY", "TIDE_ADVISOR", "AGENT_TOOL"} and reply.flood_records, reply.content
+    expected = {row["obs_id"]: row for row in flood_snapshot if street in row["road_name"]}
+    for record in reply.flood_records:
+        truth = expected[record["obs_id"]]
+        for field in ("typical_depth_cm", "max_depth_cm", "cause_type", "source_name", "source_url", "recorded_period"):
+            assert record[field] == truth[field], (record["obs_id"], field)
+        assert f"{truth['typical_depth_cm']:.0f} cm" in reply.content
+        assert truth["source_name"] in reply.content
+    assert "nguyên nhân" in reply.content
+    _assert_chips(reply)
+
+
+def _model_answer(**fields: object) -> SimpleNamespace:
+    """Simulate a provider's JSON envelope, leaving schema checks active."""
+    return SimpleNamespace(is_fallback=False, json_data={"confidence": 0.96, **fields})
+
+
+@pytest.mark.parametrize("mode", ("online", "timeout", "offline"))
+@pytest.mark.parametrize(("area_key", "query", "has_conditions"), WEATHER_CASES)
+def test_weather_chat_uses_only_available_current_evidence(
+    mode: str, area_key: str, query: str, has_conditions: bool,
+    orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Use the real weather parser with a stubbed HTTP reply and check the visible result."""
+    reference = AREA_REFERENCES[area_key]
+    area_span = "Nhà Bè" if area_key == "nha be" else reference.area
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    monkeypatch.setenv("GROQ_API_KEY", "weather-test-placeholder")
+    monkeypatch.setattr(
+        "src.ai.conversation_context.execute_llm_request",
+        lambda **_: _model_answer(
+            kind="weather", operation="new", area=area_span, evidence={"area": area_span}
+        ),
+    )
+    response = Mock(spec=requests.Response)
+    response.json.return_value = {
+        "current": {
+            "time": int(datetime.now(timezone.utc).timestamp()), "interval": 900,
+            "precipitation": 0.75, "temperature_2m": 29.0, "apparent_temperature": 33,
+            "relative_humidity_2m": 72, "wind_speed_10m": 8.0, "weather_code": 3,
+        },
+        "current_units": {
+            "precipitation": "mm", "temperature_2m": "°C", "apparent_temperature": "°C",
+            "relative_humidity_2m": "%", "wind_speed_10m": "km/h", "weather_code": "wmo code",
+        },
+    }
+    http = Mock(return_value=response, side_effect=requests.Timeout if mode == "timeout" else None)
+    monkeypatch.setattr("src.database.open_meteo_rain.requests.get", http)
+
+    reply = _send(_session(), orchestrator, query, offline=(mode == "offline"))
+    assert reply.branch_code == "AREA_STATUS", reply.content
+    assert reference.area in reply.content
+    assert any(reference.area in prompt for prompt in _assert_chips(reply))
+    if mode == "offline":
+        http.assert_not_called()
+        assert "dự phòng" in reply.content and "Nguồn: Open-Meteo" not in reply.content
+    else:
+        http.assert_called_once()
+        params = http.call_args.kwargs["params"]
+        assert (params["latitude"], params["longitude"]) == (reference.latitude, reference.longitude)
+        if mode == "timeout":
+            assert "hết thời gian chờ" in reply.content and "mm/giờ" not in reply.content
+        else:
+            assert "3.0 mm/giờ" in reply.content and "Nguồn: Open-Meteo" in reply.content
+            if has_conditions:
+                for value in ("29.0°C", "72%", "8.0 km/giờ", "nhiều mây"):
+                    assert value in reply.content
+    assert "chưa được xác minh" in reply.content or "chưa xác nhận" in reply.content
+
+
+@pytest.mark.parametrize("offline", (False, True), ids=["provider-json", "offline-rules"])
+def test_seven_turn_route_keeps_known_facts_after_switching_topics(
+    offline: bool, orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fill an incomplete route, then change vehicle, rain and destination before and after weather."""
+    cases = (
+        ("Đi đến RMIT bằng Vision", {"kind": "route", "operation": "new",
+                                     "destination": "RMIT", "vehicle_type": "scooter",
+                                     "evidence": {"destination": "RMIT", "vehicle_type": "Vision"}}),
+        ("Mình đang ở Cầu Kênh Tẻ", {"kind": "route", "operation": "continue", "origin": "Cầu Kênh Tẻ",
+                                      "evidence": {"origin": "Cầu Kênh Tẻ"}}),
+        ("Đổi sang xe số", {"kind": "route", "operation": "update", "vehicle_type": "motorbike",
+                            "evidence": {"vehicle_type": "xe số"}}),
+        ("Mưa lớn rồi, tính lại tuyến này", {"kind": "route", "operation": "update", "rain_level": "heavy",
+                                            "evidence": {"rain_level": "Mưa lớn"}}),
+        ("Ý mình là SECC, không phải RMIT", {"kind": "route", "operation": "update", "destination": "SECC",
+                                            "evidence": {"destination": "SECC"}}),
+        ("Quận 7 hiện có mưa không?", {"kind": "weather", "operation": "new", "area": "Quận 7",
+                                       "evidence": {"area": "Quận 7"}}),
+        ("Đổi sang ô tô", {"kind": "route", "operation": "update", "vehicle_type": "car",
+                           "evidence": {"vehicle_type": "ô tô"}}),
+    )
+    replies = {query: payload for query, payload in cases}
+    monkeypatch.setenv("GROQ_API_KEY", "context-test-placeholder")
+
+    def model(*, prompt: str, **_kwargs: object) -> SimpleNamespace:
+        return _model_answer(**replies[prompt.split("TIN NHẮN MỚI: ", 1)[1]])
+
+    monkeypatch.setattr("src.ai.conversation_context.execute_llm_request", model)
+    # Optional route narration also calls the provider. Exercise its safe local response.
+    monkeypatch.setattr("src.ai.llm_provider.call_groq_rest", Mock(side_effect=requests.Timeout))
+    session = _session()
+    _send(session, orchestrator, cases[0][0], offline=offline)
+    pending = session.session_state["chat_context"]
+    assert pending.pending and pending.origin is None and pending.destination == "RMIT"
+    expected_turns = (
+        ("RMIT", VehicleType.SCOOTER, RainLevel.MEDIUM),
+        ("RMIT", VehicleType.MOTORBIKE, RainLevel.MEDIUM),
+        ("RMIT", VehicleType.MOTORBIKE, RainLevel.HEAVY),
+        ("SECC", VehicleType.MOTORBIKE, RainLevel.HEAVY),
+        ("SECC", VehicleType.MOTORBIKE, RainLevel.HEAVY),
+        ("SECC", VehicleType.CAR, RainLevel.HEAVY),
+    )
+    for index, ((query, _), (destination, vehicle, rain)) in enumerate(
+        zip(cases[1:], expected_turns, strict=True), start=2,
+    ):
+        previous = session.session_state["last_trace"]
+        reply = _send(session, orchestrator, query, offline=offline)
+        trace = session.session_state["last_trace"]
+        if index == 6:
+            assert reply.branch_code == "AREA_STATUS" and trace is previous
+        else:
+            assert reply.branch_code in ROUTE_ANSWERS, (index, query, reply.content)
+            assert trace is not previous and trace.computation is not None
+        assert (trace.intent.origin, trace.intent.destination) == ("Cầu Kênh Tẻ", destination)
+        assert (trace.intent.vehicle_type, trace.intent.rain_level) == (vehicle, rain)
+        context: ChatContext = session.session_state["chat_context"]
+        assert not context.pending and context.destination == destination

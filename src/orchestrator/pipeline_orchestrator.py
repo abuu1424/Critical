@@ -25,7 +25,6 @@ from src.schemas.pipeline_schemas import (
     VehicleType,
     VerificationResult,
 )
-from src.ai.area_status import fetch_rain_snapshot_resilient
 from src.ai.intent_extractor import IntentExtractor
 from src.ai.response_generator import ResponseGenerator
 from src.database.open_meteo_rain import OpenMeteoRainService
@@ -76,24 +75,43 @@ class FloodPipelineOrchestrator:
         edge_or_road_name: str,
         reported_status: str,
         water_depth_cm: Optional[float] = None,
+        latitude: Optional[float] = None,
+        longitude: Optional[float] = None,
+        location_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Ghi nhận phản hồi cộng đồng trực tiếp vào bảng `user_feedback` SQLite.
         Đồ thị trong bộ nhớ (EWMA) CHỈ được cập nhật khi đạt đồng thuận (>= 3 báo cáo trùng khớp
         trong 60 phút), để một báo cáo lẻ (nhầm hoặc cố ý sai) không thể làm đổi lộ trình của mọi người.
         """
+        segment_id = None
+        if latitude is not None and longitude is not None:
+            segment_id = self.db_manager.find_nearest_report_segment(
+                latitude, longitude, edge_or_road_name
+            )
         db_result = self.db_manager.insert_user_feedback(
-            edge_sub_id=edge_or_road_name,
+            edge_sub_id=segment_id or edge_or_road_name,
             reported_status=reported_status,
             water_depth_cm=water_depth_cm,
+            alpha_ewma=0.35,
+            routing_eligible=segment_id is not None,
+            location_name=edge_or_road_name,
+            latitude=latitude if segment_id else None,
+            longitude=longitude if segment_id else None,
+            location_source=location_source if segment_id else None,
         )
         in_memory_updated = 0
-        if db_result.get("consensus_reached"):
-            in_memory_updated = self.pathfinder.apply_community_feedback_to_graph(
-                location_or_road_name=edge_or_road_name,
-                reported_status=reported_status,
-                water_depth_cm=water_depth_cm,
-            )
+        if segment_id and db_result.get("consensus_reached"):
+            if hasattr(self.pathfinder, "apply_community_feedback_at_point"):
+                in_memory_updated = self.pathfinder.apply_community_feedback_at_point(
+                    road_name=edge_or_road_name, latitude=latitude, longitude=longitude,
+                    reported_status=reported_status, water_depth_cm=water_depth_cm,
+                )
+            else:
+                in_memory_updated = self.pathfinder.apply_community_feedback_to_graph(
+                    location_or_road_name=segment_id, reported_status=reported_status,
+                    water_depth_cm=water_depth_cm,
+                )
         db_result["in_memory_edges_updated"] = in_memory_updated
         return db_result
 
@@ -183,16 +201,11 @@ class FloodPipelineOrchestrator:
                 if service is None:
                     service = OpenMeteoRainService()
                     self.rain_service = service
-                try:
-                    snapshot = service.fetch(*midpoint, departure_time=intent.departure_time)
-                except ValueError:
-                    snapshot = fetch_rain_snapshot_resilient(
-                        service, midpoint[0], midpoint[1], departure_time=intent.departure_time
-                    )
+                snapshot = service.fetch(*midpoint, departure_time=intent.departure_time)
                 intent.rain_level = snapshot.rain_level
                 rain_context = snapshot.model_dump(mode="json")
                 if snapshot.mm_per_hour <= 0.0 or snapshot.rain_level == RainLevel.NONE:
-                    rain_context["label"] = "Ước tính/dự báo mưa Open-Meteo (☀️ Trời khô ráo, không mưa), không phải đo tại mặt đường"
+                    rain_context["label"] = "Ước tính/dự báo mưa Open-Meteo: không ghi nhận mưa tại điểm mẫu, không phải đo tại mặt đường"
                 else:
                     rain_context["label"] = "Ước tính/dự báo mưa Open-Meteo, không phải đo tại mặt đường"
             except Exception:

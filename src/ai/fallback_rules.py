@@ -194,6 +194,42 @@ class StaticFallbackExtractor:
         "kho rao",
     ]
 
+    @staticmethod
+    def qualitative_report_status(normalized_query: str) -> Optional[FloodReportStatus]:
+        """Map everyday body and wheel comparisons to existing model bands."""
+        if re.search(r"\bnua\s+banh(?:\s+xe)?\s+(?:o\s*to|xe\s*hoi)\b", normalized_query):
+            return FloodReportStatus.DEEP
+        if re.search(r"\b(?:nua\s+banh|ngap\s+banh)(?:\s+xe)?\b", normalized_query):
+            return FloodReportStatus.SHALLOW
+        body_depth = re.search(
+            r"\b(?:ngap|nuoc|muc\s+nuoc)(?:\s+(?:dang|ngap|len))?\s+"
+            r"(?:toi|ngang|qua|den|len|cham)\s+"
+            r"(?P<landmark>dau\s+goi|goi|bap\s+chan|ong\s+chan|dui|eo|hong|"
+            r"bung|nguc|lung|mat\s+ca(?:\s+chan)?|co\s+chan|ban\s+chan|"
+            r"mu\s+ban\s+chan|giay|dep)\b",
+            normalized_query,
+        )
+        if body_depth:
+            shallow_landmark = re.fullmatch(
+                r"mat\s+ca(?:\s+chan)?|co\s+chan|ban\s+chan|mu\s+ban\s+chan|giay|dep",
+                body_depth.group("landmark"),
+            )
+            return FloodReportStatus.SHALLOW if shallow_landmark else FloodReportStatus.DEEP
+        return None
+
+    @classmethod
+    def report_location_mentions(cls, normalized_query: str) -> list[str]:
+        """Return distinct named places, collapsing shorter aliases of one place."""
+        matches = []
+        for place in sorted(cls.KNOWN_LOCATIONS, key=len, reverse=True):
+            normalized_place = strip_vietnamese_accents(place.lower())
+            if re.search(rf"\b{re.escape(normalized_place)}\b", normalized_query) and not any(
+                normalized_place in strip_vietnamese_accents(existing.lower())
+                for existing in matches
+            ):
+                matches.append(place)
+        return matches
+
     @classmethod
     def extract(cls, raw_query: str) -> ExtractedIntent:
         """Bóc tách thực thể từ câu truy vấn tiếng Việt bằng luật tất định.
@@ -213,6 +249,7 @@ class StaticFallbackExtractor:
 
         query = raw_query.strip()
         lower_query = query.lower()
+        norm_query = strip_vietnamese_accents(lower_query)
 
         # 1. Kiểm tra Prompt Injection / Câu hỏi phi giao thông (chuẩn hóa dấu + zero-width)
         if detect_prompt_injection(query):
@@ -231,20 +268,36 @@ class StaticFallbackExtractor:
             for prefix in cls.EXPLICIT_REPORT_PREFIXES
         )
         has_routing_phrase = any(kw in lower_query for kw in cls.ROUTING_INTENT_KEYWORDS)
+        qualitative_status = cls.qualitative_report_status(norm_query)
+        explicit_route_pair = bool(re.search(r"\btu\b.+\b(?:den|toi|sang|ve|qua)\b", norm_query))
 
         origin, destination = (None, None)
-        if not has_explicit_report_prefix:
+        if not has_explicit_report_prefix and not (
+            qualitative_status is not None and not (has_routing_phrase or explicit_route_pair)
+        ):
             origin, destination = cls._extract_origin_destination(query)
 
         # 4. Quyết định xem đây có phải là Báo cáo cộng đồng (REPORT) hay không:
-        norm_query = strip_vietnamese_accents(lower_query)
         detected_depth_cm = cls._extract_report_depth_cm(norm_query)
         has_flood_status_words = (
             any(kw in lower_query for kw in cls.FLOOD_STATUS_KEYWORDS)
             or detected_depth_cm is not None
+            or qualitative_status is not None
         )
-        is_routing_query = (bool(origin and destination) or has_routing_phrase) and not has_explicit_report_prefix
-        is_report = (has_explicit_report_prefix or has_flood_status_words) and not is_routing_query
+        is_routing_query = (
+            bool(origin and destination) or has_routing_phrase or explicit_route_pair
+        ) and not has_explicit_report_prefix
+        asks_about_depth = bool(re.search(r"\b(?:khong|ko|k)\s*[?!.]*$", norm_query))
+        negates_comparison = bool(re.search(
+            r"\b(?:khong|chua)\s+ngap\s+(?:toi|den|ngang|qua|cham|nua)\b",
+            norm_query,
+        ))
+        is_report = (
+            (has_explicit_report_prefix or has_flood_status_words)
+            and not is_routing_query
+            and not asks_about_depth
+            and not negates_comparison
+        )
 
         report_loc = None
         report_status = None
@@ -255,6 +308,8 @@ class StaticFallbackExtractor:
             if report_depth_cm is not None:
                 report_status = FloodReportStatus.from_depth_cm(report_depth_cm)
             # 2. Chi mo ta bang loi -> suy muc do ngap tu cum tu
+            elif qualitative_status is not None:
+                report_status = qualitative_status
             elif any(
                 w in norm_query
                 for w in ["ngap sau", "ngap nang", "lut banh", "chet may", "nuoc chay rat xiet", "sau qua"]
@@ -278,10 +333,15 @@ class StaticFallbackExtractor:
             else:
                 report_status = FloodReportStatus.SHALLOW
 
-            for loc in sorted(cls.KNOWN_LOCATIONS, key=len, reverse=True):
-                if loc.lower() in lower_query or strip_vietnamese_accents(loc) in norm_query:
-                    report_loc = loc
-                    break
+            reported_places = cls.report_location_mentions(norm_query)
+            if len(reported_places) == 1:
+                report_loc = reported_places[0]
+            elif len(reported_places) > 1 and not re.search(r"\b(?:hay|hoac|or)\b", norm_query):
+                # Ví dụ "đường Huỳnh Tấn Phát gần KCX Tân Thuận": chọn trục chính xuất hiện trước
+                report_loc = min(
+                    reported_places,
+                    key=lambda p: norm_query.find(strip_vietnamese_accents(p.lower())),
+                )
             if not report_loc:
                 report_loc = origin or destination
 
@@ -409,6 +469,11 @@ class StaticFallbackExtractor:
                     raw_dest,
                     flags=re.IGNORECASE,
                 ).strip()
+                # A flood observation after the named destination is route context.
+                cleaned_dest = re.split(
+                    r"\s+(?:đường\s+|duong\s+)?(?:ngập|ngap|nước|nuoc)\b",
+                    cleaned_dest, maxsplit=1, flags=re.IGNORECASE,
+                )[0].strip()
 
                 # Dọn dẹp phần đầu câu hỏi của điểm xuất phát
                 cleaned_origin = re.sub(
@@ -519,10 +584,12 @@ def generate_response_fallback(
             status_value if isinstance(status_value, str) else "", "chưa rõ")
         detail = f"Tình trạng: {label}."
         if depth is not None:
-            provenance = {"user_numeric": "do người dùng báo, chưa xác minh",
-                          "representative": "giá trị đại diện suy từ mô tả",
-                          "unknown": "chưa rõ nguồn độ sâu"}.get(source, "chưa rõ nguồn độ sâu")
-            detail += f" Độ sâu {depth:g} cm ({provenance})."
+            if source == "representative":
+                detail += f" Độ sâu khoảng {depth:g} cm."
+            else:
+                provenance = {"user_numeric": "do người dùng báo, chưa xác minh",
+                              "unknown": "chưa rõ nguồn độ sâu"}.get(source, "chưa rõ nguồn độ sâu")
+                detail += f" Độ sâu {depth:g} cm ({provenance})."
         if data.get("save_status") == "saved":
             return f"[GHI NHẬN BÁO NGẬP] Đã lưu báo cáo ở {loc}. {detail}"
         return f"[GHI NHẬN BÁO NGẬP] Chưa lưu được báo cáo ở {loc}. Bạn thử lại nhé. {detail}"

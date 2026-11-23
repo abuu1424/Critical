@@ -93,6 +93,11 @@ Neu hoi tu diem di den diem den, "is_community_report" la false du co tu ngap.
 Bao cao: "report_location" phai duoc neu; so do sau cm/m/tac chi dien khi co can cu.
 "report_flood_status": 0 cm = "dry", 0-20 cm = "shallow", >20 cm = "deep".
 Neu chi co mo ta bang loi thi de "report_depth_cm" = null.
+"Ngap toi goi", "nuoc ngang mat ca chan", "nua banh xe" la mo ta muc ngap
+neu co dia diem; khong coi "toi dau goi" la diem den. "Nua banh xe" khong ro
+loai xe thi dung muc shallow, khong hoi them loai xe.
+Mua di kem mo ta ngap khong bien bao cao thanh hoi thoi tiet. Cau hoi va phu dinh
+ve muc ngap khong phai bao cao quan sat.
 Khong tu tinh duong, rui ro, hoac them loi khuyen. Khong them van ban ngoai JSON.
 """
 

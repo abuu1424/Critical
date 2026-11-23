@@ -20,6 +20,7 @@ except ImportError:
 from src.schemas.pipeline_schemas import ComputationResult
 from src.ui.charts import _build_3d_terrain_surface_figure
 from src.ui.embed import embed_html
+from src.ui.theme_mode import themed_plotly_chart
 
 
 def _render_folium_component(m: folium.Map, height: int = 580, map_key: str = "folium_map") -> None:
@@ -27,6 +28,14 @@ def _render_folium_component(m: folium.Map, height: int = 580, map_key: str = "f
     Hiển thị bản đồ Folium tức thì qua embed_html (st.iframe), chuẩn hóa CSS trong iframe
     và giảm độ đậm nhãn khu phố khi chưa zoom gần.
     """
+    if st.session_state.get("ui_dark_mode", False):
+        # Giao diện tối: chỉ đảo màu lớp ô bản đồ (tile) trong tài liệu của chính bản đồ; đường đi và marker giữ màu.
+        m.get_root().header.add_child(folium.Element(
+            "<style>"
+            ".leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9) saturate(0.7); }"
+            ".leaflet-container { background: #0D1117 !important; }"
+            "</style>"
+        ))
     if hasattr(st, "iframe") or st_folium is None:
         raw_html = m._repr_html_()
         clean_iframe_css = (
@@ -80,7 +89,10 @@ def render_2d_route_map(
     selected_route: str = "both",
     map_height: int = 580,
 ) -> None:
-    """Hiển thị Bản đồ Lộ trình 2D tương tác kèm nút Toàn màn hình."""
+    """
+    Hiển thị Bản đồ Lộ trình 2D tương tác kèm nút Toàn màn hình.
+    Đường vẽ lộ trình bám sát hình học tim đường từ `p_snap` đầu tiên đến `p_snap` cuối.
+    """
     m = folium.Map(
         location=[(orig_coords[0] + dest_coords[0]) / 2.0, (orig_coords[1] + dest_coords[1]) / 2.0],
         zoom_start=14,
@@ -95,7 +107,7 @@ def render_2d_route_map(
     ).add_to(m)
 
     if show_routes:
-        if selected_route in ("both", "shortest"):
+        if selected_route in ("both", "shortest") and len(computation.shortest_path.coordinates) >= 2:
             folium.PolyLine(
                 computation.shortest_path.coordinates,
                 color="#DC2626",
@@ -108,7 +120,7 @@ def render_2d_route_map(
                 ),
             ).add_to(m)
 
-        if selected_route in ("both", "safe"):
+        if selected_route in ("both", "safe") and len(computation.flood_aware_path.coordinates) >= 2:
             folium.PolyLine(
                 computation.flood_aware_path.coordinates,
                 color="#10B981",
@@ -192,7 +204,7 @@ def render_3d_map(
     - Nhãn công trình/khu phố chỉ hiển thị gọn qua tooltip khi trỏ chuột hoặc zoom gần.
     """
     if terrain_mode:
-        st.plotly_chart(
+        themed_plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
             width="stretch",
             config={"displayModeBar": False},
@@ -203,7 +215,7 @@ def render_3d_map(
     try:
         import pydeck as pdk
     except ImportError:
-        st.plotly_chart(
+        themed_plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
             width="stretch",
             config={"displayModeBar": False},

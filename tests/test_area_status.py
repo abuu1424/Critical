@@ -5,9 +5,11 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+import requests
 
 from src.ai.area_status import area_status_reference, render_area_status
-from src.database.open_meteo_rain import RainSnapshot
+from src.ai.conversation_context import ChatContext, ChatKind, ChatTurnResult
+from src.database.open_meteo_rain import OpenMeteoRainService, RainSnapshot, WeatherSnapshot
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch
 from src.ui.chat_assistant import generate_conversational_reply_with_badge, process_user_chat_turn
 
@@ -204,3 +206,149 @@ def test_online_status_query_fetches_live_rain_when_service_available(monkeypatc
     assert trace is None and message.branch_code == "AREA_STATUS"
     assert service.calls == [(10.740447, 106.700887)]
     assert "1.2 mm/giờ" in message.content
+
+
+def test_weather_question_includes_available_conditions_without_extra_fetch(monkeypatch):
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    rain_service = FakeRainService()
+    calls = []
+
+    def fetch_weather(latitude, longitude):
+        calls.append((latitude, longitude))
+        return WeatherSnapshot(
+            rain=rain_service.fetch(latitude, longitude), temperature_c=30.2,
+            feels_like_c=35.1, humidity_percent=78, wind_kmh=12.4,
+            weather_code=3,
+        )
+
+    rain_service.fetch_weather = fetch_weather
+    text, _ = render_area_status(
+        area_status_reference("Thời tiết Quận 7 thế nào?"), offline=False,
+        rain_service=rain_service, compact=True, user_query="Thời tiết Quận 7 thế nào?",
+    )
+    assert calls == [(10.740447, 106.700887)]
+    assert len(rain_service.calls) == 1
+    assert "30.2°C" in text and "cảm giác 35.1°C" in text
+    assert "78%" in text and "12.4 km/giờ" in text
+    assert "nhiều mây" in text.lower()
+    assert "1.2 mm/giờ" in text and "Open-Meteo" in text
+    assert "giờ Việt Nam" in text
+
+
+def test_combined_weather_and_flood_question_covers_both(monkeypatch):
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    service = FakeRainService()
+    service.fetch_weather = lambda lat, lon: WeatherSnapshot(
+        rain=service.fetch(lat, lon), temperature_c=30.2,
+    )
+    text, _ = render_area_status(
+        area_status_reference("Thời tiết và ngập Quận 7 thế nào?"), offline=False,
+        rain_service=service, compact=True,
+        user_query="Thời tiết và ngập Quận 7 thế nào?",
+    )
+    assert "30.2°C" in text
+    assert "chưa có quan trắc ngập mặt đường" in text.lower()
+
+
+def test_direct_weather_path_also_shows_conditions(monkeypatch):
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    service = FakeRainService()
+    service.fetch_weather = lambda lat, lon: WeatherSnapshot(
+        rain=service.fetch(lat, lon), temperature_c=30.2,
+    )
+    text, _ = render_area_status(
+        area_status_reference("Thời tiết Quận 7 thế nào?"), offline=False,
+        rain_service=service, compact=False,
+        user_query="Thời tiết Quận 7 thế nào?",
+    )
+    assert "30.2°C" in text
+
+
+def test_rain_question_does_not_claim_sunshine_from_zero_precipitation(monkeypatch):
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    rain = FakeRainService().fetch(10.740447, 106.700887)
+    rain = rain.model_copy(update={"mm_per_hour": 0, "rain_level": RainLevel.NONE})
+    service = SimpleNamespace(fetch_weather=lambda *a: WeatherSnapshot(rain=rain, weather_code=3))
+    text, _ = render_area_status(
+        area_status_reference("Quận 7 có mưa không?"), offline=False,
+        rain_service=service, compact=True, user_query="Quận 7 có mưa không?",
+    )
+    assert "không ghi nhận mưa" in text.lower()
+    assert "☀️" not in text and "trời khô ráo" not in text.lower()
+    assert "nhiệt độ" not in text.lower()
+
+
+def test_flood_question_does_not_infer_road_flooding(monkeypatch):
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    text, _ = render_area_status(
+        area_status_reference("Quận 7 có ngập không?"), offline=False,
+        rain_service=FakeRainService(), compact=True,
+        user_query="Quận 7 có ngập không?",
+    )
+    assert "chưa có quan trắc ngập mặt đường" in text.lower()
+    assert "1.2 mm/giờ" in text
+
+
+@pytest.mark.parametrize(("error", "reason"), [
+    (requests.Timeout("secret-url"), "hết thời gian chờ"),
+    (requests.ConnectionError("secret-url"), "không kết nối được"),
+    (ValueError("Weather data is stale"), "dữ liệu quá cũ"),
+    (ValueError("secret-value"), "dữ liệu không hợp lệ"),
+])
+def test_weather_source_error_is_classified_without_leaking_details(monkeypatch, error, reason):
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+
+    def fail(*args):
+        raise error
+
+    service = SimpleNamespace(fetch=fail)
+    text, badge = render_area_status(
+        area_status_reference("Thời tiết Quận 7 thế nào?"), offline=False,
+        rain_service=service, compact=True, user_query="Thời tiết Quận 7 thế nào?",
+    )
+    assert reason in text
+    assert "chưa" in text.lower() and "ngập" in text.lower()
+    assert "secret" not in text and "secret" not in badge
+
+
+def test_normal_weather_chat_does_not_call_second_llm(monkeypatch):
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setattr("src.ai.area_status.execute_llm_request",
+                        lambda **kwargs: pytest.fail("second LLM call"))
+    service = FakeRainService()
+    orchestrator = SimpleNamespace(rain_service=service)
+    understood = ChatTurnResult(ChatKind.WEATHER, ChatContext(), area="quan 7")
+    message, trace = process_user_chat_turn(
+        "Quận 7 có mưa không?", orchestrator, understanding=understood,
+    )
+    assert trace is None and "1.2 mm/giờ" in message.content
+    assert len(service.calls) == 1
+
+
+def test_stale_provider_reply_is_not_retried_with_its_own_clock(monkeypatch):
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    calls = []
+
+    class StaleResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "current_units": {"precipitation": "mm"},
+                "current": {"precipitation": 0, "interval": 900, "time": 1},
+            }
+
+    monkeypatch.setattr("src.database.open_meteo_rain.requests.get",
+                        lambda *a, **k: calls.append(k) or StaleResponse())
+    text, _ = render_area_status(
+        area_status_reference("Quận 7 có mưa không?"), offline=False,
+        rain_service=OpenMeteoRainService(), compact=True,
+        user_query="Quận 7 có mưa không?",
+    )
+    assert len(calls) == 1
+    assert "dữ liệu quá cũ" in text
+    assert "0.0 mm/giờ" not in text

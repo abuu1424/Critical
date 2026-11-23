@@ -65,6 +65,12 @@ def resolve_place(span: str, proposed: str) -> PlaceResolution:
         source == claim and SpatialService.geocode_offline(span) is not None
     )
     candidates = _candidates()
+    # A bare area name can refer to a road, bridge, market, or industrial zone.
+    # Check those competing landmarks before accepting an exact road spelling.
+    suffix = [(name, coords) for name, norm, coords in candidates
+              if len(source) >= 6 and norm.endswith(f" {source}")]
+    if source not in {"quan 7", "quan 8", "nha be"} and len({coords for _, coords in suffix}) > 1:
+        return PlaceResolution(ambiguous=True)
     exact = [(name, coords) for name, norm, coords in candidates if norm == source]
     if exact:
         allowed = {coords for _, coords in exact}
@@ -72,15 +78,26 @@ def resolve_place(span: str, proposed: str) -> PlaceResolution:
             return PlaceResolution(value=span)
         return PlaceResolution()
 
-    # A shortened name such as "Tân Thuận" may denote several distinct places.
-    suffix = [(name, coords) for name, norm, coords in candidates
-              if len(source) >= 6 and norm.endswith(f" {source}")]
-    if len({coords for _, coords in suffix}) > 1:
-        return PlaceResolution(ambiguous=True)
+    # Initialisms such as "FV" may have several spellings for one physical POI.
+    if span.isupper() and len(source) >= 2:
+        initials = [(name, coords) for name, norm, coords in candidates
+                    if norm.endswith(f" {source}")]
+        if len({coords for _, coords in initials}) == 1 and initials:
+            claimed = next((name for name, _ in initials
+                            if normalize_for_security(name) == claim), None)
+            if claimed is not None or source == claim:
+                canonical = claimed or max((name for name, _ in initials), key=len)
+                return PlaceResolution(value=canonical, correction=(span, canonical))
 
+    # A shortened name such as "Tân Thuận" may denote several distinct places.
     limit = 1 if len(source) <= 7 else 2
-    ranked = [(name, coords, _distance(source, norm)) for name, norm, coords in candidates
-              if abs(len(source) - len(norm)) <= limit]
+    src_digits = tuple(c for c in source if c.isdigit())
+    ranked = [
+        (name, coords, _distance(source, norm))
+        for name, norm, coords in candidates
+        if abs(len(source) - len(norm)) <= limit
+        and (not src_digits or src_digits == tuple(c for c in norm if c.isdigit()))
+    ]
     if not ranked:
         return PlaceResolution(value=span) if locatable_as_written else PlaceResolution()
     best = min(score for _, _, score in ranked)
