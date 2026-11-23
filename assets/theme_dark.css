@@ -427,13 +427,8 @@ div[data-baseweb="tooltip"] > div {
     border: 1px solid rgba(45, 212, 191, 0.45) !important;
 }
 
-.stApp button[kind="primary"]:hover,
-.stApp button[kind="primary"]:hover:not(:disabled),
-.stApp button[kind="primary"]:focus:not(:disabled),
-.stApp button[kind="primary"]:active:not(:disabled) {
-    /* ui_v2.css dùng --v2-primary-hover (teal-300) cho hover: chữ trắng trên nền đó gần như không đọc được */
+.stApp button[kind="primary"]:hover {
     background: #14857B !important;
-    color: #FFFFFF !important;
 }
 
 .stApp button[kind="secondary"],
@@ -589,15 +584,3 @@ div[data-baseweb="tooltip"] > div {
 
 .stApp .wx-notice-info { background: rgba(88, 166, 255, 0.10) !important; border-color: rgba(88, 166, 255, 0.35) !important; color: #A5D6FF !important; }
 .stApp .wx-notice-warn { background: rgba(227, 179, 65, 0.10) !important; border-color: rgba(227, 179, 65, 0.40) !important; color: #E3B341 !important; }
-
-/* Khung giải thích dữ liệu ngập (giao diện tối) */
-.flood-explainer { color: #C9D1D9; }
-.flood-explainer .fx-title { color: #E6EDF3; }
-.flood-explainer .fx-row { border-bottom-color: #30363D; }
-.flood-explainer .fx-key { color: #2DD4BF; }
-.flood-explainer .fx-formula { background: #0D1117; color: #E6EDF3; border: 1px solid #30363D; }
-.flood-explainer .fx-counts { color: #8B949E; }
-.flood-explainer .fx-limit { color: #FCD34D; background: rgba(251, 191, 36, 0.08); border-color: rgba(251, 191, 36, 0.35); }
-.flood-explainer .fx-warn { color: #FCA5A5; background: rgba(248, 113, 113, 0.10); border-color: rgba(248, 113, 113, 0.40); }
-
-.route-field-label { color: #E2E8F0 !important; }

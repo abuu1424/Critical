@@ -2061,17 +2061,8 @@ div[data-testid="stExpander"] summary {
 
     .fa-header-right {
         width: 100%;
-        min-width: 0;
-        flex-shrink: 1;
-        flex-wrap: wrap !important;   /* chip xuống dòng thay vì tràn ra ngoài màn hình */
         justify-content: flex-start !important;
-        overflow-x: visible;
-        row-gap: 6px;
-    }
-
-    .fa-header-chip {
-        white-space: normal;
-        max-width: 100%;
+        overflow-x: auto;
     }
 
     /* Thanh Tab Bar cuộn ngang trên điện thoại (< 768px) */
