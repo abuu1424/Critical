@@ -562,6 +562,7 @@ def _render_page_map(
                             "Số nhà, tên đường hoặc địa điểm",
                             "ui_origin_field",
                             st.session_state.get("origin_input", ""),
+                            "origin_input",
                             dark=_is_dark_mode_for_inputs(),
                         )
                     else:
@@ -594,6 +595,7 @@ def _render_page_map(
                             "VD: ĐH Tôn Đức Thắng",
                             "ui_dest_field",
                             st.session_state.get("dest_input", ""),
+                            "dest_input",
                             dark=_is_dark_mode_for_inputs(),
                         )
                     else:

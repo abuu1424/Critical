@@ -85,11 +85,19 @@ def render_address_searchbox(
     placeholder: str,
     widget_key: str,
     current_value: str,
+    state_key: str,
     dark: bool = False,
     search_fn: Optional[Callable[[str], List[Tuple[str, str]]]] = None,
 ) -> str:
     """Vẽ ô có gợi ý; trả về chữ hiện tại của ô (chữ đang gõ hoặc gợi ý đã chọn)."""
     sb_key = SEARCHBOX_KEYS[widget_key]
+
+    def _on_clear() -> None:
+        # Dấu ✕ trong ô: thư viện mặc định "đặt lại về giá trị ban đầu" (chính là chữ đang có) nên không xóa được.
+        # Xóa hẳn chữ trong app và bỏ trạng thái của ô để lần vẽ sau ô trống.
+        st.session_state[state_key] = ""
+        st.session_state.pop(sb_key, None)
+
     value = st_searchbox(
         search_fn or suggestion_options,
         placeholder=placeholder,
@@ -101,6 +109,7 @@ def render_address_searchbox(
         edit_after_submit="disabled",
         debounce=200,
         key=sb_key,
+        reset_function=_on_clear,
         style_overrides=_style(dark),
     )
     if value is None:
