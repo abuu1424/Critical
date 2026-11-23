@@ -141,7 +141,7 @@ def main() -> None:
                 "Thời tiết",
                 "Chấp nhận đi vòng tối đa (%)",
                 "Tìm đường an toàn",
-                "Tuyến mẫu & danh bạ 2.256 đường",
+                f"Tuyến mẫu & danh bạ {get_autocomplete_service().street_count_label()} đường",
                 "Chỉ đường từng chặng",
                 "Mở trong Google Maps",
                 "Sao chép link",
