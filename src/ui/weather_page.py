@@ -33,10 +33,10 @@ RAIN_LEVEL_VN = {"none": "Khô ráo", "light": "Mưa nhỏ", "medium": "Mưa v�
 REFRESH_SECONDS = 600
 
 # Màu biểu đồ (bộ màu đã kiểm tra bằng validate_palette của skill dataviz trên nền trắng).
-_TEMP_COLOR = "#C2410C"
-_RAIN_COLOR = "#0369A1"
-_GRID = "#E2E8F0"
-_INK_MUTED = "#475569"
+_TEMP_COLOR = "#A84F18"
+_RAIN_COLOR = "#1F5F99"
+_GRID = "#E3E0D8"
+_INK_MUTED = "#4A5361"
 
 
 # ---------------------------------------------------------------- định dạng (hàm thuần, có test)
@@ -117,10 +117,10 @@ def _base_layout(fig: go.Figure, height: int, y_title: str) -> go.Figure:
         margin=dict(l=8, r=8, t=8, b=8),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Be Vietnam Pro, Inter, system-ui, sans-serif", size=12, color=_INK_MUTED),
+        font=dict(family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Arial, sans-serif", size=12, color=_INK_MUTED),
         showlegend=False,
         hovermode="x unified",
-        hoverlabel=dict(bgcolor="#FFFFFF", bordercolor=_GRID, font=dict(color="#0F172A", size=12)),
+        hoverlabel=dict(bgcolor="#FFFFFF", bordercolor=_GRID, font=dict(color="#1B2430", size=12)),
         xaxis=dict(showgrid=False, linecolor=_GRID, tickformat="%H:%M<br>%d/%m", ticks="", nticks=8),
         yaxis=dict(gridcolor=_GRID, zeroline=False, title=dict(text=y_title, font=dict(size=11)), ticks=""),
     )
@@ -133,7 +133,7 @@ def build_temperature_chart(hours: List[HourPoint]) -> go.Figure:
     ys = [h.temperature_c for h in hours]
     fig = go.Figure(go.Scatter(
         x=xs, y=ys, mode="lines", line=dict(color=_TEMP_COLOR, width=2, shape="spline", smoothing=0.6),
-        fill="tozeroy", fillcolor="rgba(194,65,12,0.08)",
+        fill="tozeroy", fillcolor="rgba(168,79,24,0.08)",
         hovertemplate="<b>%{y:.1f} °C</b><extra></extra>", name="Nhiệt độ",
     ))
     valid = [y for y in ys if y is not None]

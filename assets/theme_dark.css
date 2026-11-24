@@ -3,10 +3,9 @@
    FloodAware — Bảng màu giao diện TỐI (chỉ được nhúng khi người dùng bật "Chế độ tối").
 
    Nguồn tham khảo bảng màu (các design system được dùng rộng rãi):
-   - GitHub Primer (dark default): canvas #0D1117, overlay #161B22, border #30363D,
-     fg #E6EDF3, fg-muted #8B949E, semantic: blue #58A6FF, yellow #E3B341, orange #F0883E, red #F85149.
-   - Tailwind CSS Teal: teal-400 #2DD4BF (chữ nhấn trên nền tối), teal-700 #0F766E (nền nút, giữ nguyên
-     thương hiệu để chữ trắng đạt tương phản ≥ 4.5:1).
+   - Bảng "Bản đồ thủy văn" (bản tối): nền #15191E, thẻ #1D2329, viền #313A43, chữ #E8ECEF,
+     chữ phụ #929CA6; xanh nước #6CA6DB (chữ nhấn trên nền tối), #1F5F99 (nền nút, chữ trắng ≥ 4.5:1);
+     vàng #D9B54A, cam #E39552, đỏ #E5675C, xanh lá #5DB07E.
 
    Cơ chế: ghi đè biến CSS của assets/theme.css + vài ghi đè cho widget gốc của Streamlit
    (input, select, button, chat input, popover) và các style inline màu sáng.
@@ -16,51 +15,52 @@
 :root {
     color-scheme: dark;
 
-    --primary: #0F766E;
-    --primary-hover: #14B8A6;
-    --primary-soft: rgba(45, 212, 191, 0.28);
-    --primary-light: rgba(45, 212, 191, 0.10);
-    --primary-text: #2DD4BF;
-    --accent: #58A6FF;
+    --primary: #1F5F99;
+    --primary-hover: #3F86C6;
+    --primary-soft: rgba(108, 166, 219, 0.28);
+    --primary-light: rgba(108, 166, 219, 0.10);
+    --primary-text: #6CA6DB;
+    --accent: #6CA6DB;
 
-    --risk-safe: #58A6FF;
-    --risk-safe-bg: rgba(88, 166, 255, 0.12);
-    --risk-safe-border: rgba(88, 166, 255, 0.40);
-    --risk-low: #E3B341;
-    --risk-low-bg: rgba(227, 179, 65, 0.12);
-    --risk-low-border: rgba(227, 179, 65, 0.40);
-    --risk-mid: #F0883E;
-    --risk-mid-bg: rgba(240, 136, 62, 0.12);
-    --risk-mid-border: rgba(240, 136, 62, 0.40);
-    --risk-high: #F85149;
-    --risk-high-bg: rgba(248, 81, 73, 0.12);
-    --risk-high-border: rgba(248, 81, 73, 0.45);
+    --risk-safe: #6CA6DB;
+    --risk-safe-bg: rgba(108, 166, 219, 0.12);
+    --risk-safe-border: rgba(108, 166, 219, 0.40);
+    --risk-low: #D9B54A;
+    --risk-low-bg: rgba(217, 181, 74, 0.12);
+    --risk-low-border: rgba(217, 181, 74, 0.40);
+    --risk-mid: #E39552;
+    --risk-mid-bg: rgba(227, 149, 82, 0.12);
+    --risk-mid-border: rgba(227, 149, 82, 0.40);
+    --risk-high: #E5675C;
+    --risk-high-bg: rgba(229, 103, 92, 0.12);
+    --risk-high-border: rgba(229, 103, 92, 0.45);
 
-    --safe: #3FB950;
-    --safe-bg: rgba(63, 185, 80, 0.12);
-    --safe-border: rgba(63, 185, 80, 0.40);
-    --warning: #F0883E;
-    --danger: #F85149;
-    --danger-bg: rgba(248, 81, 73, 0.12);
-    --danger-border: rgba(248, 81, 73, 0.45);
-    --info: #58A6FF;
+    --safe: #5DB07E;
+    --safe-bg: rgba(93, 176, 126, 0.12);
+    --safe-border: rgba(93, 176, 126, 0.40);
+    --warning: #E39552;
+    --danger: #E5675C;
+    --danger-bg: rgba(229, 103, 92, 0.12);
+    --danger-border: rgba(229, 103, 92, 0.45);
+    --info: #6CA6DB;
 
-    --bg-main: #0D1117;
-    --surface: #161B22;
-    --surface-subtle: #1C2128;
-    --heading: #E6EDF3;
-    --body-text: #C9D1D9;
-    --muted-text: #8B949E;
-    --border-color: #30363D;
+    --bg-main: #15191E;
+    --surface: #1D2329;
+    --surface-subtle: #222930;
+    --heading: #E8ECEF;
+    --body-text: #C5CCD3;
+    --muted-text: #929CA6;
+    --muted-text-on-page: #929CA6;
+    --border-color: #313A43;
 
-    --shadow-card: 0 0 0 1px rgba(240, 246, 252, 0.04), 0 4px 16px rgba(1, 4, 9, 0.55);
-    --shadow-card-hover: 0 0 0 1px rgba(240, 246, 252, 0.08), 0 8px 24px rgba(1, 4, 9, 0.65);
+    --shadow-card: 0 0 0 1px rgba(232, 236, 239, 0.04);
+    --shadow-card-hover: 0 0 0 1px rgba(232, 236, 239, 0.08);
 }
 
 html,
 body,
 .stApp {
-    background-color: #0D1117 !important;
+    background-color: #15191E !important;
     color-scheme: dark;
 }
 
@@ -83,13 +83,13 @@ body,
 
 .stApp input::placeholder,
 .stApp textarea::placeholder {
-    color: #6E7681 !important;
+    color: #737D88 !important;
 }
 
 /* ---------- Header thương hiệu ---------- */
 .stApp .fa-header {
-    background: #161B22 !important;
-    border-color: #30363D !important;
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
     color: var(--heading) !important;
 }
 
@@ -102,13 +102,13 @@ body,
 }
 
 .stApp .fa-brand-divider {
-    background: #30363D !important;
+    background: #313A43 !important;
 }
 
 .stApp .fa-header-chip:not(.active) {
-    background: #21262D !important;
+    background: #262D35 !important;
     color: var(--heading) !important;
-    border-color: #30363D !important;
+    border-color: #313A43 !important;
 }
 
 /* ---------- Widget gốc của Streamlit ---------- */
@@ -120,8 +120,8 @@ body,
 .stApp div[data-testid="stTextInputRootElement"],
 .stApp div[data-testid="stSelectbox"] > div:not([data-testid="stWidgetLabel"]) div[class*="st-emotion-cache"],
 .stApp div[data-testid="stTextInput"] > div:not([data-testid="stWidgetLabel"]) div[class*="st-emotion-cache"] {
-    background-color: #0D1117 !important;
-    border-color: #30363D !important;
+    background-color: #15191E !important;
+    border-color: #313A43 !important;
     color: var(--heading) !important;
 }
 
@@ -134,8 +134,8 @@ body,
 div[data-baseweb="popover"] > div,
 div[data-baseweb="popover"] ul,
 div[data-baseweb="menu"] {
-    background-color: #161B22 !important;
-    border: 1px solid #30363D !important;
+    background-color: #1D2329 !important;
+    border: 1px solid #313A43 !important;
 }
 
 div[data-baseweb="popover"] li,
@@ -147,20 +147,20 @@ div[data-baseweb="menu"] li {
 div[data-baseweb="popover"] li:hover,
 div[data-baseweb="menu"] li:hover,
 div[data-baseweb="menu"] li[aria-selected="true"] {
-    background-color: #21262D !important;
+    background-color: #262D35 !important;
 }
 
 .stApp .stButton > button:not([kind="primary"]),
 .stApp button[data-testid="stBaseButton-secondary"] {
-    background: #21262D !important;
-    border-color: #30363D !important;
+    background: #262D35 !important;
+    border-color: #313A43 !important;
     color: var(--heading) !important;
     box-shadow: none !important;
 }
 
 .stApp .stButton > button:not([kind="primary"]):hover,
 .stApp button[data-testid="stBaseButton-secondary"]:hover {
-    background: #30363D !important;
+    background: #313A43 !important;
     border-color: var(--primary-text) !important;
     color: var(--primary-text) !important;
 }
@@ -173,67 +173,67 @@ div[data-baseweb="menu"] li[aria-selected="true"] {
 }
 
 .stApp .stButton > button[kind="primary"] {
-    border: 1px solid rgba(45, 212, 191, 0.45) !important;
+    border: 1px solid rgba(108, 166, 219, 0.45) !important;
 }
 
 .stApp div[data-testid="stChatInput"],
 .stApp div[data-testid="stChatInput"] > div,
 .stApp div[data-testid="stChatInput"] textarea {
-    background: #0D1117 !important;
-    border-color: #30363D !important;
+    background: #15191E !important;
+    border-color: #313A43 !important;
     color: var(--heading) !important;
 }
 
 .stApp div[data-testid="stExpander"],
 .stApp div[data-testid="stVerticalBlockBorderWrapper"] {
-    background: #161B22 !important;
-    border-color: #30363D !important;
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
 }
 
 .stApp div[role="radiogroup"] {
-    background: #161B22 !important;
-    border-color: #30363D !important;
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
 }
 
 .stApp div[role="radiogroup"] > label:hover {
-    background: #21262D !important;
+    background: #262D35 !important;
 }
 
 .stApp div[data-testid="stCheckbox"] {
-    background: #161B22 !important;
-    border-color: #30363D !important;
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
 }
 
 .stApp div[data-testid="stAlert"],
 .stApp div[data-testid="stCode"],
 .stApp pre {
-    background: #0D1117 !important;
-    border: 1px solid #30363D !important;
+    background: #15191E !important;
+    border: 1px solid #313A43 !important;
     color: var(--heading) !important;
 }
 
 .stApp div[data-testid="stTooltipContent"],
 div[data-baseweb="tooltip"] > div {
-    background: #21262D !important;
+    background: #262D35 !important;
     color: var(--heading) !important;
 }
 
 /* ---------- Chat ---------- */
 .stApp .chat-viewport,
 .stApp .chat-viewport-tall {
-    background: #0D1117 !important;
-    border-color: #30363D !important;
+    background: #15191E !important;
+    border-color: #313A43 !important;
 }
 
 .stApp .chat-bubble.assistant {
-    background: #161B22 !important;
-    border-color: #30363D !important;
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
     color: var(--heading) !important;
     box-shadow: none !important;
 }
 
 .stApp .chat-bubble.user {
-    background: #0F766E !important;
+    background: #1F5F99 !important;
     color: #FFFFFF !important;
 }
 
@@ -243,110 +243,110 @@ div[data-baseweb="tooltip"] > div {
 }
 
 .stApp .chat-route-pill {
-    color: #7EE787 !important;
+    color: #8FCFA6 !important;
 }
 
 .stApp .chat-table-wrap {
-    background: #0D1117 !important;
-    border-color: #30363D !important;
+    background: #15191E !important;
+    border-color: #313A43 !important;
 }
 
 .stApp .chat-md-table th {
-    background: #161B22 !important;
-    color: #E6EDF3 !important;
-    border-bottom-color: #30363D !important;
+    background: #1D2329 !important;
+    color: #E8ECEF !important;
+    border-bottom-color: #313A43 !important;
 }
 
 .stApp .chat-md-heading {
-    color: #E6EDF3 !important;
+    color: #E8ECEF !important;
 }
 
 .stApp .chat-md-table td {
-    color: #C9D1D9 !important;
-    border-bottom-color: #21262D !important;
+    color: #C5CCD3 !important;
+    border-bottom-color: #262D35 !important;
 }
 
 .stApp .chat-table-pill-ok {
-    background: rgba(46, 160, 67, 0.22) !important;
-    color: #7EE787 !important;
+    background: rgba(93, 176, 126, 0.22) !important;
+    color: #8FCFA6 !important;
 }
 
 .stApp .chat-table-pill-warn {
-    background: rgba(210, 153, 34, 0.22) !important;
-    color: #F2CC60 !important;
+    background: rgba(201, 162, 39, 0.22) !important;
+    color: #E6C56A !important;
 }
 
 .stApp .typing-indicator {
-    background: #161B22 !important;
-    border-color: #30363D !important;
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
 }
 
 /* ---------- Thẻ lộ trình: ghi đè style inline màu sáng ---------- */
 .stApp .route-compact-box.shortest,
 .stApp .route-compact-box.shortest[style] {
-    background: rgba(248, 81, 73, 0.08) !important;
-    border-color: rgba(248, 81, 73, 0.50) !important;
+    background: rgba(229, 103, 92, 0.08) !important;
+    border-color: rgba(229, 103, 92, 0.50) !important;
 }
 
 .stApp .route-compact-box.safe,
 .stApp .route-compact-box.safe[style] {
-    background: rgba(63, 185, 80, 0.08) !important;
-    border-color: rgba(63, 185, 80, 0.50) !important;
+    background: rgba(93, 176, 126, 0.08) !important;
+    border-color: rgba(93, 176, 126, 0.50) !important;
 }
 
 .stApp .route-detour-footer,
 .stApp .route-detour-footer[style] {
-    background: #161B22 !important;
-    border-color: #30363D !important;
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
     color: var(--heading) !important;
 }
 
 /* Trình duyệt chuẩn hoá style inline sang dạng rgb(...), nên selector dùng rgb thay vì hex. */
-.stApp [style*="color: rgb(15, 23, 42)"],
+.stApp [style*="color: rgb(27, 36, 48)"],
 .stApp .route-detour-footer b,
 .stApp .route-distance-big {
     color: var(--heading) !important;
 }
 
-.stApp [style*="color: rgb(51, 65, 85)"] {
+.stApp [style*="color: rgb(58, 67, 80)"] {
     color: var(--body-text) !important;
 }
 
-.stApp [style*="color: rgb(100, 116, 139)"] {
+.stApp [style*="color: rgb(91, 101, 115)"] {
     color: var(--muted-text) !important;
 }
 
-.stApp [style*="color: rgb(220, 38, 38)"] {
-    color: #F85149 !important;
+.stApp [style*="color: rgb(200, 56, 46)"] {
+    color: #E5675C !important;
 }
 
-.stApp [style*="color: rgb(5, 150, 105)"] {
-    color: #3FB950 !important;
+.stApp [style*="color: rgb(39, 122, 79)"] {
+    color: #5DB07E !important;
 }
 
 .stApp .badge-risk-high[style] {
-    background: rgba(248, 81, 73, 0.15) !important;
-    color: #FF7B72 !important;
-    border-color: rgba(248, 81, 73, 0.45) !important;
+    background: rgba(229, 103, 92, 0.15) !important;
+    color: #EE8A80 !important;
+    border-color: rgba(229, 103, 92, 0.45) !important;
 }
 
 .stApp .badge-risk-safe[style] {
-    background: rgba(63, 185, 80, 0.15) !important;
-    color: #56D364 !important;
-    border-color: rgba(63, 185, 80, 0.45) !important;
+    background: rgba(93, 176, 126, 0.15) !important;
+    color: #6FBF8D !important;
+    border-color: rgba(93, 176, 126, 0.45) !important;
 }
 
 .stApp .map-floating-legend {
-    background: rgba(22, 27, 34, 0.92) !important;
-    border-color: #30363D !important;
+    background: rgba(29, 35, 41, 0.92) !important;
+    border-color: #313A43 !important;
 }
 
 .stApp .depth-scale-bar,
 .stApp .report-level-card,
 .stApp .stat-card,
 .stApp .route-result-card {
-    background: #161B22 !important;
-    border-color: #30363D !important;
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
 }
 
 .stApp .turn-step-item {
@@ -360,7 +360,7 @@ div[data-baseweb="tooltip"] > div {
 
 /* ---------- Thanh cuộn ---------- */
 .stApp ::-webkit-scrollbar-thumb {
-    background: #30363D;
+    background: #313A43;
     border-radius: 8px;
 }
 
@@ -371,8 +371,8 @@ div[data-baseweb="tooltip"] > div {
 /* ---------- Nút liên kết, expander, radio ---------- */
 .stApp a[data-testid="stBaseLinkButton-secondary"],
 .stApp a[data-testid="stBaseLinkButton-primary"] {
-    background: #21262D !important;
-    border: 1px solid #30363D !important;
+    background: #262D35 !important;
+    border: 1px solid #313A43 !important;
 }
 
 .stApp a[data-testid="stBaseLinkButton-secondary"] p,
@@ -382,66 +382,71 @@ div[data-baseweb="tooltip"] > div {
 
 .stApp div[data-testid="stExpander"] details,
 .stApp div[data-testid="stExpander"] summary {
-    background: #161B22 !important;
+    background: #1D2329 !important;
     color: var(--heading) !important;
 }
 
 .stApp div[role="radiogroup"] label:not([data-testid="stRadioOption"]):not(:has(input:checked)) > div:first-of-type > div {
-    background-color: #30363D !important;
+    background-color: #313A43 !important;
 }
 
 .stApp div[role="radiogroup"] label:not([data-testid="stRadioOption"]):not(:has(input:checked)) > div:first-of-type > div > div {
-    background-color: #0D1117 !important;
+    background-color: #15191E !important;
 }
 
 
 /* ============================================================================
    Giao diện v2 (assets/ui_v2.css): token --v2-* và các thành phần riêng của v2
-   --v2-primary đổi sang teal-400 (dùng cho chữ/viền nhấn); các nền đặc dùng teal-700 được đặt lại bên dưới.
+   --v2-primary đổi sang xanh nước sáng #6CA6DB (chữ/viền nhấn); các nền đặc dùng #1F5F99 được đặt lại bên dưới.
    ============================================================================ */
 :root {
-    --v2-bg: #0D1117;
-    --v2-card: #161B22;
-    --v2-muted: #1C2128;
-    --v2-border: #30363D;
-    --v2-border-strong: #484F58;
-    --v2-fg: #E6EDF3;
-    --v2-fg-2: #C9D1D9;
-    --v2-fg-muted: #8B949E;
-    --v2-primary: #2DD4BF;
-    --v2-primary-hover: #5EEAD4;
-    --v2-primary-soft: rgba(45, 212, 191, 0.12);
-    --v2-ring: 0 0 0 3px rgba(45, 212, 191, 0.28);
-    --v2-shadow-sm: 0 0 0 1px rgba(240, 246, 252, 0.04);
-    --v2-shadow: 0 0 0 1px rgba(240, 246, 252, 0.04), 0 8px 24px rgba(1, 4, 9, 0.5);
-    --v2-shadow-lg: 0 10px 30px rgba(1, 4, 9, 0.7), 0 0 0 1px rgba(240, 246, 252, 0.06);
+    --v2-bg: #15191E;
+    --v2-card: #1D2329;
+    --v2-muted: #222930;
+    --v2-border: #313A43;
+    --v2-border-strong: #4A545E;
+    --v2-fg: #E8ECEF;
+    --v2-fg-2: #C5CCD3;
+    --v2-fg-muted: #929CA6;
+    --v2-primary: #6CA6DB;
+    --v2-primary-hover: #8BB9E4;
+    --v2-primary-soft: rgba(108, 166, 219, 0.12);
+    --v2-ring: 0 0 0 3px rgba(108, 166, 219, 0.28);
+    --v2-shadow-sm: 0 0 0 1px rgba(232, 236, 239, 0.04);
+    --v2-shadow: 0 0 0 1px rgba(232, 236, 239, 0.04);
+    --v2-shadow-lg: 0 10px 30px rgba(8, 10, 13, 0.7), 0 0 0 1px rgba(232, 236, 239, 0.06);
 }
 
 .stApp {
-    background: #0D1117 !important;
+    background: #15191E !important;
 }
 
-/* nút chính: nền teal-700 + chữ trắng (không dùng --v2-primary vì đã là teal-400) */
+/* nút chính: nền #1F5F99 + chữ trắng (không dùng --v2-primary vì đã là màu sáng #6CA6DB) */
 .stApp button[kind="primary"] {
-    background: #0F766E !important;
-    border: 1px solid rgba(45, 212, 191, 0.45) !important;
+    background: #1F5F99 !important;
+    border: 1px solid rgba(108, 166, 219, 0.45) !important;
 }
 
-.stApp button[kind="primary"]:hover {
-    background: #14857B !important;
+.stApp button[kind="primary"]:hover,
+.stApp button[kind="primary"]:hover:not(:disabled),
+.stApp button[kind="primary"]:focus:not(:disabled),
+.stApp button[kind="primary"]:active:not(:disabled) {
+    /* ui_v2.css dùng --v2-primary-hover (#8BB9E4) cho hover: chữ trắng trên nền đó gần như không đọc được */
+    background: #2A6DA8 !important;
+    color: #FFFFFF !important;
 }
 
 .stApp button[kind="secondary"],
 .stApp button[data-testid="stPopoverButton"] {
-    background: #21262D !important;
-    border-color: #30363D !important;
+    background: #262D35 !important;
+    border-color: #313A43 !important;
     color: var(--heading) !important;
 }
 
 .stApp button[kind="secondary"]:hover,
 .stApp button[data-testid="stPopoverButton"]:hover {
-    background: #30363D !important;
-    border-color: #6E7681 !important;
+    background: #313A43 !important;
+    border-color: #737D88 !important;
 }
 
 .stApp button[kind="secondary"] p,
@@ -455,8 +460,8 @@ div[data-baseweb="tooltip"] > div {
 .stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"],
 .stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"]:hover,
 .stApp .st-key-map_ai_fab button[data-testid="stPopoverButton"][aria-expanded="true"] {
-    background: #0F766E !important;
-    border-color: rgba(45, 212, 191, 0.55) !important;
+    background: #1F5F99 !important;
+    border-color: rgba(108, 166, 219, 0.55) !important;
     color: #FFFFFF !important;
 }
 
@@ -467,17 +472,17 @@ div[data-baseweb="tooltip"] > div {
 
 /* thanh tab trang */
 .stApp .st-key-ui_top_page_nav div[role="radiogroup"] {
-    background: #161B22 !important;
-    border-color: #30363D !important;
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
 }
 
 .stApp .st-key-ui_top_page_nav label[data-testid="stRadioOption"]:hover {
-    background: rgba(240, 246, 252, 0.06) !important;
+    background: rgba(232, 236, 239, 0.06) !important;
 }
 
 .stApp .st-key-ui_top_page_nav label[data-testid="stRadioOption"][data-selected="true"] {
-    background: #21262D !important;
-    box-shadow: 0 0 0 1px #30363D !important;
+    background: #262D35 !important;
+    box-shadow: 0 0 0 1px #313A43 !important;
 }
 
 .stApp .st-key-ui_top_page_nav label[data-testid="stRadioOption"] p {
@@ -493,8 +498,8 @@ div[data-baseweb="tooltip"] > div {
 .stApp [data-testid="stPopoverBody"],
 [data-testid="stPopoverBody"],
 [role="listbox"] {
-    background: #161B22 !important;
-    border-color: #30363D !important;
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
     color: var(--heading) !important;
 }
 
@@ -514,27 +519,27 @@ div[data-baseweb="tooltip"] > div {
 .stApp textarea,
 .stApp [data-baseweb="textarea"] > div,
 .stApp [data-baseweb="textarea"] textarea {
-    background-color: #0D1117 !important;
+    background-color: #15191E !important;
     color: var(--heading) !important;
-    border-color: #30363D !important;
+    border-color: #313A43 !important;
 }
 
 /* bong bóng "Hỏi trợ lý" */
 .stApp .fab-answer {
-    background: #0D1117 !important;
-    border-color: #30363D !important;
+    background: #15191E !important;
+    border-color: #313A43 !important;
     color: var(--heading) !important;
 }
 
 .stApp .fab-question {
-    background: #0F766E !important;
+    background: #1F5F99 !important;
     color: #FFFFFF !important;
 }
 
 /* khung điểm đi/điểm đến, chấm nối */
 .stApp .st-key-route_inputs {
-    background: #161B22 !important;
-    border-color: #30363D !important;
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
 }
 
 .stApp .st-key-route_inputs [data-testid="stWidgetLabel"] p {
@@ -544,37 +549,37 @@ div[data-baseweb="tooltip"] > div {
 
 /* trang Dự báo thời tiết */
 .stApp .st-key-wx_flood_banner {
-    background: rgba(88, 166, 255, 0.10) !important;
-    border-color: rgba(88, 166, 255, 0.35) !important;
+    background: rgba(108, 166, 219, 0.10) !important;
+    border-color: rgba(108, 166, 219, 0.35) !important;
 }
 
 .stApp .wx-banner-text,
 .stApp .wx-banner-text b {
-    color: #A5D6FF !important;
+    color: #B5D1EC !important;
 }
 
 .stApp .wx-hour-rain,
 .stApp .wx-day-rain {
-    color: #79C0FF !important;
+    color: #8BB9E4 !important;
 }
 
 .stApp .wx-hour.now {
-    box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.5) !important;
+    box-shadow: inset 0 0 0 1px rgba(108, 166, 219, 0.5) !important;
 }
 
 .stApp .chat-viewport-tall {
-    background: #0D1117 !important;
+    background: #15191E !important;
 }
 
 /* nút trong popover (thân popover nằm ngoài .stApp nên cần selector riêng) */
 [data-testid="stPopoverBody"] button[kind="primary"] {
-    background: #0F766E !important;
-    border: 1px solid rgba(45, 212, 191, 0.45) !important;
+    background: #1F5F99 !important;
+    border: 1px solid rgba(108, 166, 219, 0.45) !important;
     color: #FFFFFF !important;
 }
 
 [data-testid="stPopoverBody"] button[kind="primary"]:hover {
-    background: #14857B !important;
+    background: #2A6DA8 !important;
 }
 
 [data-testid="stPopoverBody"] button[kind="primary"] p,
@@ -582,5 +587,210 @@ div[data-baseweb="tooltip"] > div {
     color: #FFFFFF !important;
 }
 
-.stApp .wx-notice-info { background: rgba(88, 166, 255, 0.10) !important; border-color: rgba(88, 166, 255, 0.35) !important; color: #A5D6FF !important; }
-.stApp .wx-notice-warn { background: rgba(227, 179, 65, 0.10) !important; border-color: rgba(227, 179, 65, 0.40) !important; color: #E3B341 !important; }
+.stApp .wx-notice-info { background: rgba(108, 166, 219, 0.10) !important; border-color: rgba(108, 166, 219, 0.35) !important; color: #B5D1EC !important; }
+.stApp .wx-notice-warn { background: rgba(217, 181, 74, 0.10) !important; border-color: rgba(217, 181, 74, 0.40) !important; color: #D9B54A !important; }
+
+/* Khung giải thích dữ liệu ngập (giao diện tối) */
+.flood-explainer { color: #C5CCD3; }
+.flood-explainer .fx-title { color: #E8ECEF; }
+.flood-explainer .fx-row { border-bottom-color: #313A43; }
+.flood-explainer .fx-key { color: #6CA6DB; }
+.flood-explainer .fx-formula { background: #15191E; color: #E8ECEF; border: 1px solid #313A43; }
+.flood-explainer .fx-counts { color: #929CA6; }
+.flood-explainer .fx-limit { color: #E8C36A; background: rgba(232, 195, 106, 0.08); border-color: rgba(232, 195, 106, 0.35); }
+.flood-explainer .fx-warn { color: #E9A49D; background: rgba(233, 138, 128, 0.10); border-color: rgba(233, 138, 128, 0.40); }
+
+.route-field-label { color: #E3E0D8 !important; }
+
+
+/* ============================================================================
+   Chữ màu tối của giao diện sáng -> màu sáng tương ứng trên nền tối
+   (sinh từ các luật `color:` trong theme.css / ui_v2.css; đảm bảo tương phản ≥ 4.5:1)
+   ============================================================================ */
+.stApp .chip.active:not([style*="background"]),
+.stApp .chip-primary:not([style*="background"]),
+.stApp .btn-ghost:not([style*="background"]):hover,
+.stApp .stButton>button:not([kind="primary"]):not([style*="background"]):hover,
+.stApp .stButton>button:not([kind="primary"]):hover p:not([style*="background"]),
+.stApp .stButton>button:not([kind="primary"]):hover span:not([style*="background"]),
+.stApp div[data-testid="stCheckbox"]:has(input:checked) label p:not([style*="background"]),
+.stApp .fa-nav-item.active:not([style*="background"]),
+.stApp .ai-model-tag:not([style*="background"]),
+.stApp .chat-badge-pill:not([style*="background"]),
+.stApp .chat-route-details summary:not([style*="background"]),
+.stApp .ac-header-caption:not([style*="background"]),
+.stApp .step-num:not([style*="background"]),
+.stApp .turn-step-icon:not([style*="background"]) {
+    color: var(--primary-text) !important;
+}
+
+.stApp .badge-risk-safe:not([style*="background"]),
+.stApp .fa-brand-name:not([style*="background"]),
+.stApp .fa-brand-name:not([style*="background"]),
+.stApp .wx-hour-rain:not([style*="background"]),
+.stApp .wx-day-rain:not([style*="background"]),
+.stApp .flood-explainer .fx-key:not([style*="background"]) {
+    color: #8BB9E4 !important;
+}
+
+.stApp .badge-risk-low:not([style*="background"]),
+.stApp .chat-table-pill-warn:not([style*="background"]),
+.stApp .wx-notice-warn:not([style*="background"]),
+.stApp .flood-explainer .fx-limit:not([style*="background"]) {
+    color: #E6C56A !important;
+}
+
+.stApp .badge-risk-mid:not([style*="background"]) {
+    color: #E39552 !important;
+}
+
+.stApp .badge-risk-high:not([style*="background"]),
+.stApp .flood-explainer .fx-warn:not([style*="background"]) {
+    color: #EE8A80 !important;
+}
+
+.stApp .fa-brand-subtitle:not([style*="background"]),
+.stApp .route-meta-detail:not([style*="background"]),
+.stApp .fa-brand-subtitle:not([style*="background"]),
+.stApp .flood-explainer:not([style*="background"]),
+.stApp .flood-explainer .fx-counts:not([style*="background"]) {
+    color: var(--body-text) !important;
+}
+
+.stApp .saas-section-subtitle:not([style*="background"]) {
+    color: var(--muted-text) !important;
+}
+
+.stApp .route-badge-safe:not([style*="background"]),
+.stApp .chat-table-pill-ok:not([style*="background"]) {
+    color: #6FBF8D !important;
+}
+
+.stApp .route-compact-box:not([style*="background"]),
+.stApp .route-distance-big:not([style*="background"]),
+.stApp .route-distance-big span:not([style*="background"]),
+.stApp .route-distance-big .count-up-num:not([style*="background"]),
+.stApp .route-meta-detail b:not([style*="background"]),
+.stApp .route-meta-detail span:not([style*="background"]),
+.stApp .route-meta-detail .count-up-num:not([style*="background"]),
+.stApp .route-detour-footer:not([style*="background"]),
+.stApp .route-detour-footer b:not([style*="background"]),
+.stApp .flood-explainer .fx-title:not([style*="background"]),
+.stApp .flood-explainer .fx-formula:not([style*="background"]) {
+    color: var(--heading) !important;
+}
+
+.stApp .chat-route-pill:not([style*="background"]) {
+    color: #8FCFA6 !important;
+}
+
+.stApp .wx-banner-text:not([style*="background"]),
+.stApp .wx-banner-text b:not([style*="background"]),
+.stApp .wx-notice-info:not([style*="background"]) {
+    color: #B5D1EC !important;
+}
+
+/* chữ màu tối ghi thẳng trong style inline (không có nền riêng) */
+.stApp [style*="color:#1F5F99" i]:not([style*="background"]),
+.stApp [style*="color: #1F5F99" i]:not([style*="background"]),
+.stApp [style*="color: rgb(31, 95, 153)"]:not([style*="background"]) { color: #8BB9E4 !important; }
+.stApp [style*="color:#174A78" i]:not([style*="background"]),
+.stApp [style*="color: #174A78" i]:not([style*="background"]),
+.stApp [style*="color: rgb(23, 74, 120)"]:not([style*="background"]) { color: #8BB9E4 !important; }
+.stApp [style*="color:#296FAB" i]:not([style*="background"]),
+.stApp [style*="color: #296FAB" i]:not([style*="background"]),
+.stApp [style*="color: rgb(41, 111, 171)"]:not([style*="background"]) { color: #8BB9E4 !important; }
+.stApp [style*="color:#2470AA" i]:not([style*="background"]),
+.stApp [style*="color: #2470AA" i]:not([style*="background"]),
+.stApp [style*="color: rgb(36, 112, 170)"]:not([style*="background"]) { color: #8BB9E4 !important; }
+.stApp [style*="color:#2B7BB9" i]:not([style*="background"]),
+.stApp [style*="color: #2B7BB9" i]:not([style*="background"]),
+.stApp [style*="color: rgb(43, 123, 185)"]:not([style*="background"]) { color: #8BB9E4 !important; }
+.stApp [style*="color:#2F7EC1" i]:not([style*="background"]),
+.stApp [style*="color: #2F7EC1" i]:not([style*="background"]),
+.stApp [style*="color: rgb(47, 126, 193)"]:not([style*="background"]) { color: #8BB9E4 !important; }
+.stApp [style*="color:#245F93" i]:not([style*="background"]),
+.stApp [style*="color: #245F93" i]:not([style*="background"]),
+.stApp [style*="color: rgb(36, 95, 147)"]:not([style*="background"]) { color: #8BB9E4 !important; }
+.stApp [style*="color:#173E60" i]:not([style*="background"]),
+.stApp [style*="color: #173E60" i]:not([style*="background"]),
+.stApp [style*="color: rgb(23, 62, 96)"]:not([style*="background"]) { color: #B5D1EC !important; }
+.stApp [style*="color:#1D4475" i]:not([style*="background"]),
+.stApp [style*="color: #1D4475" i]:not([style*="background"]),
+.stApp [style*="color: rgb(29, 68, 117)"]:not([style*="background"]) { color: #B5D1EC !important; }
+.stApp [style*="color:#A84F18" i]:not([style*="background"]),
+.stApp [style*="color: #A84F18" i]:not([style*="background"]),
+.stApp [style*="color: rgb(168, 79, 24)"]:not([style*="background"]) { color: #E39552 !important; }
+.stApp [style*="color:#C8661E" i]:not([style*="background"]),
+.stApp [style*="color: #C8661E" i]:not([style*="background"]),
+.stApp [style*="color: rgb(200, 102, 30)"]:not([style*="background"]) { color: #E39552 !important; }
+.stApp [style*="color:#DD7A2B" i]:not([style*="background"]),
+.stApp [style*="color: #DD7A2B" i]:not([style*="background"]),
+.stApp [style*="color: rgb(221, 122, 43)"]:not([style*="background"]) { color: #E39552 !important; }
+.stApp [style*="color:#9C5A17" i]:not([style*="background"]),
+.stApp [style*="color: #9C5A17" i]:not([style*="background"]),
+.stApp [style*="color: rgb(156, 90, 23)"]:not([style*="background"]) { color: #E6C56A !important; }
+.stApp [style*="color:#84470F" i]:not([style*="background"]),
+.stApp [style*="color: #84470F" i]:not([style*="background"]),
+.stApp [style*="color: rgb(132, 71, 15)"]:not([style*="background"]) { color: #E6C56A !important; }
+.stApp [style*="color:#8A6D12" i]:not([style*="background"]),
+.stApp [style*="color: #8A6D12" i]:not([style*="background"]),
+.stApp [style*="color: rgb(138, 109, 18)"]:not([style*="background"]) { color: #E6C56A !important; }
+.stApp [style*="color:#6E3B10" i]:not([style*="background"]),
+.stApp [style*="color: #6E3B10" i]:not([style*="background"]),
+.stApp [style*="color: rgb(110, 59, 16)"]:not([style*="background"]) { color: #E6C56A !important; }
+.stApp [style*="color:#6F2F12" i]:not([style*="background"]),
+.stApp [style*="color: #6F2F12" i]:not([style*="background"]),
+.stApp [style*="color: rgb(111, 47, 18)"]:not([style*="background"]) { color: #E39552 !important; }
+.stApp [style*="color:#A52D25" i]:not([style*="background"]),
+.stApp [style*="color: #A52D25" i]:not([style*="background"]),
+.stApp [style*="color: rgb(165, 45, 37)"]:not([style*="background"]) { color: #EE8A80 !important; }
+.stApp [style*="color:#C8382E" i]:not([style*="background"]),
+.stApp [style*="color: #C8382E" i]:not([style*="background"]),
+.stApp [style*="color: rgb(200, 56, 46)"]:not([style*="background"]) { color: #EE8A80 !important; }
+.stApp [style*="color:#236B46" i]:not([style*="background"]),
+.stApp [style*="color: #236B46" i]:not([style*="background"]),
+.stApp [style*="color: rgb(35, 107, 70)"]:not([style*="background"]) { color: #6FBF8D !important; }
+.stApp [style*="color:#276F48" i]:not([style*="background"]),
+.stApp [style*="color: #276F48" i]:not([style*="background"]),
+.stApp [style*="color: rgb(39, 111, 72)"]:not([style*="background"]) { color: #6FBF8D !important; }
+.stApp [style*="color:#277A4F" i]:not([style*="background"]),
+.stApp [style*="color: #277A4F" i]:not([style*="background"]),
+.stApp [style*="color: rgb(39, 122, 79)"]:not([style*="background"]) { color: #6FBF8D !important; }
+.stApp [style*="color:#2A7F52" i]:not([style*="background"]),
+.stApp [style*="color: #2A7F52" i]:not([style*="background"]),
+.stApp [style*="color: rgb(42, 127, 82)"]:not([style*="background"]) { color: #6FBF8D !important; }
+.stApp [style*="color:#1D5A3B" i]:not([style*="background"]),
+.stApp [style*="color: #1D5A3B" i]:not([style*="background"]),
+.stApp [style*="color: rgb(29, 90, 59)"]:not([style*="background"]) { color: #8FCFA6 !important; }
+.stApp [style*="color:#184A31" i]:not([style*="background"]),
+.stApp [style*="color: #184A31" i]:not([style*="background"]),
+.stApp [style*="color: rgb(24, 74, 49)"]:not([style*="background"]) { color: #8FCFA6 !important; }
+.stApp [style*="color:#1B2430" i]:not([style*="background"]),
+.stApp [style*="color: #1B2430" i]:not([style*="background"]),
+.stApp [style*="color: rgb(27, 36, 48)"]:not([style*="background"]) { color: var(--heading) !important; }
+.stApp [style*="color:#232D3A" i]:not([style*="background"]),
+.stApp [style*="color: #232D3A" i]:not([style*="background"]),
+.stApp [style*="color: rgb(35, 45, 58)"]:not([style*="background"]) { color: var(--heading) !important; }
+.stApp [style*="color:#3A4350" i]:not([style*="background"]),
+.stApp [style*="color: #3A4350" i]:not([style*="background"]),
+.stApp [style*="color: rgb(58, 67, 80)"]:not([style*="background"]) { color: var(--body-text) !important; }
+.stApp [style*="color:#4A5361" i]:not([style*="background"]),
+.stApp [style*="color: #4A5361" i]:not([style*="background"]),
+.stApp [style*="color: rgb(74, 83, 97)"]:not([style*="background"]) { color: var(--body-text) !important; }
+.stApp [style*="color:#545E6B" i]:not([style*="background"]),
+.stApp [style*="color: #545E6B" i]:not([style*="background"]),
+.stApp [style*="color: rgb(84, 94, 107)"]:not([style*="background"]) { color: var(--muted-text) !important; }
+.stApp [style*="color:#5B6573" i]:not([style*="background"]),
+.stApp [style*="color: #5B6573" i]:not([style*="background"]),
+.stApp [style*="color: rgb(91, 101, 115)"]:not([style*="background"]) { color: var(--muted-text) !important; }
+.stApp [style*="color:var(--primary)"]:not([style*="background"]),
+.stApp [style*="color: var(--primary)"]:not([style*="background"]) { color: var(--primary-text) !important; }
+.stApp [style*="color:var(--risk-safe)"]:not([style*="background"]),
+.stApp [style*="color: var(--risk-safe)"]:not([style*="background"]) { color: #8BB9E4 !important; }
+.stApp [style*="color:var(--risk-high)"]:not([style*="background"]),
+.stApp [style*="color: var(--risk-high)"]:not([style*="background"]) { color: #EE8A80 !important; }
+.stApp [style*="color:var(--muted-text-on-page)"]:not([style*="background"]),
+.stApp [style*="color: var(--muted-text-on-page)"]:not([style*="background"]) { color: var(--muted-text) !important; }
+
+.stApp .info-tooltip-icon { background: #313A43 !important; color: var(--heading) !important; }

@@ -310,5 +310,6 @@ def test_seven_turn_route_keeps_known_facts_after_switching_topics(
             assert trace is not previous and trace.computation is not None
         assert (trace.intent.origin, trace.intent.destination) == ("Cầu Kênh Tẻ", destination)
         assert (trace.intent.vehicle_type, trace.intent.rain_level) == (vehicle, rain)
+        assert trace.rain_context["source"] == ("default" if index < 4 else "user")
         context: ChatContext = session.session_state["chat_context"]
         assert not context.pending and context.destination == destination

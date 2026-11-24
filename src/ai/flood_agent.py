@@ -81,7 +81,8 @@ _QUESTION_WORDS_RE = re.compile(r"\b(?:bao nhieu|may|nao|sao|the nao|ra sao|khon
 
 _EXPLICIT_FLOOD_HISTORY_RE = re.compile(
     r"\b(?:"
-    r"diem ngap|du lieu ngap|lich su ngap|qua khu|hinh anh|anh ngap|anh thuc te|"
+    r"diem ngap|du lieu ngap|du lieu lich su|lich su ngap|ngap lich su|ho so diem ngap|do sau ngap|"
+    r"qua khu|hinh anh|anh ngap|anh thuc te|"
     r"bai bao|bao chi|tin tuc ngap|bao cao ngap|bao cao thuy van|dan chung|"
     r"nguyen nhan ngap|nguon du lieu|danh sach ngap|thong ke ngap|ho so ngap|ron ngap|"
     r"bao nhieu diem ngap|co may diem ngap|mua hay trieu"
@@ -339,7 +340,8 @@ class FloodAwareWebAgent:
         if any(
             k in norm
             for k in (
-                "hinh anh", "anh ngap", "anh thuc te", "du lieu ngap", "lich su ngap",
+                "hinh anh", "anh ngap", "anh thuc te", "du lieu ngap", "du lieu lich su",
+                "lich su ngap", "ngap lich su", "ho so diem ngap", "do sau ngap",
                 "qua khu", "bao nhieu diem", "bai bao", "bao chi", "dan chung", "tin tuc ngap",
             )
         ):

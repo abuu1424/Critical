@@ -1,0 +1,109 @@
+"""Đa ngôn ngữ giao diện (src/ui/i18n.py): mọi nhãn đi qua bản dịch, Tiếng Việt giữ nguyên."""
+
+from pathlib import Path
+
+import pytest
+
+from src.ui import i18n
+
+
+@pytest.fixture(autouse=True)
+def _isolated_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(i18n, "_CACHE_PATH", tmp_path / "ui_i18n.json")
+    monkeypatch.setattr(i18n, "_CACHE", {})
+    monkeypatch.setattr(i18n, "_CACHE_LOADED", False)
+    monkeypatch.setattr(i18n, "_PENDING", {})
+    monkeypatch.setattr(i18n, "_FAILED", {})
+
+
+def test_vietnamese_is_untouched():
+    for text in ("Tìm đường an toàn", "<b>Ngập sâu</b> 55 cm", ":material/map: Bản đồ & Tìm đường"):
+        assert i18n.t(text, "vi") == text
+        assert i18n.t_html(text, "vi") == text
+
+
+@pytest.mark.parametrize("lang", i18n.LANG_ORDER)
+def test_static_labels_translate_for_every_language(lang):
+    out = i18n.t(":material/map: Bản đồ & Tìm đường", lang)
+    assert out.startswith(":material/map: ") and out != ":material/map: Bản đồ & Tìm đường"
+    assert i18n.t("🛵 Xe ga", lang).startswith("🛵 ") and "Xe ga" not in i18n.t("🛵 Xe ga", lang)
+    counted = i18n.t("Tuyến mẫu & danh bạ 2.153 đường", lang)
+    assert "2.153" in counted and "đường" not in counted
+    assert "3" in i18n.t("Bản đồ 3D đô thị", lang)
+
+
+def test_every_static_entry_has_all_languages_and_placeholders():
+    for key, row in i18n.STATIC_TRANSLATIONS.items():
+        assert set(row) == set(i18n.LANG_ORDER), key
+        for value in row.values():
+            for k in range(key.count("{")):
+                assert "{%d}" % k in value, (key, value)
+
+
+def test_unknown_text_is_batched_then_cached_with_numbers():
+    assert i18n.t("Mốc mô phỏng (1.53m)", "en") == "Mốc mô phỏng (1.53m)"  # chưa có bản dịch: giữ nguyên
+    assert i18n.pending_count("en") == 1
+    calls = []
+
+    def fake(items, dest):
+        calls.append((list(items), dest))
+        return [x.replace("Mốc mô phỏng", "Simulated mark") for x in items]
+
+    assert i18n.flush_pending("en", translate_fn=fake) == 1
+    assert calls == [(["Mốc mô phỏng (1.53m)"], "en")]
+    assert i18n.t("Mốc mô phỏng (1.60m)", "en") == "Simulated mark (1.60m)"  # số khác vẫn dùng lại bản dịch
+    assert i18n._CACHE_PATH.exists()
+
+
+def test_failed_machine_translation_keeps_vietnamese_and_stops_retrying():
+    i18n.t("Câu chưa dịch được", "fr")
+    assert i18n.flush_pending("fr", translate_fn=lambda items, dest: list(items)) == 0
+    assert i18n.t("Câu chưa dịch được", "fr") == "Câu chưa dịch được"
+    assert i18n.pending_count("fr") == 0
+
+
+def test_html_keeps_tags_css_and_attributes():
+    html = '<style>.a{content:"Đường"}</style><p class="x" title="Xóa điểm đi">Hỏi trợ lý</p>'
+    out = i18n.t_html(html, "en")
+    assert '<style>.a{content:"Đường"}</style>' in out
+    assert '<p class="x" title="Clear starting point">Ask the assistant</p>' in out
+
+
+def test_sentence_split_by_bold_tags_is_translated_as_one_sentence():
+    html = "<div><b>Từ</b> Lotte Mart Quận 7 <b>đến</b> RMIT</div>"
+    i18n.t_html(html, "en")
+    i18n.flush_pending("en", translate_fn=lambda items, d: [x.replace("Từ", "From").replace("đến", "to") for x in items])
+    assert i18n.t_html(html, "en") == "<div>From Lotte Mart Quận 7 to RMIT</div>"
+
+
+def test_plotly_figure_is_translated_on_a_copy():
+    import plotly.graph_objects as go
+
+    fig = go.Figure(go.Scatter(x=[1], y=[1], name="Mưa vừa"))
+    fig.update_layout(title="Thời tiết", xaxis_title="Phương tiện")
+    out = i18n.translate_figure(fig, "en")
+    assert out.layout.title.text == "Weather" and out.layout.xaxis.title.text == "Vehicle"
+    assert out.data[0].name == "Moderate rain"
+    assert fig.layout.title.text == "Thời tiết"  # hình gốc (có thể đang được cache) không bị sửa
+
+
+def test_wrappers_translate_labels_but_not_language_picker(monkeypatch):
+    seen = {}
+
+    def fake_selectbox(label, options=None, format_func=str, key=None, help=None, **_):
+        seen[key] = (label, [format_func(o) for o in options], help)
+
+    monkeypatch.setattr(i18n, "current_lang", lambda: "ko")
+    wrapped = i18n._wrap_label(fake_selectbox)
+    wrapped("Phương tiện", options=["a"], format_func=lambda o: "🛵 Xe ga", key="veh", help="Thời tiết")
+    wrapped("Ngôn ngữ", options=["vi"], format_func=lambda o: "🇻🇳 Tiếng Việt (Gốc)", key="ui_lang")
+    assert seen["veh"] == ("이동 수단", ["🛵 스쿠터"], "날씨")
+    assert seen["ui_lang"] == ("Ngôn ngữ", ["🇻🇳 Tiếng Việt (Gốc)"], None)
+
+
+def test_app_installs_translation_and_nav_css_is_equal_width():
+    root = Path(__file__).resolve().parents[1]
+    app_src = (root / "app.py").read_text(encoding="utf-8")
+    assert "install_ui_translation(st)" in app_src and "_finish_i18n_run(st)" in app_src
+    css = (root / "assets" / "ui_v2.css").read_text(encoding="utf-8")
+    assert "grid-template-columns: repeat(4, minmax(0, 1fr))" in css

@@ -506,16 +506,8 @@ def process_user_chat_turn(
                 msg, understanding=understanding, area=reference.area, raw_query=raw_query
             ), None
         known_intent = understanding.intent
-        override_vehicle = (
-            understanding.context.vehicle_type
-            if understanding.context and understanding.context.vehicle_type
-            else None
-        )
-        override_rain = understanding.explicit_rain or (
-            understanding.context.rain_level
-            if understanding.context and understanding.context.rain_level
-            else None
-        )
+        override_vehicle = None
+        override_rain = understanding.explicit_rain
 
     area_reference = area_status_reference(raw_query) if known_intent is None and not observation else None
     chat_intent = (
@@ -669,13 +661,26 @@ def process_user_chat_turn(
             "tuyến ít rủi ro hơn" if computation.flood_aware_path.average_risk_score
             < computation.shortest_path.average_risk_score else "tuyến thay thế"
         )
-        content = (
-            f"Từ {trace.intent.origin} đến {trace.intent.destination}.\n"
-            f"Tuyến ngắn nhất: {short_m:.0f} m.\n"
-            f"{candidate_label.capitalize()}: {candidate_m:.0f} m "
-            f"(dài thêm {extra_m:.0f} m).\n"
-            f"Lưu ý: {lead}Đây là ước lượng, không đảm bảo không ngập."
+        short_ids = getattr(computation.shortest_path, "node_ids", None)
+        candidate_ids = getattr(computation.flood_aware_path, "node_ids", None)
+        same_route = (
+            (short_ids is not None and list(short_ids) == list(candidate_ids or []))
+            or abs(candidate_m - short_m) < 1.0
         )
+        if same_route:
+            content = (
+                f"{lead}Từ {trace.intent.origin} đến {trace.intent.destination}: "
+                f"tuyến ngắn nhất {short_m:.0f} m cũng là tuyến ít rủi ro nhất, không cần đi vòng. "
+                "Đây là ước lượng, không đảm bảo không ngập."
+            )
+        else:
+            content = (
+                f"Từ {trace.intent.origin} đến {trace.intent.destination}.\n"
+                f"Tuyến ngắn nhất: {short_m:.0f} m.\n"
+                f"{candidate_label.capitalize()}: {candidate_m:.0f} m "
+                f"(dài thêm {extra_m:.0f} m).\n"
+                f"Lưu ý: {lead}Đây là ước lượng, không đảm bảo không ngập."
+            )
         rain_source = trace.rain_context.get("source", "default")
         if rain_source == "Open-Meteo":
             content += "\nNguồn mưa: Open-Meteo."

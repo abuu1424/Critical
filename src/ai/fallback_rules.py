@@ -20,6 +20,18 @@ from src.schemas.pipeline_schemas import (
 from src.deterministic.spatial_utils import strip_vietnamese_accents
 
 
+_VEHICLE_SUFFIX = re.compile(
+    r"\s+(?:bằng|bang)\s+(?:xe|[oô]\s*t[oô]|vision|lead|air\s*blade|"
+    r"vespa|wave|sirius|winner|exciter|future|sh|tay\s+ga|[47]\s+ch[ỗo])\b",
+    re.IGNORECASE,
+)
+
+
+def strip_route_vehicle_suffix(place: str) -> str:
+    """Remove a trailing travel-mode clause from an address phrase."""
+    return _VEHICLE_SUFFIX.split(place, maxsplit=1)[0].rstrip()
+
+
 class StaticFallbackExtractor:
     """Bóc tách thực thể giao thông bằng Regex và địa danh cục bộ.
 
@@ -463,7 +475,7 @@ class StaticFallbackExtractor:
                 cleaned_dest = re.sub(
                     r"\s+\b(?:thì\s+đi|thì\s+chọn|đi\s+ngả\s+nào|đi\s+đường\s+nào|chọn\s+lộ\s+trình|lộ\s+trình\s+nào|"
                     r"tránh\s+đoạn|tránh\s+ngập|đỡ\s+ngập|không\s+bị\s+chết\s+máy|có\s+ngập\s+không|"
-                    r"có\s+an\s+toàn\s+không|bằng\s+xe|trời\s+mưa|mưa\s+nhỏ|mưa\s+vừa|mưa\s+to|mưa\s+lớn|"
+                    r"có\s+an\s+toàn\s+không|trời\s+mưa|mưa\s+nhỏ|mưa\s+vừa|mưa\s+to|mưa\s+lớn|"
                     r"khô\s+ráo|đi\s+(?:ô\s*tô|o\s*to|xe|bộ|wave|vision|[47]\s+chỗ|lead|vespa|air\s*blade|sirius|winner|exciter|future)|bây\s+giờ|giúp\s+mình|giúp\s+tôi|nhé|vậy|ạ)\b.*$",
                     "",
                     raw_dest,
@@ -474,7 +486,7 @@ class StaticFallbackExtractor:
                     r"\s+(?:đường\s+|duong\s+)?(?:ngập|ngap|nước|nuoc)\b",
                     cleaned_dest, maxsplit=1, flags=re.IGNORECASE,
                 )[0].strip()
-                cleaned_dest = re.split(r"\s+(?:bằng|bang)\b", cleaned_dest, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+                cleaned_dest = strip_route_vehicle_suffix(cleaned_dest)
 
                 # Dọn dẹp phần đầu câu hỏi của điểm xuất phát
                 cleaned_origin = re.sub(
@@ -523,7 +535,7 @@ class StaticFallbackExtractor:
                     dest_only_match.group("dest").strip(),
                     flags=re.IGNORECASE,
                 ).strip()
-                candidate_dest = re.split(r"\s+(?:bằng|bang)\b", candidate_dest, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+                candidate_dest = strip_route_vehicle_suffix(candidate_dest)
                 if len(candidate_dest) >= 3:
                     dest = candidate_dest
 

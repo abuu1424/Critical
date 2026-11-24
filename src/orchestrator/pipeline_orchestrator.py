@@ -214,7 +214,7 @@ class FloodPipelineOrchestrator:
                 intent.rain_level = RainLevel.MEDIUM
         elif offline_mode:
             rain_context = {"source": "default", "label": "Chế độ offline: mức mưa mặc định của mô hình"}
-            if known_intent is None and override_rain_level is None and spoken_rain is None:
+            if override_rain_level is None and spoken_rain is None:
                 intent.rain_level = RainLevel.MEDIUM
         decision = self.router.route(
             intent=intent,
@@ -383,7 +383,7 @@ class FloodPipelineOrchestrator:
         )
         folium.PolyLine(
             locations=computation.shortest_path.coordinates,
-            color="#e74c3c",
+            color="#c8382e",
             weight=6,
             opacity=0.85,
             dash_array="8, 8",
@@ -391,7 +391,7 @@ class FloodPipelineOrchestrator:
         ).add_to(m)
         folium.PolyLine(
             locations=computation.flood_aware_path.coordinates,
-            color="#27ae60",
+            color="#2f8a5b",
             weight=7,
             opacity=0.92,
             tooltip=f"Tuyến tránh ngập ({computation.flood_aware_path.total_length_m}m - Rủi ro: {computation.flood_aware_path.average_risk_score*100:.0f}%)",

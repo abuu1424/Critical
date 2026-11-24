@@ -16,7 +16,7 @@ import plotly.graph_objects as go
 
 from src.schemas.pipeline_schemas import ComputationResult, ElevationPoint, RainLevel, VehicleType
 
-SAAS_FONT_STACK = "'Be Vietnam Pro', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif"
+SAAS_FONT_STACK = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif"
 
 
 def _extract_ors_turn_waypoints(
@@ -117,7 +117,7 @@ def build_ors_elevation_chart(
     Dựng Biểu đồ Mặt cắt Dọc theo phong cách OpenRouteService (ORS):
     - Trục Y ghi rõ: "Cao độ mặt đường (m, mốc Hòn Dấu)" kèm quy đổi độ sâu ngập (cm).
     - Bổ sung các mốc giao lộ / khúc rẽ (Turn/Waypoint Markers) để đối chiếu vị trí rốn trũng.
-    - Thống nhất bảng màu rủi ro: An toàn (#10B981 / #2563EB), Nguy hiểm (#DC2626).
+    - Thống nhất bảng màu rủi ro: An toàn (#2A7F52 / #2F7EC1), Nguy hiểm (#C8382E).
     """
     fig = go.Figure()
 
@@ -159,8 +159,8 @@ def build_ors_elevation_chart(
                 y=y_water,
                 mode="lines",
                 fill="tonexty",
-                fillcolor="rgba(37, 99, 235, 0.20)",
-                line=dict(color="#2563EB", width=1.6, dash="dot"),
+                fillcolor="rgba(47, 126, 193, 0.20)",
+                line=dict(color="#2F7EC1", width=1.6, dash="dot"),
                 name=f"💧 Mặt nước ngập ({water_surface_m:.2f} m / {water_surface_m * 100:.0f} cm)",
                 hoverinfo="skip",
             )
@@ -181,9 +181,9 @@ def build_ors_elevation_chart(
                 mode="lines+markers",
                 name="🟢 Tuyến an toàn (Cốt nền cao)",
                 fill="tozeroy",
-                fillcolor="rgba(16, 185, 129, 0.12)",
-                line=dict(color="#10B981", width=3.0),
-                marker=dict(size=5, color="#10B981", line=dict(width=1, color="#ffffff")),
+                fillcolor="rgba(42, 127, 82, 0.12)",
+                line=dict(color="#2A7F52", width=3.0),
+                marker=dict(size=5, color="#2A7F52", line=dict(width=1, color="#ffffff")),
                 customdata=custom_safe,
                 hovertemplate=(
                     "<b>%{customdata[0]}</b><br>"
@@ -208,8 +208,8 @@ def build_ors_elevation_chart(
                 y=y_short,
                 mode="lines+markers",
                 name="🔴 Tuyến ngắn nhất (Qua rốn ngập)",
-                line=dict(color="#DC2626", width=2.8, dash="dash"),
-                marker=dict(size=5, color="#DC2626", line=dict(width=1, color="#ffffff")),
+                line=dict(color="#C8382E", width=2.8, dash="dash"),
+                marker=dict(size=5, color="#C8382E", line=dict(width=1, color="#ffffff")),
                 customdata=custom_short,
                 hovertemplate=(
                     "<b>%{customdata[0]}</b><br>"
@@ -225,7 +225,7 @@ def build_ors_elevation_chart(
         for i in range(len(short_pts) - 1):
             p_curr = short_pts[i]
             p_next = short_pts[i + 1]
-            seg_color = "#DC2626" if p_curr.elevation_m < water_surface_m else "#2563EB"
+            seg_color = "#C8382E" if p_curr.elevation_m < water_surface_m else "#2F7EC1"
             fig.add_shape(
                 type="rect",
                 x0=p_curr.cumulative_distance_m,
@@ -250,7 +250,7 @@ def build_ors_elevation_chart(
                 marker=dict(
                     symbol="diamond",
                     size=8,
-                    color="#0F172A",
+                    color="#1B2430",
                     line=dict(width=1.5, color="#FFFFFF"),
                 ),
                 customdata=[[m["road_name"]] for m in turn_markers],
@@ -280,7 +280,7 @@ def build_ors_elevation_chart(
             fig.add_vline(
                 x=m["distance_m"],
                 line_dash="dot",
-                line_color="rgba(15, 23, 42, 0.28)",
+                line_color="rgba(27, 36, 48, 0.28)",
                 line_width=1.1,
             )
             fig.add_annotation(
@@ -290,9 +290,9 @@ def build_ors_elevation_chart(
                 showarrow=False,
                 yanchor="top",
                 bgcolor="rgba(255, 255, 255, 0.85)",
-                bordercolor="#CBD5E1",
+                bordercolor="#CFCAC0",
                 borderpad=2,
-                font=dict(size=9.5, color="#0F172A", family=SAAS_FONT_STACK),
+                font=dict(size=9.5, color="#1B2430", family=SAAS_FONT_STACK),
             )
 
     critical_road_elev = round(water_surface_m - vehicle_type.safe_clearance_m, 2)
@@ -304,41 +304,41 @@ def build_ors_elevation_chart(
     fig.add_hline(
         y=critical_road_elev,
         line_dash="dash",
-        line_color="#DC2626",
+        line_color="#C8382E",
         line_width=1.6,
         annotation_text=f"Ngưỡng chết máy {vehicle_labels.get(vehicle_type, '')}: cốt đường < {critical_road_elev:.2f} m",
         annotation_position="bottom right",
-        annotation_font=dict(color="#DC2626", size=11, family=SAAS_FONT_STACK),
+        annotation_font=dict(color="#C8382E", size=11, family=SAAS_FONT_STACK),
     )
 
     fig.update_layout(
         title=dict(text=""),
         xaxis=dict(
-            title=dict(text="Khoảng cách di chuyển dọc tuyến (m)", font=dict(color="#64748B", size=12)),
-            gridcolor="#E2E8F0",
-            tickfont=dict(color="#334155", size=11),
+            title=dict(text="Khoảng cách di chuyển dọc tuyến (m)", font=dict(color="#5B6573", size=12)),
+            gridcolor="#E3E0D8",
+            tickfont=dict(color="#3A4350", size=11),
         ),
         yaxis=dict(
-            title=dict(text="Cao độ so với mốc Hòn Dấu (m)", font=dict(color="#64748B", size=12)),
+            title=dict(text="Cao độ so với mốc Hòn Dấu (m)", font=dict(color="#5B6573", size=12)),
             range=[y_min, y_max],
-            gridcolor="#E2E8F0",
-            tickfont=dict(color="#334155", size=11),
+            gridcolor="#E3E0D8",
+            tickfont=dict(color="#3A4350", size=11),
         ),
         paper_bgcolor="#FFFFFF",
-        plot_bgcolor="#F8FAFC",
-        font=dict(family=SAAS_FONT_STACK, color="#0F172A"),
+        plot_bgcolor="#FAF9F6",
+        font=dict(family=SAAS_FONT_STACK, color="#1B2430"),
         height=350,
         margin=dict(t=20, r=20, b=90, l=60),
         legend=dict(
             orientation="h",
             y=-0.25,
             x=0.0,
-            font=dict(color="#0F172A", size=12),
+            font=dict(color="#1B2430", size=12),
         ),
         hoverlabel=dict(
             bgcolor="#FFFFFF",
-            bordercolor="#CBD5E1",
-            font=dict(family=SAAS_FONT_STACK, size=12, color="#0F172A"),
+            bordercolor="#CFCAC0",
+            font=dict(family=SAAS_FONT_STACK, size=12, color="#1B2430"),
         ),
         transition=dict(duration=400, easing="cubic-in-out"),
     )
@@ -349,7 +349,7 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
     """
     Dựng Biểu đồ Mực nước / Triều tại trạm Phú An (Sông Sài Gòn):
     - Bổ sung dải sai số mờ (±0.06 m) quanh đường dự báo thủy triều & mưa.
-    - Thống nhất 4 màu rủi ro: Nhẹ (#EAB308), Cảnh báo (#F97316), Nguy hiểm (#DC2626).
+    - Thống nhất 4 màu rủi ro: Nhẹ (#C9A227), Cảnh báo (#DD7A2B), Nguy hiểm (#C8382E).
     - Không dùng title nội bộ Plotly để tránh đè legend (`title=dict(text="")`).
     """
     now = datetime(2026, 10, 30, 17, 0)
@@ -389,9 +389,9 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
             y=past_levels,
             mode="lines",
             name="Mô phỏng quá khứ (Phú An)",
-            line=dict(color="#0F766E", width=3.0, shape="spline"),
+            line=dict(color="#1F5F99", width=3.0, shape="spline"),
             fill="tozeroy",
-            fillcolor="rgba(15, 118, 110, 0.14)",
+            fillcolor="rgba(31, 95, 153, 0.14)",
             hovertemplate="📅 Ngày %{x}<br>🌊 Mực nước mô phỏng: <b>%{y:.2f} m</b><extra></extra>",
         )
     )
@@ -403,26 +403,26 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
             y=future_levels,
             mode="lines+markers",
             name="Mô phỏng tương lai (±0.06m)",
-            line=dict(color="#0EA5E9", width=2.8, dash="dot", shape="spline"),
-            marker=dict(size=5, color="#0EA5E9"),
+            line=dict(color="#2B7BB9", width=2.8, dash="dot", shape="spline"),
+            marker=dict(size=5, color="#2B7BB9"),
             error_y=dict(
                 type="constant",
                 value=0.06,
-                color="rgba(14, 165, 233, 0.25)",
+                color="rgba(43, 123, 185, 0.25)",
                 thickness=12,
                 width=0,
             ),
             fill="tozeroy",
-            fillcolor="rgba(14, 165, 233, 0.08)",
+            fillcolor="rgba(43, 123, 185, 0.08)",
             hovertemplate="📅 Ngày %{x} (Mô phỏng)<br>🌊 Mực nước: <b>%{y:.2f} ± 0.06 m</b><extra></extra>",
         )
     )
 
     # 3. Ba đường ngưỡng cảnh báo ngang theo đúng bảng màu rủi ro
     thresholds = [
-        ("🟨 Báo động I (1.40m)", 1.40, "#EAB308"),
-        ("🟧 Báo động II (1.50m)", 1.50, "#F97316"),
-        ("🟥 Báo động III (1.60m)", 1.60, "#DC2626"),
+        ("🟨 Báo động I (1.40m)", 1.40, "#C9A227"),
+        ("🟧 Báo động II (1.50m)", 1.50, "#DD7A2B"),
+        ("🟥 Báo động III (1.60m)", 1.60, "#C8382E"),
     ]
     all_x = past_dates + future_dates[1:]
     for name, y_val, color in thresholds:
@@ -446,7 +446,7 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
             x1=future_dates[idx + 1],
             y0=max(1.0, y_mid - 0.06),
             y1=min(1.76, y_mid + 0.06),
-            fillcolor="rgba(14, 165, 233, 0.14)",
+            fillcolor="rgba(43, 123, 185, 0.14)",
             line=dict(width=0),
             layer="below",
         )
@@ -455,7 +455,7 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
     fig.add_vline(
         x=now_label,
         line_dash="dash",
-        line_color="#475569",
+        line_color="#4A5361",
         line_width=1.6,
     )
     fig.add_annotation(
@@ -464,8 +464,8 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
         text=f"<b>Mốc mô phỏng ({now_level:.2f}m)</b>",
         showarrow=False,
         xanchor="center",
-        bgcolor="#0F172A",
-        bordercolor="#0F172A",
+        bgcolor="#1B2430",
+        bordercolor="#1B2430",
         borderpad=3,
         font=dict(size=11, color="#FFFFFF", family=SAAS_FONT_STACK),
     )
@@ -473,31 +473,31 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
     fig.update_layout(
         title=dict(text=""),
         xaxis=dict(
-            title=dict(text="Ngày mô phỏng (Tháng 10–11)", font=dict(color="#64748B", size=12)),
-            gridcolor="#F1F5F9",
-            tickfont=dict(color="#334155", size=11),
+            title=dict(text="Ngày mô phỏng (Tháng 10–11)", font=dict(color="#5B6573", size=12)),
+            gridcolor="#F1EFEA",
+            tickfont=dict(color="#3A4350", size=11),
         ),
         yaxis=dict(
-            title=dict(text="Mực nước trạm Phú An (m)", font=dict(color="#64748B", size=12)),
+            title=dict(text="Mực nước trạm Phú An (m)", font=dict(color="#5B6573", size=12)),
             range=[1.0, 1.78],
-            gridcolor="#F1F5F9",
-            tickfont=dict(color="#334155", size=11),
+            gridcolor="#F1EFEA",
+            tickfont=dict(color="#3A4350", size=11),
         ),
         paper_bgcolor="#FFFFFF",
         plot_bgcolor="#FFFFFF",
-        font=dict(family=SAAS_FONT_STACK, color="#0F172A"),
+        font=dict(family=SAAS_FONT_STACK, color="#1B2430"),
         height=350,
         margin=dict(t=20, r=20, b=90, l=60),
         legend=dict(
             orientation="h",
             y=-0.25,
             x=0.0,
-            font=dict(color="#0F172A", size=12),
+            font=dict(color="#1B2430", size=12),
         ),
         hoverlabel=dict(
             bgcolor="#FFFFFF",
-            bordercolor="#CBD5E1",
-            font=dict(family=SAAS_FONT_STACK, size=12, color="#0F172A"),
+            bordercolor="#CFCAC0",
+            font=dict(family=SAAS_FONT_STACK, size=12, color="#1B2430"),
         ),
         transition=dict(duration=400, easing="cubic-in-out"),
     )
@@ -686,10 +686,10 @@ def _build_3d_terrain_surface_figure(
             z=z_surface,
             customdata=custom_surf,
             colorscale=[
-                [0.0, "#7c2d12"],
-                [0.35, "#F97316"],
-                [0.65, "#EAB308"],
-                [1.0, "#10b981"],
+                [0.0, "#6f2f12"],
+                [0.35, "#DD7A2B"],
+                [0.65, "#C9A227"],
+                [1.0, "#2a7f52"],
             ],
             opacity=0.88,
             showscale=False,
@@ -708,7 +708,7 @@ def _build_3d_terrain_surface_figure(
                 x=x_grid,
                 y=y_grid,
                 z=water_surface,
-                colorscale=[[0.0, "rgba(37, 99, 235, 0.72)"], [1.0, "rgba(14, 165, 233, 0.72)"]],
+                colorscale=[[0.0, "rgba(47, 126, 193, 0.72)"], [1.0, "rgba(43, 123, 185, 0.72)"]],
                 opacity=0.72,
                 showscale=False,
                 name=f"Mặt nước ngập ({water_surface_m:.2f}m)",
@@ -726,8 +726,8 @@ def _build_3d_terrain_surface_figure(
                 customdata=[[lat, lon] for lat, lon in s_ll],
                 mode="lines+markers",
                 name="🔴 Tuyến ngắn (Ngập)",
-                line=dict(color="#DC2626", width=7),
-                marker=dict(size=3.0, color="#DC2626"),
+                line=dict(color="#C8382E", width=7),
+                marker=dict(size=3.0, color="#C8382E"),
                 hovertemplate=(
                     "🔴 Tuyến ngắn nhất<br>"
                     "GPS: (%{customdata[0]:.5f}, %{customdata[1]:.5f})<br>"
@@ -746,8 +746,8 @@ def _build_3d_terrain_surface_figure(
                 customdata=[[lat, lon] for lat, lon in f_ll],
                 mode="lines+markers",
                 name="🟢 Tuyến an toàn",
-                line=dict(color="#10B981", width=8),
-                marker=dict(size=3.2, color="#10B981"),
+                line=dict(color="#2A7F52", width=8),
+                marker=dict(size=3.2, color="#2A7F52"),
                 hovertemplate=(
                     "🟢 Tuyến an toàn<br>"
                     "GPS: (%{customdata[0]:.5f}, %{customdata[1]:.5f})<br>"
@@ -769,9 +769,9 @@ def _build_3d_terrain_surface_figure(
                 mode="markers+text",
                 text=[f"🟢 {origin_name}", f"🏁 {dest_name}"],
                 textposition="top center",
-                textfont=dict(size=10, color="#0F172A"),
+                textfont=dict(size=10, color="#1B2430"),
                 name="Điểm đầu / Đích",
-                marker=dict(size=6, color=["#0F766E", "#DC2626"], symbol="diamond"),
+                marker=dict(size=6, color=["#1F5F99", "#C8382E"], symbol="diamond"),
                 hovertemplate="%{text}<br>Cao độ: <b>%{z:.2f}m</b><extra></extra>",
             )
         )
@@ -788,37 +788,37 @@ def _build_3d_terrain_surface_figure(
         title=dict(text=""),
         scene=dict(
             xaxis=dict(
-                title=dict(text="Đông – Tây (m)", font=dict(size=11, color="#475569")),
-                tickfont=dict(size=10, color="#64748B"),
-                backgroundcolor="#F8FAFC",
-                gridcolor="#CBD5E1",
+                title=dict(text="Đông – Tây (m)", font=dict(size=11, color="#4A5361")),
+                tickfont=dict(size=10, color="#5B6573"),
+                backgroundcolor="#FAF9F6",
+                gridcolor="#CFCAC0",
             ),
             yaxis=dict(
-                title=dict(text="Bắc – Nam (m)", font=dict(size=11, color="#475569")),
-                tickfont=dict(size=10, color="#64748B"),
-                backgroundcolor="#F8FAFC",
-                gridcolor="#CBD5E1",
+                title=dict(text="Bắc – Nam (m)", font=dict(size=11, color="#4A5361")),
+                tickfont=dict(size=10, color="#5B6573"),
+                backgroundcolor="#FAF9F6",
+                gridcolor="#CFCAC0",
             ),
             zaxis=dict(
-                title=dict(text="Cao độ (m)", font=dict(size=11, color="#475569")),
-                tickfont=dict(size=10, color="#64748B"),
+                title=dict(text="Cao độ (m)", font=dict(size=11, color="#4A5361")),
+                tickfont=dict(size=10, color="#5B6573"),
                 range=[z_lo, z_hi],
-                backgroundcolor="#F8FAFC",
-                gridcolor="#CBD5E1",
+                backgroundcolor="#FAF9F6",
+                gridcolor="#CFCAC0",
             ),
             camera=dict(eye=eye_cfg),
             aspectmode="manual",
             aspectratio=dict(x=aspect_x, y=aspect_y, z=0.58),
         ),
         paper_bgcolor="#FFFFFF",
-        font=dict(family=SAAS_FONT_STACK, color="#0F172A"),
+        font=dict(family=SAAS_FONT_STACK, color="#1B2430"),
         height=380,
         margin=dict(t=20, r=20, b=90, l=60),
         legend=dict(
             orientation="h",
             y=-0.25,
             x=0.0,
-            font=dict(color="#0F172A", size=12),
+            font=dict(color="#1B2430", size=12),
         ),
         transition=dict(duration=400, easing="cubic-in-out"),
     )
@@ -847,8 +847,8 @@ def build_beta_pareto_sweep_chart(beta_rows: List[dict]) -> go.Figure:
             y=risk_red,
             mode="lines+markers",
             name="🛡️ Giảm rủi ro TB (%)",
-            line=dict(color="#10B981", width=3.0),
-            marker=dict(size=6, color="#10B981"),
+            line=dict(color="#2A7F52", width=3.0),
+            marker=dict(size=6, color="#2A7F52"),
             hovertemplate="β = %{x:.1f}<br>Giảm rủi ro TB: <b>%{y:.2f}%</b><extra></extra>",
         )
     )
@@ -858,8 +858,8 @@ def build_beta_pareto_sweep_chart(beta_rows: List[dict]) -> go.Figure:
             y=detour,
             mode="lines+markers",
             name="↔️ Đi vòng TB tập mưa (%)",
-            line=dict(color="#F97316", width=2.6, dash="dash"),
-            marker=dict(size=5.5, color="#F97316"),
+            line=dict(color="#DD7A2B", width=2.6, dash="dash"),
+            marker=dict(size=5.5, color="#DD7A2B"),
             hovertemplate="β = %{x:.1f}<br>Độ đi vòng TB: <b>%{y:.2f}%</b><extra></extra>",
         )
     )
@@ -869,7 +869,7 @@ def build_beta_pareto_sweep_chart(beta_rows: List[dict]) -> go.Figure:
             y=diff_pct,
             mode="lines",
             name="🔀 Tỷ lệ đổi hướng (%)",
-            line=dict(color="#2563EB", width=2.0, dash="dot"),
+            line=dict(color="#2F7EC1", width=2.0, dash="dot"),
             hovertemplate="β = %{x:.1f}<br>Bẻ lái né ngập: <b>%{y:.1f}%</b><extra></extra>",
         )
     )
@@ -877,7 +877,7 @@ def build_beta_pareto_sweep_chart(beta_rows: List[dict]) -> go.Figure:
     fig.add_vline(
         x=4.5,
         line_dash="dash",
-        line_color="#0F766E",
+        line_color="#1F5F99",
         line_width=1.8,
     )
     fig.add_annotation(
@@ -890,9 +890,9 @@ def build_beta_pareto_sweep_chart(beta_rows: List[dict]) -> go.Figure:
         arrowhead=2,
         arrowsize=1,
         arrowwidth=1.5,
-        arrowcolor="#0F766E",
-        bgcolor="#0F766E",
-        bordercolor="#0F766E",
+        arrowcolor="#1F5F99",
+        bgcolor="#1F5F99",
+        bordercolor="#1F5F99",
         borderpad=4,
         font=dict(size=11, color="#FFFFFF", family=SAAS_FONT_STACK),
     )
@@ -900,27 +900,27 @@ def build_beta_pareto_sweep_chart(beta_rows: List[dict]) -> go.Figure:
     fig.update_layout(
         title=dict(text=""),
         xaxis=dict(
-            title=dict(text="Hệ số phạt rủi ro ngập β (Beta)", font=dict(color="#64748B", size=12)),
-            gridcolor="#E2E8F0",
-            tickfont=dict(color="#334155", size=11),
+            title=dict(text="Hệ số phạt rủi ro ngập β (Beta)", font=dict(color="#5B6573", size=12)),
+            gridcolor="#E3E0D8",
+            tickfont=dict(color="#3A4350", size=11),
             dtick=1.0,
         ),
         yaxis=dict(
-            title=dict(text="Tỷ lệ phần trăm (%)", font=dict(color="#64748B", size=12)),
+            title=dict(text="Tỷ lệ phần trăm (%)", font=dict(color="#5B6573", size=12)),
             range=[20, 64],
-            gridcolor="#E2E8F0",
-            tickfont=dict(color="#334155", size=11),
+            gridcolor="#E3E0D8",
+            tickfont=dict(color="#3A4350", size=11),
         ),
         paper_bgcolor="#FFFFFF",
-        plot_bgcolor="#F8FAFC",
-        font=dict(family=SAAS_FONT_STACK, color="#0F172A"),
+        plot_bgcolor="#FAF9F6",
+        font=dict(family=SAAS_FONT_STACK, color="#1B2430"),
         height=350,
         margin=dict(t=20, r=20, b=90, l=60),
         legend=dict(
             orientation="h",
             y=-0.25,
             x=0.0,
-            font=dict(color="#0F172A", size=12),
+            font=dict(color="#1B2430", size=12),
         ),
         transition=dict(duration=400, easing="cubic-in-out"),
     )
@@ -939,17 +939,17 @@ def build_alpha_ewma_sensitivity_chart(alpha_rows: List[dict]) -> go.Figure:
 
     x_labels = ["Nền (0 báo)", "1 người báo", "2 người báo", "3 người (Đồng thuận)"]
     colors = {
-        0.125: ("#64748B", "dash", "α=0.125 (TCP)"),
-        0.25: ("#2563EB", "dot", "α=0.25"),
-        0.35: ("#0F766E", "solid", "★ α=0.35 (Tối ưu)"),
-        0.5: ("#F97316", "dashdot", "α=0.50 (Nhạy)"),
-        1.0: ("#DC2626", "dot", "α=1.00 (Không lọc)"),
+        0.125: ("#5B6573", "dash", "α=0.125 (TCP)"),
+        0.25: ("#2F7EC1", "dot", "α=0.25"),
+        0.35: ("#1F5F99", "solid", "★ α=0.35 (Tối ưu)"),
+        0.5: ("#DD7A2B", "dashdot", "α=0.50 (Nhạy)"),
+        1.0: ("#C8382E", "dot", "α=1.00 (Không lọc)"),
     }
 
     for r in alpha_rows:
         a_val = float(r["alpha"])
         y_vals = [5.0, float(r["after_1_report_cm"]), float(r["after_2_reports_cm"]), float(r["after_3_reports_cm"])]
-        col, dash_style, label = colors.get(a_val, ("#486581", "solid", f"α={a_val}"))
+        col, dash_style, label = colors.get(a_val, ("#5B6573", "solid", f"α={a_val}"))
         fig.add_trace(
             go.Scatter(
                 x=x_labels,
@@ -965,43 +965,43 @@ def build_alpha_ewma_sensitivity_chart(alpha_rows: List[dict]) -> go.Figure:
     fig.add_hline(
         y=15.0,
         line_dash="dash",
-        line_color="#EAB308",
+        line_color="#C9A227",
         annotation_text="Xe tay ga (15 cm)",
         annotation_position="bottom right",
-        annotation_font=dict(color="#A16207", size=11),
+        annotation_font=dict(color="#8A6D12", size=11),
     )
     fig.add_hline(
         y=25.0,
         line_dash="dash",
-        line_color="#DC2626",
+        line_color="#C8382E",
         annotation_text="Xe số (25 cm)",
         annotation_position="top right",
-        annotation_font=dict(color="#DC2626", size=11),
+        annotation_font=dict(color="#C8382E", size=11),
     )
 
     fig.update_layout(
         title=dict(text=""),
         xaxis=dict(
-            title=dict(text="Số lượng báo cáo ngập 40cm liên tiếp", font=dict(color="#64748B", size=12)),
-            gridcolor="#E2E8F0",
-            tickfont=dict(color="#0F172A", size=11),
+            title=dict(text="Số lượng báo cáo ngập 40cm liên tiếp", font=dict(color="#5B6573", size=12)),
+            gridcolor="#E3E0D8",
+            tickfont=dict(color="#1B2430", size=11),
         ),
         yaxis=dict(
-            title=dict(text="Mực nước ước lượng h_t (cm)", font=dict(color="#64748B", size=12)),
+            title=dict(text="Mực nước ước lượng h_t (cm)", font=dict(color="#5B6573", size=12)),
             range=[0, 44],
-            gridcolor="#E2E8F0",
-            tickfont=dict(color="#334155", size=11),
+            gridcolor="#E3E0D8",
+            tickfont=dict(color="#3A4350", size=11),
         ),
         paper_bgcolor="#FFFFFF",
-        plot_bgcolor="#F8FAFC",
-        font=dict(family=SAAS_FONT_STACK, color="#0F172A"),
+        plot_bgcolor="#FAF9F6",
+        font=dict(family=SAAS_FONT_STACK, color="#1B2430"),
         height=350,
         margin=dict(t=20, r=20, b=90, l=60),
         legend=dict(
             orientation="h",
             y=-0.25,
             x=0.0,
-            font=dict(color="#0F172A", size=12),
+            font=dict(color="#1B2430", size=12),
         ),
         transition=dict(duration=400, easing="cubic-in-out"),
     )

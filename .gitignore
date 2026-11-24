@@ -33,6 +33,7 @@ ENV/
 # Environment Variables (Chứa API Keys bí mật - KHÔNG ĐƯỢC COMMIT)
 .env
 .env.local
+google_user_data.json
 
 # IDE configurations
 .vscode/
@@ -54,3 +55,6 @@ data/processed/*.graphml
 .DS_Store
 data/runtime/
 data/runtime/
+
+# Bộ nhớ đệm bản dịch giao diện (src/ui/i18n.py), tự tạo khi chạy
+data/cache/

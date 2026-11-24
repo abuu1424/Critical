@@ -6,61 +6,61 @@
    .badge-risk-{safe|low|mid|high}).
    ============================================================================ */
 
-@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap');
 
 :root {
-    /* 1. Màu chủ đạo (Brand Teal & Accent) */
-    --primary: #0F766E;
-    --primary-hover: #115E59;
-    --primary-soft: #CCFBF1;
-    --primary-light: #F0FDFA;
-    --accent: #0EA5E9;
+    /* 1. Màu chủ đạo (xanh nước & phụ) */
+    --primary: #1F5F99;
+    --primary-hover: #174A78;
+    --primary-soft: #E3EDF6;
+    --primary-light: #F1F6FB;
+    --accent: #2B7BB9;
 
     /* 2. Màu trạng thái rủi ro thống nhất toàn ứng dụng (Bản đồ, Biểu đồ, Thẻ) */
-    --risk-safe: #2563EB;
-    --risk-safe-bg: #EFF6FF;
-    --risk-safe-border: #BFDBFE;
+    --risk-safe: #2F7EC1;
+    --risk-safe-bg: #EAF1F9;
+    --risk-safe-border: #C4D7EC;
 
-    --risk-low: #EAB308;
-    --risk-low-bg: #FEFCE8;
-    --risk-low-border: #FEF08A;
+    --risk-low: #C9A227;
+    --risk-low-bg: #FBF7E6;
+    --risk-low-border: #EEDFA6;
 
-    --risk-mid: #F97316;
-    --risk-mid-bg: #FFF7ED;
-    --risk-mid-border: #FED7AA;
+    --risk-mid: #DD7A2B;
+    --risk-mid-bg: #FCF1E6;
+    --risk-mid-border: #F2CDA8;
 
-    --risk-high: #DC2626;
-    --risk-high-bg: #FEF2F2;
-    --risk-high-border: #FECACA;
+    --risk-high: #C8382E;
+    --risk-high-bg: #FBEFED;
+    --risk-high-border: #EFC2BD;
 
     /* Tương thích ngược với các biến ngữ nghĩa hiện hữu */
-    --safe: #10B981;
-    --safe-bg: #ECFDF5;
-    --safe-border: #A7F3D0;
-    --warning: #F97316;
-    --danger: #DC2626;
-    --danger-bg: #FEF2F2;
-    --danger-border: #FECACA;
-    --info: #2563EB;
+    --safe: #2A7F52;
+    --safe-bg: #EDF5EF;
+    --safe-border: #BFDDCB;
+    --warning: #DD7A2B;
+    --danger: #C8382E;
+    --danger-bg: #FBEFED;
+    --danger-border: #EFC2BD;
+    --info: #2F7EC1;
 
     /* 3. Màu nền, Bề mặt, Chữ & Viền */
-    --bg-main: #F4F7FA;
+    --bg-main: #F6F5F1;
     --surface: #FFFFFF;
-    --surface-subtle: #F8FAFC;
-    --heading: #0F172A;
-    --body-text: #334155;
-    --muted-text: #64748B;
-    --muted-text-on-page: #56687A; /* chữ phụ trên nền trang #F4F7FA: 5,3:1 (#64748B chỉ 4,4:1, dưới WCAG AA) */
-    --border-color: #E2E8F0;
+    --surface-subtle: #FAF9F6;
+    --heading: #1B2430;
+    --body-text: #3A4350;
+    --muted-text: #5B6573;
+    --muted-text-on-page: #545E6B; /* chữ phụ trên nền trang #F6F5F1: 5,3:1 (#5B6573 chỉ 4,4:1, dưới WCAG AA) */
+    --border-color: #E3E0D8;
 
     /* 4. Bo góc chuẩn (Border Radius) */
-    --radius-card: 12px;
-    --radius-input: 10px;
+    --radius-card: 8px;
+    --radius-input: 6px;
     --radius-chip: 999px;
 
-    /* 5. Bóng đổ 2 lớp siêu nhẹ (Two-layer Subtle Elevation) */
-    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 16px rgba(15, 23, 42, 0.06);
-    --shadow-card-hover: 0 4px 8px rgba(15, 23, 42, 0.08), 0 10px 24px rgba(15, 23, 42, 0.09);
+    /* 5. Bóng đổ rất nhẹ, chủ yếu dùng viền */
+    --shadow-card: 0 1px 2px rgba(27, 36, 48, 0.05);
+    --shadow-card-hover: 0 2px 6px rgba(27, 36, 48, 0.08);
 
     /* 6. Thang khoảng cách chuẩn (Spacing Scale: 4/8/12/16/24/32px) */
     --space-1: 4px;
@@ -70,8 +70,8 @@
     --space-5: 24px;
     --space-6: 32px;
 
-    /* 7. Typography (Be Vietnam Pro + Inter, tối thiểu 13px nội dung, 12px ghi chú) */
-    --font-sans: 'Be Vietnam Pro', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    /* 7. Typography (font hệ thống: Segoe UI / SF / Roboto; tối thiểu 13px nội dung, 12px ghi chú) */
+    --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
     --fs-note: 12px;
     --fs-body: 13.5px;
     --fs-subtitle: 15px;
@@ -85,21 +85,21 @@
     --dur-enter: 400ms;
 }
 
-/* Đảm bảo giao diện luôn giữ nhận diện Light SaaS chuẩn: Nền #F4F7FA, Thẻ #FFFFFF, Chữ #0F172A */
+/* Đảm bảo giao diện luôn giữ nhận diện Light SaaS chuẩn: Nền #F6F5F1, Thẻ #FFFFFF, Chữ #1B2430 */
 @media (prefers-color-scheme: dark) {
     :root {
-        --bg-main: #F4F7FA;
+        --bg-main: #F6F5F1;
         --surface: #FFFFFF;
-        --surface-subtle: #F8FAFC;
-        --heading: #0F172A;
-        --body-text: #334155;
-        --muted-text: #64748B;
-        --muted-text-on-page: #56687A;
-        --border-color: #E2E8F0;
-        --primary: #0F766E;
-        --primary-light: #F0FDFA;
-        --primary-soft: #CCFBF1;
-        --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 16px rgba(15, 23, 42, 0.06);
+        --surface-subtle: #FAF9F6;
+        --heading: #1B2430;
+        --body-text: #3A4350;
+        --muted-text: #5B6573;
+        --muted-text-on-page: #545E6B;
+        --border-color: #E3E0D8;
+        --primary: #1F5F99;
+        --primary-light: #F1F6FB;
+        --primary-soft: #E3EDF6;
+        --shadow-card: 0 1px 2px rgba(27, 36, 48, 0.05);
     }
 }
 
@@ -203,7 +203,6 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 
 .card:hover,
 div[data-testid="stVerticalBlockBorderWrapper"]:hover {
-    transform: translateY(-2px);
     box-shadow: var(--shadow-card-hover) !important;
 }
 
@@ -242,7 +241,7 @@ div[data-testid="stVerticalBlockBorderWrapper"]:hover {
     font-size: 14px !important;
     min-height: 40px !important;
     padding: var(--space-2) var(--space-4) !important;
-    box-shadow: 0 2px 6px rgba(15, 118, 110, 0.22) !important;
+    box-shadow: none !important;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -255,7 +254,6 @@ div[data-testid="stVerticalBlockBorderWrapper"]:hover {
     background: var(--primary-hover) !important;
     border-color: var(--primary-hover) !important;
     color: #FFFFFF !important;
-    transform: translateY(-1px);
 }
 
 .btn-primary:active,
@@ -278,7 +276,7 @@ div[data-testid="stVerticalBlockBorderWrapper"]:hover {
     font-size: 13px !important;
     min-height: 40px !important;
     padding: var(--space-2) var(--space-3) !important;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+    box-shadow: 0 1px 2px rgba(27, 36, 48, 0.04) !important;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -291,7 +289,6 @@ div[data-testid="stVerticalBlockBorderWrapper"]:hover {
     border-color: var(--primary) !important;
     color: var(--primary) !important;
     background: var(--primary-light) !important;
-    transform: translateY(-1px);
 }
 
 .btn-ghost:active,
@@ -367,25 +364,25 @@ div[data-testid="stVerticalBlockBorderWrapper"]:hover {
 }
 
 .badge-risk-safe {
-    color: #1D4ED8;
+    color: #296FAB;
     background: var(--risk-safe-bg);
     border: 1px solid var(--risk-safe-border);
 }
 
 .badge-risk-low {
-    color: #A16207;
+    color: #8A6D12;
     background: var(--risk-low-bg);
     border: 1px solid var(--risk-low-border);
 }
 
 .badge-risk-mid {
-    color: #C2410C;
+    color: #A84F18;
     background: var(--risk-mid-bg);
     border: 1px solid var(--risk-mid-border);
 }
 
 .badge-risk-high {
-    color: #B91C1C;
+    color: #A52D25;
     background: var(--risk-high-bg);
     border: 1px solid var(--risk-high-border);
 }
@@ -397,7 +394,7 @@ div[role="radiogroup"] {
     display: flex !important;
     flex-wrap: wrap !important;
     gap: var(--space-2) !important;
-    background: #EEF2F6 !important;
+    background: #EFEDE7 !important;
     padding: 4px !important;
     border-radius: var(--radius-input) !important;
     border: 1px solid var(--border-color) !important;
@@ -432,7 +429,7 @@ div[role="radiogroup"]>label div {
 div[role="radiogroup"]>label:has(input:checked) {
     background: var(--primary) !important;
     border-color: var(--primary) !important;
-    box-shadow: 0 1px 3px rgba(15, 118, 110, 0.25) !important;
+    box-shadow: none !important;
 }
 
 div[role="radiogroup"]>label:has(input:checked) p,
@@ -482,7 +479,7 @@ div[data-testid="stCheckbox"]:has(input:checked) label p {
 div[data-baseweb="input"]>div,
 div[data-baseweb="select"]>div {
     background-color: var(--surface) !important;
-    border: 1px solid #CBD5E1 !important;
+    border: 1px solid #CFCAC0 !important;
     border-radius: var(--radius-input) !important;
     color: var(--heading) !important;
     font-size: 13.5px !important;
@@ -498,7 +495,7 @@ div[data-baseweb="select"] div {
 div[data-baseweb="input"]>div:focus-within,
 div[data-baseweb="select"]>div:focus-within {
     border-color: var(--primary) !important;
-    box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.16) !important;
+    box-shadow: 0 0 0 2px rgba(31, 95, 153, 0.16) !important;
 }
 
 input,
@@ -509,7 +506,7 @@ textarea {
 
 input::placeholder,
 textarea::placeholder {
-    color: #94A3B8 !important;
+    color: #8C939C !important;
 }
 
 div[data-testid="stExpander"] {
@@ -535,7 +532,7 @@ div[data-testid="stExpander"] summary p {
 div[data-testid="stChatInput"],
 div[data-testid="stChatInput"]>div {
     background: var(--surface-subtle) !important;
-    border: 1px solid #CBD5E1 !important;
+    border: 1px solid #CFCAC0 !important;
     border-radius: var(--radius-input) !important;
     color: var(--heading) !important;
 }
@@ -555,9 +552,7 @@ div.element-container:has(.fa-header) {
     top: 0;
     z-index: 100;
     background: #FFFFFF !important;
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid #E2E8F0 !important;
+    border: 1px solid #E3E0D8 !important;
     border-radius: var(--radius-card);
     padding: var(--space-2) var(--space-4);
     margin-bottom: var(--space-2);
@@ -566,7 +561,7 @@ div.element-container:has(.fa-header) {
     justify-content: space-between;
     gap: var(--space-3);
     flex-wrap: nowrap;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 16px rgba(15, 23, 42, 0.04) !important;
+    box-shadow: none !important;
     min-height: 54px;
 }
 
@@ -582,7 +577,7 @@ div.element-container:has(.fa-header) {
     width: 36px;
     height: 36px;
     border-radius: var(--radius-input);
-    background: linear-gradient(135deg, #0F766E 0%, #14B8A6 100%);
+    background: #1F5F99;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -590,13 +585,13 @@ div.element-container:has(.fa-header) {
     font-size: 17px;
     font-weight: 700;
     flex-shrink: 0;
-    box-shadow: 0 2px 6px rgba(15, 118, 110, 0.25);
+    box-shadow: none;
 }
 
 .fa-brand-name {
     font-size: 20px !important;
     font-weight: 800 !important;
-    color: #0F766E !important;
+    color: #1F5F99 !important;
     letter-spacing: -0.02em;
     line-height: 1.1;
     white-space: nowrap;
@@ -605,14 +600,14 @@ div.element-container:has(.fa-header) {
 .fa-brand-divider {
     width: 1px;
     height: 20px;
-    background: #CBD5E1 !important;
+    background: #CFCAC0 !important;
     flex-shrink: 0;
 }
 
 .fa-brand-subtitle {
     font-size: 13.5px !important;
     font-weight: 600 !important;
-    color: #334155 !important;
+    color: #3A4350 !important;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -714,7 +709,7 @@ div.element-container:has(.fa-header) {
 }
 
 .route-result-card.safe {
-    background: #F0FDF4;
+    background: #EDF5EF;
     border: 1.5px solid var(--safe);
     border-left: 5px solid var(--safe);
 }
@@ -780,7 +775,7 @@ div.element-container:has(.fa-header) {
     align-items: center;
     gap: 4px;
     background: var(--safe-bg);
-    color: #047857;
+    color: #236B46;
     border: 1px solid var(--safe-border);
     font-size: var(--fs-note);
     font-weight: 600;
@@ -895,7 +890,7 @@ div.element-container:has(.fa-header) {
     color: var(--heading);
     border: 1px solid var(--border-color);
     border-bottom-left-radius: 4px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    box-shadow: 0 1px 2px rgba(27, 36, 48, 0.03);
 }
 
 .chat-meta {
@@ -947,7 +942,7 @@ div.element-container:has(.fa-header) {
 .chat-table-wrap {
     overflow-x: auto;
     margin: 8px 0;
-    border-radius: 10px;
+    border-radius: 6px;
     border: 1px solid var(--border-color);
     background: var(--surface, #FFFFFF);
 }
@@ -968,7 +963,7 @@ div.element-container:has(.fa-header) {
 }
 
 .chat-md-table th {
-    background: var(--surface-subtle, #F1F5F9);
+    background: var(--surface-subtle, #F1EFEA);
     color: var(--heading);
     font-weight: 700;
     font-size: 12px;
@@ -995,15 +990,15 @@ div.element-container:has(.fa-header) {
 }
 
 .chat-md-table tbody tr:hover td {
-    background: rgba(14, 165, 233, 0.05);
+    background: rgba(43, 123, 185, 0.05);
 }
 
 .chat-table-pill-ok {
     display: inline-block;
     padding: 2px 7px;
     border-radius: 999px;
-    background: rgba(16, 185, 129, 0.14);
-    color: #047857;
+    background: rgba(42, 127, 82, 0.14);
+    color: #236B46;
     font-weight: 700;
     font-size: 11.5px;
 }
@@ -1012,8 +1007,8 @@ div.element-container:has(.fa-header) {
     display: inline-block;
     padding: 2px 7px;
     border-radius: 999px;
-    background: rgba(245, 158, 11, 0.16);
-    color: #B45309;
+    background: rgba(208, 138, 30, 0.16);
+    color: #9C5A17;
     font-weight: 700;
     font-size: 11.5px;
 }
@@ -1113,8 +1108,8 @@ div.element-container:has(.fa-header) {
 }
 
 .chat-route-details-body ::selection {
-    background: #BDE8DF;
-    color: #0F172A;
+    background: #C9DBEC;
+    color: #1B2430;
 }
 
 .chat-route-pill {
@@ -1125,7 +1120,7 @@ div.element-container:has(.fa-header) {
     border: 1px solid var(--safe-border);
     font-size: var(--fs-note);
     font-weight: 600;
-    color: #065F46;
+    color: #1D5A3B;
 }
 
 /* Depth Scale Bar & Flood Risk Legend Card (Thống nhất 4 màu rủi ro) */
@@ -1359,7 +1354,6 @@ div[role="radiogroup"]>label:has(input:checked)::after {
 
 .stat-card:hover,
 .saas-kpi-card:hover {
-    transform: translateY(-2px);
     box-shadow: var(--shadow-card-hover);
 }
 
@@ -1369,7 +1363,6 @@ div[role="radiogroup"]>label:has(input:checked)::after {
 }
 
 .route-result-card:hover {
-    transform: translateY(-2px);
     box-shadow: var(--shadow-card-hover);
 }
 
@@ -1397,14 +1390,13 @@ div[role="radiogroup"]>label:has(input:checked)::after {
 }
 
 .step-pill:hover {
-    transform: translateY(-2px);
 }
 
 /* 5.5. Skeleton Shimmer khi đang tải dữ liệu (chỉ dịch chuyển transform translateX) */
 .skeleton-shimmer {
     position: relative;
     overflow: hidden;
-    background: #E2E8F0;
+    background: #E3E0D8;
     border-radius: var(--radius-input);
     min-height: 48px;
 }
@@ -1478,7 +1470,7 @@ div[role="radiogroup"]>label:has(input:checked)::after {
     top: 26px;
     bottom: 26px;
     width: 2px;
-    background: linear-gradient(180deg, #10B981 0%, var(--primary) 50%, var(--risk-high) 100%);
+    background: var(--border-color);
     border-radius: 2px;
 }
 
@@ -1489,9 +1481,9 @@ div[role="radiogroup"]>label:has(input:checked)::after {
     width: 10px;
     height: 10px;
     border-radius: 50%;
-    background: #10B981;
+    background: #2A7F52;
     border: 2px solid var(--surface);
-    box-shadow: 0 0 0 1px #10B981;
+    box-shadow: 0 0 0 1px #2A7F52;
 }
 
 .route-connector-dot-bottom {
@@ -1533,14 +1525,14 @@ div[role="radiogroup"]>label:has(input:checked)::after {
 
 .route-compact-box.shortest {
     border-top: 3px solid var(--risk-high);
-    background: #FFFBFB;
+    background: #FFFCFB;
 }
 
 .route-compact-box.safe {
-    border: 1.5px solid #10B981;
-    border-top: 3px solid #10B981;
-    background: #F0FDF4;
-    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.10);
+    border: 1.5px solid #2A7F52;
+    border-top: 3px solid #2A7F52;
+    background: #EDF5EF;
+    box-shadow: none;
 }
 
 .turn-timeline {
@@ -1604,9 +1596,7 @@ div[role="radiogroup"]>label:has(input:checked)::after {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: rgba(255, 255, 255, 0.92);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: #FFFFFF;
     border: 1px solid var(--border-color);
     border-radius: var(--radius-chip);
     padding: 4px 12px;
@@ -1695,19 +1685,19 @@ div[role="radiogroup"]>label:has(input:checked)::after {
 .report-level-card.selected-safe {
     border-color: var(--risk-safe);
     background: var(--risk-safe-bg);
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+    box-shadow: 0 0 0 3px rgba(47, 126, 193, 0.18);
 }
 
 .report-level-card.selected-low {
     border-color: var(--risk-low);
     background: var(--risk-low-bg);
-    box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.22);
+    box-shadow: 0 0 0 3px rgba(201, 162, 39, 0.22);
 }
 
 .report-level-card.selected-high {
     border-color: var(--risk-high);
     background: var(--risk-high-bg);
-    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.20);
+    box-shadow: 0 0 0 3px rgba(200, 56, 46, 0.20);
 }
 
 .feedback-timeline {
@@ -1730,7 +1720,7 @@ div[role="radiogroup"]>label:has(input:checked)::after {
     position: relative;
     background: var(--surface-subtle);
     border: 1px solid var(--border-color);
-    border-radius: 10px;
+    border-radius: 6px;
     padding: 10px 12px;
     margin-bottom: 8px;
     display: flex;
@@ -1752,7 +1742,7 @@ div[role="radiogroup"]>label:has(input:checked)::after {
 
 .empty-state-box {
     background: var(--surface-subtle);
-    border: 1px dashed #CBD5E1;
+    border: 1px dashed #CFCAC0;
     border-radius: var(--radius-card);
     padding: var(--space-5) var(--space-4);
     text-align: center;
@@ -1784,7 +1774,7 @@ div[role="radiogroup"]>label:has(input:checked)::after {
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: #E2E8F0;
+    background: #E3E0D8;
     color: var(--heading);
     font-size: 12px;
     font-weight: 700;
@@ -1881,7 +1871,7 @@ div[role="radiogroup"]>label:has(input:checked)::after {
     background: var(--primary) !important;
     border-color: var(--primary) !important;
     color: #FFFFFF !important;
-    box-shadow: 0 2px 6px rgba(15, 118, 110, 0.25) !important;
+    box-shadow: none !important;
 }
 
 .st-key-ui_top_page_nav div[role="radiogroup"]>label:has(input:checked) p,
@@ -1899,23 +1889,23 @@ div[role="radiogroup"]>label:has(input:checked)::after {
 
 .route-compact-box {
     background: #FFFFFF !important;
-    border: 1px solid #CBD5E1 !important;
+    border: 1px solid #CFCAC0 !important;
     border-radius: var(--radius-input) !important;
     padding: 10px 14px !important;
-    color: #0F172A !important;
+    color: #1B2430 !important;
 }
 
 .route-compact-box.shortest {
-    background: #FFFDFD !important;
-    border: 1.5px solid #FCA5A5 !important;
-    border-top: 4px solid #DC2626 !important;
+    background: #FFFCFB !important;
+    border: 1.5px solid #E9A49D !important;
+    border-top: 4px solid #C8382E !important;
 }
 
 .route-compact-box.safe {
-    background: #F0FDF4 !important;
-    border: 1.5px solid #86EFAC !important;
-    border-top: 4px solid #059669 !important;
-    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.12) !important;
+    background: #EDF5EF !important;
+    border: 1.5px solid #A9D6B9 !important;
+    border-top: 4px solid #277A4F !important;
+    box-shadow: none !important;
 }
 
 .route-time-meta {
@@ -1927,14 +1917,14 @@ div[role="radiogroup"]>label:has(input:checked)::after {
 .route-distance-big,
 .route-distance-big span,
 .route-distance-big .count-up-num {
-    color: #0F172A !important;
+    color: #1B2430 !important;
     font-size: 22px !important;
     font-weight: 800 !important;
     line-height: 1.25 !important;
 }
 
 .route-meta-detail {
-    color: #334155 !important;
+    color: #3A4350 !important;
     font-size: 12.5px !important;
     line-height: 1.55 !important;
 }
@@ -1942,14 +1932,14 @@ div[role="radiogroup"]>label:has(input:checked)::after {
 .route-meta-detail b,
 .route-meta-detail span,
 .route-meta-detail .count-up-num {
-    color: #0F172A !important;
+    color: #1B2430 !important;
     font-weight: 700 !important;
 }
 
 .route-detour-footer {
     background: #FFFFFF !important;
-    border: 1px solid #E2E8F0 !important;
-    color: #0F172A !important;
+    border: 1px solid #E3E0D8 !important;
+    color: #1B2430 !important;
     padding: 8px 12px !important;
     border-radius: var(--radius-input) !important;
     display: flex !important;
@@ -1959,20 +1949,20 @@ div[role="radiogroup"]>label:has(input:checked)::after {
 }
 
 .route-detour-footer b {
-    color: #0F172A !important;
+    color: #1B2430 !important;
     font-weight: 700 !important;
 }
 
 @media (prefers-color-scheme: dark) {
     .fa-header {
         background: #FFFFFF !important;
-        border-color: #E2E8F0 !important;
+        border-color: #E3E0D8 !important;
     }
     .fa-brand-name {
-        color: #0F766E !important;
+        color: #1F5F99 !important;
     }
     .fa-brand-subtitle {
-        color: #334155 !important;
+        color: #3A4350 !important;
     }
 }
 
@@ -1993,7 +1983,7 @@ a:focus-visible,
 div[role="radiogroup"] > label:focus-within {
     outline: 2.5px solid var(--primary) !important;
     outline-offset: 2px !important;
-    box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.18) !important;
+    box-shadow: 0 0 0 4px rgba(31, 95, 153, 0.18) !important;
 }
 
 /* 8.2. Đảm bảo toàn bộ Nút và Ô nhập cao tối thiểu 40px (Touch Target >= 40px) */
@@ -2061,8 +2051,17 @@ div[data-testid="stExpander"] summary {
 
     .fa-header-right {
         width: 100%;
+        min-width: 0;
+        flex-shrink: 1;
+        flex-wrap: wrap !important;   /* chip xuống dòng thay vì tràn ra ngoài màn hình */
         justify-content: flex-start !important;
-        overflow-x: auto;
+        overflow-x: visible;
+        row-gap: 6px;
+    }
+
+    .fa-header-chip {
+        white-space: normal;
+        max-width: 100%;
     }
 
     /* Thanh Tab Bar cuộn ngang trên điện thoại (< 768px) */
