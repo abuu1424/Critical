@@ -663,6 +663,68 @@ def test_offline_weather_question_is_not_manual_rain_for_route() -> None:
     )
     assert result.intent is not None and result.secondary_weather_area == "quan 7"
     assert result.explicit_rain is None
+    assert result.context.rain_level is None
+
+
+@pytest.mark.parametrize("suffix, expected_rain", [
+    ("", None),
+    (", đường nào ít ngập khi mưa lớn?", RainLevel.HEAVY),
+    ("; hiện có mưa không?", None),
+])
+def test_offline_new_route_uses_only_current_turn_facts(
+    suffix: str, expected_rain: RainLevel | None,
+) -> None:
+    """A complete new pair replaces the saved endpoints, vehicle and rain."""
+    saved = ChatContext("Cầu Kênh Tẻ", "RMIT", VehicleType.CAR, RainLevel.LIGHT)
+    result = understand_chat_turn(
+        f"Từ SECC đến Bệnh viện FV{suffix}", saved, force_fallback=True,
+    )
+    assert result.kind is ChatKind.ROUTE and result.intent is not None
+    assert (result.intent.origin, result.intent.destination) == ("SECC", "Bệnh viện FV")
+    assert result.intent.vehicle_type is VehicleType.SCOOTER
+    assert result.context.rain_level is result.explicit_rain is expected_rain
+
+
+def test_offline_rain_provenance_survives_only_updates_to_the_same_route() -> None:
+    """Retain an explicit dry observation and keep weather lookups read-only."""
+    pending = understand_chat_turn("Đi đến RMIT, trời không mưa", ChatContext(), force_fallback=True)
+    assert pending.context.pending and pending.context.rain_level is RainLevel.NONE
+    completed = understand_chat_turn("Mình ở Cầu Kênh Tẻ", pending.context, force_fallback=True)
+    assert completed.intent is not None and completed.explicit_rain is RainLevel.NONE
+
+    weather = understand_chat_turn("Tuyến này có mưa không?", completed.context, force_fallback=True)
+    assert weather.kind is ChatKind.WEATHER and weather.intent is None
+    assert weather.context.rain_level is RainLevel.NONE
+
+    revised = understand_chat_turn("Đổi điểm đến sang SECC", weather.context, force_fallback=True)
+    assert revised.intent is not None and revised.explicit_rain is RainLevel.NONE
+    assert (revised.intent.origin, revised.intent.destination) == ("Cầu Kênh Tẻ", "SECC")
+
+
+@pytest.mark.parametrize("address, suffix", [
+    ("6 Nguyễn Lương Bằng", ""),
+    ("6 Nguyễn Lương Bằng", " bằng Vision"),
+    ("6 Nguyen Luong Bang", " bang Vision"),
+])
+@pytest.mark.parametrize("offline", [False, True], ids=["provider-json", "offline-rules"])
+def test_route_keeps_bang_in_the_destination_address(
+    monkeypatch: pytest.MonkeyPatch, address: str, suffix: str, offline: bool,
+) -> None:
+    """Keep the complete numbered address when stripping a transport clause."""
+    if not offline:
+        _model(monkeypatch, {
+            "kind": "route", "operation": "new", "confidence": 0.95,
+            "origin": "RMIT", "destination": address,
+            "vehicle_type": "scooter",
+            "evidence": {"origin": "RMIT", "destination": f"{address}{suffix}"},
+        })
+    result = understand_chat_turn(
+        f"Từ RMIT đến {address}{suffix}", ChatContext(), force_fallback=offline,
+    )
+    assert result.kind is ChatKind.ROUTE and result.intent is not None
+    assert result.intent.origin == "RMIT"
+    assert normalize_for_security(result.intent.destination or "") == "6 nguyen luong bang"
+    assert result.intent.vehicle_type is VehicleType.SCOOTER
 
 
 def test_negated_rain_is_not_inferred_as_heavy(monkeypatch: pytest.MonkeyPatch) -> None:

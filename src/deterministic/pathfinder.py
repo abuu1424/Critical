@@ -3086,7 +3086,7 @@ class FloodAwarePathfinder:
             path_type=path_type,
             node_ids=[hash(nid) % 10000000 for nid in node_ids],
             coordinates=coords,
-            total_length_m=round(total_len, 0),
+            total_length_m=max(round(total_len, 0), 0.0),
             average_risk_score=round(avg_risk, 2),
             max_sink_depth_m=round(max_sink, 2),
             elevation_profile=elevation_points,
