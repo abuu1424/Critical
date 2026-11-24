@@ -32,13 +32,13 @@ _DUONG_SO_RE = re.compile(r"^duong\s+so\s+\d+\b")
 _HOUSE_NUM_RE = re.compile(
     r"^(?:so\s+|hem\s+|ngo\s+)?\d+[a-z0-9/\-]*\s+(?:(?:duong|pho|hem|quoc lo|tinh lo|dai lo)\s+(?!so\b))?"
 )
-_PREFIX_RE = re.compile(r"^(?:duong|pho|tuyen|khu vuc|dia diem|o|tai)\s+")
+_PREFIX_RE = re.compile(r"^(?:duong|pho|tuyen|dai lo|khu vuc|dia diem|o|tai)\s+")
 _ADMIN_SUFFIX_RE = re.compile(
     r"\s*(?:,|\s+)\b(?:quan\s*7|q\.?\s*7|quan\s*8|q\.?\s*8|quan\s*4|q\.?\s*4|huyen\s*nha\s*be|nha\s*be|tp\.?\s*hcm)\b.*$"
     r"|\s*,\s*\bsai\s*gon\b.*$"
 )
 _CAMEL_SPLIT_RE = re.compile(r"([a-zđ])([A-ZĐ])")
-_SHORT_ROAD_PREFIX_RE = re.compile(r"^(?:duong|pho|tuyen)\s+")
+_SHORT_ROAD_PREFIX_RE = re.compile(r"^(?:duong|pho|tuyen|dai lo)\s+")
 _WKT_PT_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s+([0-9]+(?:\.[0-9]+)?)")
 _DIGIT_DASH_RE = re.compile(r"(?<=\d)\s*[–—]\s*(?=\d)")
 _WARD_SUFFIX_RE = re.compile(
@@ -74,6 +74,13 @@ def strip_vietnamese_accents(text: str) -> str:
     return _WS_RE.sub(" ", text).lower().strip()
 
 
+_COMMON_STREET_ALIASES: Dict[str, str] = {
+    "txs": "tran xuan soan",
+    "tqb": "ta quang buu",
+    "ng huu tho": "nguyen huu tho",
+}
+
+
 def clean_address_query(raw_location: str) -> str:
     """
     Làm sạch địa chỉ tiếng Việt có kèm số nhà hoặc tiền tố hành chính.
@@ -98,14 +105,15 @@ def clean_address_query(raw_location: str) -> str:
         if stripped_num:
             norm = stripped_num
 
-    # 2. Loại bỏ tiền tố 'duong / pho / tuyen / khu vuc' nếu đứng đầu mà không phải 'duong so'
-    if not _DUONG_SO_RE.match(norm):
+    # 2. Loại bỏ tiền tố 'duong / pho / tuyen / khu vuc' nếu đứng đầu mà không phải tên đường bắt đầu bằng 'duong' (như 'duong so X', 'duong quang dong', 'duong ba trac')
+    if not re.match(r"^duong\s+(?:so\s+\d+|quang\s+dong|ba\s+trac)\b", norm):
         norm = _PREFIX_RE.sub("", norm).strip()
 
     # 3. Loại bỏ hậu tố quận/huyện/thành phố ở cuối (trừ khi toàn bộ chuỗi chính là tên Quận/Huyện)
     stripped_suffix = _ADMIN_SUFFIX_RE.sub("", norm).strip()
 
-    return stripped_suffix.rstrip(" ,") if len(stripped_suffix) >= 3 else norm
+    res = stripped_suffix.rstrip(" ,") if len(stripped_suffix) >= 3 else norm
+    return _COMMON_STREET_ALIASES.get(res, res)
 
 
 def _detect_district_hint(norm_text: str) -> Optional[str]:
@@ -166,6 +174,7 @@ def extract_house_number_and_street(
                 m_int = re.match(r"^(\d+)", cand_num)
                 num_int = int(m_int.group(1)) if m_int else None
                 if street_clean and not street_clean.startswith("so "):
+                    street_clean = _COMMON_STREET_ALIASES.get(street_clean, street_clean)
                     return cand_num, num_int, street_clean, district_hint
 
     cleaned = clean_address_query(raw_location)
@@ -180,6 +189,7 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "lotte mart quan 7": (10.740447, 106.700887),
     "lotte mart": (10.740447, 106.700887),
     "lotte quan 7": (10.740447, 106.700887),
+    "lote mart q7": (10.740447, 106.700887),
     "lotte": (10.740447, 106.700887),
     "vietopia": (10.741850, 106.699350),
     "khu vui choi vietopia": (10.741850, 106.699350),
@@ -189,12 +199,14 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "artinus 3d": (10.742200, 106.698500),
     "dai hoc ton duc thang": (10.733051, 106.699864),
     "dh ton duc thang": (10.733051, 106.699864),
+    "dh tdt": (10.733051, 106.699864),
     "ton duc thang": (10.733051, 106.699864),
     "tdtu": (10.733051, 106.699864),
     "nha thi dau dai hoc ton duc thang": (10.732400, 106.698800),
     "dai hoc rmit": (10.728704, 106.694347),
     "dh rmit": (10.728704, 106.694347),
     "rmit": (10.728704, 106.694347),
+    "rmti": (10.728704, 106.694347),
     "hoc vien canh sat nhan dan": (10.735800, 106.695200),
     "hoc vien canh sat": (10.735800, 106.695200),
     "truong dai hoc canh sat": (10.735800, 106.695200),
@@ -228,9 +240,13 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "thpt le thanh ton": (10.740500, 106.711500),
     "thpt ngo quyen": (10.734500, 106.728500),
     "crescent mall": (10.729720, 106.720830),
+    "crecent mall": (10.729720, 106.720830),
+    "crescentmall": (10.729720, 106.720830),
+    "crescentmall q7": (10.729720, 106.720830),
     "phu my hung": (10.728500, 106.718500),
     "vivo city": (10.730250, 106.703250),
     "sc vivocity": (10.730250, 106.703250),
+    "sc vivocitty": (10.730250, 106.703250),
     "vivocity": (10.730250, 106.703250),
     "big c nguyen thi thap": (10.739500, 106.716500),
     "go nguyen thi thap": (10.739500, 106.716500),
@@ -352,6 +368,8 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "quan chay thien tam": (10.732700, 106.700200),
     # --- Cầu & Nút giao trọng điểm (Quận 7 - Quận 8 - Nhà Bè) ---
     "cau kenh te": (10.746123, 106.701978),
+    "cau ken te": (10.746123, 106.701978),
+    "cau kenh te q7": (10.746123, 106.701978),
     "chan cau kenh te": (10.746123, 106.701978),
     "kenh te": (10.746123, 106.701978),
     "cau him lam": (10.743800, 106.696200),
@@ -410,13 +428,15 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "dai phuc green villas": (10.723500, 106.681500),
     "kdc phu loi": (10.711500, 106.638500),
     "khu dan cu phu loi": (10.711500, 106.638500),
-    "benh vien quan 8": (10.741945, 106.677036),
-    "bv quan 8": (10.741945, 106.677036),
+    "benh vien quan 8": (10.743800, 106.680500),
+    "bv quan 8": (10.743800, 106.680500),
     "trung tam y te quan 8": (10.741500, 106.678500),
     "tiem chung long chau binh dong": (10.741150, 106.656950),
     "long chau binh dong": (10.741150, 106.656950),
     "cho rach ong": (10.748500, 106.682500),
+    "cho rach ong q8": (10.748500, 106.682500),
     "cho xom cui": (10.749000, 106.657500),
+    "cho xom cui q8": (10.749000, 106.657500),
     "cho pham the hien": (10.742000, 106.678000),
     "cho nhi thien duong": (10.738500, 106.658000),
     "cho ba dinh": (10.746500, 106.668500),
@@ -426,14 +446,17 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "cao lo": (10.736000, 106.680100),
     "dai hoc cong nghe sai gon": (10.738500, 106.677500),
     "dh cong nghe sai gon": (10.738500, 106.677500),
+    "dh cnsg": (10.738500, 106.677500),
     "stu": (10.738500, 106.677500),
-    "ubnd quan 8": (10.739229, 106.666561),
+    "stu q8": (10.738500, 106.677500),
+    "ubnd quan 8": (10.742200, 106.677000),
     # --- Trọng điểm hành chính, Đô thị & KCN Huyện Nhà Bè ---
-    "ubnd huyen nha be": (10.675626, 106.742417),
-    "ubnd nha be": (10.675626, 106.742417),
+    "ubnd huyen nha be": (10.695000, 106.738000),
+    "ubnd nha be": (10.695000, 106.738000),
     "trung tam y te huyen nha be": (10.694000, 106.736500),
-    "benh vien huyen nha be": (10.717171, 106.699881),
-    "benh vien nha be": (10.717171, 106.699881),
+    "benh vien huyen nha be": (10.718000, 106.702500),
+    "benh vien nha be": (10.718000, 106.702500),
+    "bv nha be": (10.718000, 106.702500),
     "khu cong nghiep hiep phuoc": (10.645000, 106.745000),
     "kcn hiep phuoc": (10.645000, 106.745000),
     "lang dai hoc": (10.718500, 106.701500),
@@ -531,34 +554,34 @@ _STREET_POI_KEYS: Set[str] = {
 KNOWN_HOUSE_NUMBER_ADDRESSES: Dict[Tuple[str, str], Tuple[Tuple[float, float], str]] = {
     ("469", "nguyen huu tho"): ((10.740447, 106.700887), "Lotte Mart Quận 7 (469 Nguyễn Hữu Thọ)"),
     ("19", "nguyen huu tho"): ((10.733051, 106.699864), "ĐH Tôn Đức Thắng (19 Nguyễn Hữu Thọ)"),
-    ("23", "nguyen huu tho"): ((10.740949, 106.701078), "Sunrise City (23–27 Nguyễn Hữu Thọ)"),
+    ("23", "nguyen huu tho"): ((10.7418, 106.7018), "Sunrise City North (23 Nguyễn Hữu Thọ)"),
     ("25", "nguyen huu tho"): ((10.740949, 106.701078), "Sunrise City (23–27 Nguyễn Hữu Thọ)"),
-    ("27", "nguyen huu tho"): ((10.740949, 106.701078), "Sunrise City (23–27 Nguyễn Hữu Thọ)"),
+    ("27", "nguyen huu tho"): ((10.7382, 106.7008), "Sunrise City South (27 Nguyễn Hữu Thọ)"),
     ("23-27", "nguyen huu tho"): ((10.740949, 106.701078), "Sunrise City (23–27 Nguyễn Hữu Thọ)"),
     ("702", "nguyen van linh"): ((10.728704, 106.694347), "ĐH RMIT (702 Nguyễn Văn Linh)"),
-    ("1058", "nguyen van linh"): ((10.729092, 106.703301), "SC VivoCity (1058 Nguyễn Văn Linh)"),
-    ("799", "nguyen van linh"): ((10.733544, 106.724041), "SECC (799 Nguyễn Văn Linh)"),
-    ("107", "nguyen van linh"): ((10.747881, 106.721774), "Eco Green Sài Gòn (107 Nguyễn Văn Linh)"),
-    ("101", "ton dat tien"): ((10.727392, 106.719549), "Crescent Mall (101 Tôn Dật Tiên)"),
-    ("80", "nguyen duc canh"): ((10.721795, 106.712444), "Trường Đinh Thiện Lý (80 Nguyễn Đức Cảnh)"),
-    ("6", "nguyen luong bang"): ((10.729342, 106.721572), "Bệnh viện FV (6 Nguyễn Lương Bằng)"),
-    ("4", "nguyen luong bang"): ((10.730183, 106.721083), "Bệnh viện Tim Tâm Đức (4 Nguyễn Lương Bằng)"),
+    ("799", "nguyen van linh"): ((10.7318, 106.7238), "SECC (799 Nguyễn Văn Linh)"),
+    ("1058", "nguyen van linh"): ((10.73025, 106.70325), "SC VivoCity (1058 Nguyễn Văn Linh)"),
+    ("107", "nguyen van linh"): ((10.7485, 106.7185), "Eco Green Sài Gòn (107 Nguyễn Văn Linh)"),
+    ("101", "ton dat tien"): ((10.72972, 106.72083), "Crescent Mall (101 Tôn Dật Tiên)"),
+    ("80", "nguyen duc canh"): ((10.7282, 106.7178), "Trường Đinh Thiện Lý (80 Nguyễn Đức Cảnh)"),
+    ("6", "nguyen luong bang"): ((10.7299, 106.7225), "Bệnh viện FV (6 Nguyễn Lương Bằng)"),
+    ("4", "nguyen luong bang"): ((10.7308, 106.7222), "Bệnh viện Tim Tâm Đức (4 Nguyễn Lương Bằng)"),
     ("101", "nguyen thi thap"): ((10.737500, 106.724200), "Bệnh viện Quận 7 (101 Nguyễn Thị Thập)"),
-    ("7", "tan phu"): ((10.731596, 106.725804), "UBND Quận 7 (7 Tân Phú)"),
+    ("7", "tan phu"): ((10.7345, 106.7305), "UBND Quận 7 (7 Tân Phú)"),
     ("1436b", "pham the hien"): ((10.741150, 106.656950), "Tiêm chủng Long Châu Bình Đông (1436B Phạm Thế Hiển)"),
     ("1436", "pham the hien"): ((10.741150, 106.656950), "Tiêm chủng Long Châu Bình Đông (1436B Phạm Thế Hiển)"),
-    ("547", "ta quang buu"): ((10.742954, 106.682832), "Parc Mall Quận 8 (547–549 Tạ Quang Bửu)"),
-    ("549", "ta quang buu"): ((10.742954, 106.682832), "Parc Mall Quận 8 (547–549 Tạ Quang Bửu)"),
-    ("547-549", "ta quang buu"): ((10.742954, 106.682832), "Parc Mall Quận 8 (547–549 Tạ Quang Bửu)"),
+    ("547", "ta quang buu"): ((10.7398, 106.6825), "Parc Mall Quận 8 (547 Tạ Quang Bửu)"),
+    ("549", "ta quang buu"): ((10.7398, 106.6825), "Parc Mall Quận 8 (547–549 Tạ Quang Bửu)"),
+    ("547-549", "ta quang buu"): ((10.7398, 106.6825), "Parc Mall Quận 8 (547–549 Tạ Quang Bửu)"),
     ("854", "ta quang buu"): ((10.740500, 106.678000), "Central Premium (854 Tạ Quang Bửu)"),
-    ("180", "cao lo"): ((10.739000, 106.678533), "ĐH Công nghệ Sài Gòn (180 Cao Lỗ)"),
-    ("82", "cao lo"): ((10.741945, 106.677036), "Bệnh viện Quận 8 (82 Cao Lỗ)"),
-    ("4", "duong quang dong"): ((10.739229, 106.666561), "UBND Quận 8 (4 Dương Quang Đông)"),
-    ("187a", "le van luong"): ((10.711721, 106.701688), "Hoàng Anh Gold House (187A Lê Văn Lương)"),
-    ("187", "le van luong"): ((10.711721, 106.701688), "Hoàng Anh Gold House (187A Lê Văn Lương)"),
-    ("281a", "le van luong"): ((10.717171, 106.699881), "Bệnh viện Huyện Nhà Bè (281A Lê Văn Lương)"),
-    ("281", "le van luong"): ((10.717171, 106.699881), "Bệnh viện Huyện Nhà Bè (281A Lê Văn Lương)"),
-    ("330", "nguyen binh"): ((10.675626, 106.742417), "UBND Huyện Nhà Bè (330 Nguyễn Bình)"),
+    ("180", "cao lo"): ((10.7385, 106.6775), "ĐH Công nghệ Sài Gòn (180 Cao Lỗ)"),
+    ("82", "cao lo"): ((10.7438, 106.6805), "Bệnh viện Quận 8 (82 Cao Lỗ)"),
+    ("4", "duong quang dong"): ((10.7422, 106.677), "UBND Quận 8 (4 Dương Quang Đông)"),
+    ("187a", "le van luong"): ((10.7115, 106.701), "Hoàng Anh Gold House (187A Lê Văn Lương)"),
+    ("187", "le van luong"): ((10.7115, 106.701), "Hoàng Anh Gold House (187A Lê Văn Lương)"),
+    ("281a", "le van luong"): ((10.718, 106.7025), "Bệnh viện Huyện Nhà Bè (281A Lê Văn Lương)"),
+    ("281", "le van luong"): ((10.718, 106.7025), "Bệnh viện Huyện Nhà Bè (281A Lê Văn Lương)"),
+    ("330", "nguyen binh"): ((10.695, 106.738), "UBND Huyện Nhà Bè (330 Nguyễn Bình)"),
 }
 
 

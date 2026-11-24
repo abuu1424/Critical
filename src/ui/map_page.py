@@ -270,12 +270,18 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
             if st.button("🟢 Đặt Điểm đi", width="stretch", key="btn_dir_set_orig"):
                 st.session_state["origin_input"] = clean_picked
                 st.session_state.pop("ui_origin_field", None)
-                st.rerun()
+                if st.session_state.get("dest_input"):
+                    preset_triggered = True
+                else:
+                    st.rerun()
         with d_col2:
             if st.button("🔴 Đặt Điểm đến", width="stretch", key="btn_dir_set_dest"):
                 st.session_state["dest_input"] = clean_picked
                 st.session_state.pop("ui_dest_field", None)
-                st.rerun()
+                if st.session_state.get("origin_input"):
+                    preset_triggered = True
+                else:
+                    st.rerun()
 
     return preset_triggered, preset_tide_level, preset_dep_time, override_vehicle_enum
 
