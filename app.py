@@ -1073,12 +1073,14 @@ def main() -> None:
             key="ui_top_page_nav",
         )
     with lang_col:
-        lang_keys = list(SUPPORTED_LANGUAGES.keys())
+        # Chỉ cho chọn Việt + Anh; bản dịch 4 ngôn ngữ còn lại vẫn nằm trong code (src/ui/i18n.py) nếu sau này cần bật lại.
+        lang_keys = [k for k in ("vi", "en") if k in SUPPORTED_LANGUAGES]
         cur_lang = st.session_state.get("ui_lang", "vi")
         if cur_lang not in lang_keys:
             cur_lang = "vi"
+            st.session_state["ui_lang"] = "vi"
         st.selectbox(
-            "Ngôn ngữ",
+            "Language / Ngôn ngữ",
             options=lang_keys,
             index=lang_keys.index(cur_lang),
             format_func=lambda k: SUPPORTED_LANGUAGES[k],
