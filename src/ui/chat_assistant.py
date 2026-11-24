@@ -506,8 +506,16 @@ def process_user_chat_turn(
                 msg, understanding=understanding, area=reference.area, raw_query=raw_query
             ), None
         known_intent = understanding.intent
-        override_vehicle = None
-        override_rain = understanding.explicit_rain
+        override_vehicle = (
+            understanding.context.vehicle_type
+            if understanding.context and understanding.context.vehicle_type
+            else None
+        )
+        override_rain = understanding.explicit_rain or (
+            understanding.context.rain_level
+            if understanding.context and understanding.context.rain_level
+            else None
+        )
 
     area_reference = area_status_reference(raw_query) if known_intent is None and not observation else None
     chat_intent = (

@@ -284,7 +284,7 @@ class PathSegmentProfile(BaseModel):
     path_type: str = Field(..., description="'shortest' hoac 'flood_aware'")
     node_ids: List[int]
     coordinates: List[Tuple[float, float]] = Field(default_factory=list)
-    total_length_m: float = Field(..., gt=0.0)
+    total_length_m: float = Field(..., ge=0.0)
     average_risk_score: float = Field(..., ge=0.0, le=1.0)
     max_sink_depth_m: float = Field(..., ge=0.0)
     elevation_profile: List[ElevationPoint] = Field(default_factory=list)

@@ -263,7 +263,7 @@ def _trim_place_phrase(slot: str) -> str:
     """Strip direction markers and trailing question words, keeping the name."""
     clean = re.sub(r"^(?:(?:đi|di)\s+)?(?:từ|tu)\s+", "", slot.strip(), flags=re.I)
     clean = re.split(
-        r"\s+(?:bằng\s+xe|bang\s+xe|bằng\s+ô\s+tô|bang\s+o\s+to|"
+        r"\s+(?:bằng|bang|bằng\s+xe|bang\s+xe|bằng\s+ô\s+tô|bang\s+o\s+to|"
         r"đi\s+sao|di\s+sao|đi\s+thế\s+nào|di\s+the\s+nao|"
         r"đi\s+đường\s+nào|di\s+duong\s+nao|đường\s+nào|duong\s+nao|"
         r"nhưng|nhung|thôi|thoi|mưa|mua|trời|troi|giờ|gio|"
@@ -564,12 +564,25 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
         intent = intent.model_copy(update={"rain_level": explicit_rain})
     if re.search(r"\b(?:bon banh|xe bon banh)\b", text):
         intent = intent.model_copy(update={"vehicle_type": VehicleType.CAR})
-    if context.origin and context.destination and re.search(
-        r"\b(?:doi sang|chuyen sang|thay bang)\s+(?:xe\s+)?", text
-    ):
+    route_update_match = (
+        re.search(r"\b(?:doi sang|chuyen sang|thay bang)\b", text)
+        or (explicit_rain is not None and re.search(r"\b(?:tinh lai|tuyen|duong|di tiep|lo trinh)\b", text))
+        or bool(re.search(r"\b(?:tinh lai|tuyen nay)\b", text))
+    )
+    if context.origin and context.destination and route_update_match:
+        vehicle = (
+            intent.vehicle_type
+            if re.search(r"\b(?:xe|o to|oto|bon banh|hai banh|tay ga|scooter|xe so|vision|lead|wave)\b", text)
+            else (context.vehicle_type or VehicleType.SCOOTER)
+        )
+        rain = explicit_rain or (
+            intent.rain_level
+            if re.search(r"\b(?:mua|kho rao|nang)\b", text)
+            else (context.rain_level or RainLevel.MEDIUM)
+        )
         updated = ChatContext(
             origin=context.origin, destination=context.destination,
-            vehicle_type=intent.vehicle_type, rain_level=context.rain_level,
+            vehicle_type=vehicle, rain_level=rain,
             area=context.area, pending_task=PendingTask.NONE,
         )
         combined = ExtractedIntent(

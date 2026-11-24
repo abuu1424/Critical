@@ -474,6 +474,7 @@ class StaticFallbackExtractor:
                     r"\s+(?:đường\s+|duong\s+)?(?:ngập|ngap|nước|nuoc)\b",
                     cleaned_dest, maxsplit=1, flags=re.IGNORECASE,
                 )[0].strip()
+                cleaned_dest = re.split(r"\s+(?:bằng|bang)\b", cleaned_dest, maxsplit=1, flags=re.IGNORECASE)[0].strip()
 
                 # Dọn dẹp phần đầu câu hỏi của điểm xuất phát
                 cleaned_origin = re.sub(
@@ -522,11 +523,23 @@ class StaticFallbackExtractor:
                     dest_only_match.group("dest").strip(),
                     flags=re.IGNORECASE,
                 ).strip()
+                candidate_dest = re.split(r"\s+(?:bằng|bang)\b", candidate_dest, maxsplit=1, flags=re.IGNORECASE)[0].strip()
                 if len(candidate_dest) >= 3:
                     dest = candidate_dest
 
         # Nếu vẫn chưa đủ, quét các địa danh quen thuộc theo thứ tự xuất hiện trong câu
         if not origin or not dest:
+            norm_q = strip_vietnamese_accents(query.lower())
+            is_status_inquiry = bool(re.search(
+                r"\b(?:co\s+ngap|ngap\s+khong|ngap\s+ko|ngap\s+k|co\s+mua|mua\s+khong|tinh\s+hinh|the\s+nao|ra\s+sao)\b",
+                norm_q,
+            ))
+            has_routing_cue = bool(re.search(
+                r"\b(?:tu\b.+\b(?:den|toi|sang|ve|qua)\b|di\s+(?:tu|den|toi|sang|ve)|chi\s+duong|tim\s+duong|lo\s+trinh)\b",
+                norm_q,
+            ))
+            district_qualifiers = {"Quận 7", "Quận 8", "Nhà Bè", "Huyện Nhà Bè", "UBND Quận 7", "UBND Quận 8", "UBND Huyện Nhà Bè"}
+
             lower_q = query.lower()
             found_locs: list[tuple[int, str]] = []
             for loc in sorted(cls.KNOWN_LOCATIONS, key=len, reverse=True):
@@ -537,10 +550,17 @@ class StaticFallbackExtractor:
             found_locs.sort(key=lambda x: x[0])
 
             if len(found_locs) >= 2:
-                if not origin:
-                    origin = found_locs[0][1]
-                if not dest:
-                    dest = found_locs[1][1]
+                # If this is a status question or lacks routing cues and the 2nd place is a district name,
+                # the district is merely a geographical parent of the 1st place (e.g. "Đào Trí Quận 7").
+                if (is_status_inquiry or not has_routing_cue) and found_locs[1][1] in district_qualifiers:
+                    if not origin:
+                        origin = found_locs[0][1]
+                    # Leave dest as None so it doesn't get treated as a route
+                else:
+                    if not origin:
+                        origin = found_locs[0][1]
+                    if not dest:
+                        dest = found_locs[1][1]
             elif len(found_locs) == 1 and not origin and not dest:
                 origin = found_locs[0][1]
 

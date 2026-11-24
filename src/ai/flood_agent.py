@@ -616,9 +616,11 @@ class FloodAwareWebAgent:
             if tide_records:
                 lines.append("**Các đoạn đường liên quan chịu ảnh hưởng triều cường (2022–2026):**")
                 for rec in tide_records[:3]:
+                    cause = rec.cause_label_vn() if hasattr(rec, "cause_label_vn") else (rec.cause_type or "triều cường")
                     lines.append(
                         f"• **{rec.road_name}** ({rec.district} — {rec.segment_desc}): ngập TB **~{rec.typical_depth_cm:.0f} cm** "
-                        f"(cực đại **~{rec.max_depth_cm:.0f} cm**), {rec.active_time_window}. "
+                        f"(cực đại **~{rec.max_depth_cm:.0f} cm**), nguyên nhân: {cause}, {rec.active_time_window} "
+                        f"(Nguồn: {rec.source_name}, {rec.recorded_period}). "
                         "(Vượt ngưỡng gầm xe tay ga 15 cm và xe số 25 cm)."
                     )
             lines.append("⚠️ Đây là phân tích dựa trên quy luật lịch triều & hồ sơ ngập quá khứ, không phải cam kết 100% không ngập.")
@@ -1382,12 +1384,15 @@ class FloodAwareWebAgent:
         if "flood_history" in observations:
             fh = observations["flood_history"]
             if fh.get("records"):
-                first_r = fh["records"][0]
-                parts.append(
-                    f"• **Dữ liệu ngập liên quan:** {first_r['road_name']} ({first_r['segment_desc']}) "
-                    f"từng ngập TB ~**{first_r['typical_depth_cm']:.0f} cm** (cực đại ~**{first_r['max_depth_cm']:.0f} cm**, "
-                    f"nguyên nhân: {first_r['cause_label']})."
-                )
+                for r in fh["records"]:
+                    cause = r.get("cause_label") or r.get("cause_type") or "triều cường/mưa lớn"
+                    source = r.get("source_name") or "CSDL FloodAware"
+                    period = r.get("recorded_period") or "2022–2026"
+                    parts.append(
+                        f"• **Dữ liệu ngập liên quan:** {r['road_name']} ({r['segment_desc']}) "
+                        f"từng ngập TB ~**{r['typical_depth_cm']:.0f} cm** (cực đại ~**{r['max_depth_cm']:.0f} cm**, "
+                        f"nguyên nhân: {cause}) (Nguồn: {source}, {period})."
+                    )
             elif fh.get("note"):
                 parts.append(f"• **Hồ sơ ngập:** {fh['note']}")
             if response_depth == "detailed" and fh.get("articles"):

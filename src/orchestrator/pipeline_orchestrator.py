@@ -214,7 +214,7 @@ class FloodPipelineOrchestrator:
                 intent.rain_level = RainLevel.MEDIUM
         elif offline_mode:
             rain_context = {"source": "default", "label": "Chế độ offline: mức mưa mặc định của mô hình"}
-            if override_rain_level is None and spoken_rain is None:
+            if known_intent is None and override_rain_level is None and spoken_rain is None:
                 intent.rain_level = RainLevel.MEDIUM
         decision = self.router.route(
             intent=intent,
