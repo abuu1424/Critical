@@ -20,6 +20,18 @@ from src.schemas.pipeline_schemas import (
 from src.deterministic.spatial_utils import strip_vietnamese_accents
 
 
+_VEHICLE_SUFFIX = re.compile(
+    r"\s+(?:bằng|bang)\s+(?:xe|[oô]\s*t[oô]|vision|lead|air\s*blade|"
+    r"vespa|wave|sirius|winner|exciter|future|sh|tay\s+ga|[47]\s+ch[ỗo])\b",
+    re.IGNORECASE,
+)
+
+
+def strip_route_vehicle_suffix(place: str) -> str:
+    """Remove a trailing travel-mode clause from an address phrase."""
+    return _VEHICLE_SUFFIX.split(place, maxsplit=1)[0].rstrip()
+
+
 class StaticFallbackExtractor:
     """Bóc tách thực thể giao thông bằng Regex và địa danh cục bộ.
 
@@ -463,7 +475,7 @@ class StaticFallbackExtractor:
                 cleaned_dest = re.sub(
                     r"\s+\b(?:thì\s+đi|thì\s+chọn|đi\s+ngả\s+nào|đi\s+đường\s+nào|chọn\s+lộ\s+trình|lộ\s+trình\s+nào|"
                     r"tránh\s+đoạn|tránh\s+ngập|đỡ\s+ngập|không\s+bị\s+chết\s+máy|có\s+ngập\s+không|"
-                    r"có\s+an\s+toàn\s+không|bằng\s+xe|trời\s+mưa|mưa\s+nhỏ|mưa\s+vừa|mưa\s+to|mưa\s+lớn|"
+                    r"có\s+an\s+toàn\s+không|trời\s+mưa|mưa\s+nhỏ|mưa\s+vừa|mưa\s+to|mưa\s+lớn|"
                     r"khô\s+ráo|đi\s+(?:ô\s*tô|o\s*to|xe|bộ|wave|vision|[47]\s+chỗ|lead|vespa|air\s*blade|sirius|winner|exciter|future)|bây\s+giờ|giúp\s+mình|giúp\s+tôi|nhé|vậy|ạ)\b.*$",
                     "",
                     raw_dest,
@@ -474,6 +486,7 @@ class StaticFallbackExtractor:
                     r"\s+(?:đường\s+|duong\s+)?(?:ngập|ngap|nước|nuoc)\b",
                     cleaned_dest, maxsplit=1, flags=re.IGNORECASE,
                 )[0].strip()
+                cleaned_dest = strip_route_vehicle_suffix(cleaned_dest)
 
                 # Dọn dẹp phần đầu câu hỏi của điểm xuất phát
                 cleaned_origin = re.sub(
@@ -522,11 +535,23 @@ class StaticFallbackExtractor:
                     dest_only_match.group("dest").strip(),
                     flags=re.IGNORECASE,
                 ).strip()
+                candidate_dest = strip_route_vehicle_suffix(candidate_dest)
                 if len(candidate_dest) >= 3:
                     dest = candidate_dest
 
         # Nếu vẫn chưa đủ, quét các địa danh quen thuộc theo thứ tự xuất hiện trong câu
         if not origin or not dest:
+            norm_q = strip_vietnamese_accents(query.lower())
+            is_status_inquiry = bool(re.search(
+                r"\b(?:co\s+ngap|ngap\s+khong|ngap\s+ko|ngap\s+k|co\s+mua|mua\s+khong|tinh\s+hinh|the\s+nao|ra\s+sao)\b",
+                norm_q,
+            ))
+            has_routing_cue = bool(re.search(
+                r"\b(?:tu\b.+\b(?:den|toi|sang|ve|qua)\b|di\s+(?:tu|den|toi|sang|ve)|chi\s+duong|tim\s+duong|lo\s+trinh)\b",
+                norm_q,
+            ))
+            district_qualifiers = {"Quận 7", "Quận 8", "Nhà Bè", "Huyện Nhà Bè", "UBND Quận 7", "UBND Quận 8", "UBND Huyện Nhà Bè"}
+
             lower_q = query.lower()
             found_locs: list[tuple[int, str]] = []
             for loc in sorted(cls.KNOWN_LOCATIONS, key=len, reverse=True):
@@ -537,10 +562,17 @@ class StaticFallbackExtractor:
             found_locs.sort(key=lambda x: x[0])
 
             if len(found_locs) >= 2:
-                if not origin:
-                    origin = found_locs[0][1]
-                if not dest:
-                    dest = found_locs[1][1]
+                # If this is a status question or lacks routing cues and the 2nd place is a district name,
+                # the district is merely a geographical parent of the 1st place (e.g. "Đào Trí Quận 7").
+                if (is_status_inquiry or not has_routing_cue) and found_locs[1][1] in district_qualifiers:
+                    if not origin:
+                        origin = found_locs[0][1]
+                    # Leave dest as None so it doesn't get treated as a route
+                else:
+                    if not origin:
+                        origin = found_locs[0][1]
+                    if not dest:
+                        dest = found_locs[1][1]
             elif len(found_locs) == 1 and not origin and not dest:
                 origin = found_locs[0][1]
 

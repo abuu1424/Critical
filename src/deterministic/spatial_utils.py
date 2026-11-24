@@ -380,6 +380,7 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     # --- Cầu & Nút giao trọng điểm (Quận 7 - Quận 8 - Nhà Bè) ---
     "cau kenh te": (10.746123, 106.701978),
     "cau ken te": (10.746123, 106.701978),
+    "cau kenh te q7": (10.746123, 106.701978),
     "chan cau kenh te": (10.746123, 106.701978),
     "kenh te": (10.746123, 106.701978),
     "cau him lam": (10.743800, 106.696200),
@@ -444,7 +445,9 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "tiem chung long chau binh dong": (10.741150, 106.656950),
     "long chau binh dong": (10.741150, 106.656950),
     "cho rach ong": (10.748500, 106.682500),
+    "cho rach ong q8": (10.748500, 106.682500),
     "cho xom cui": (10.749000, 106.657500),
+    "cho xom cui q8": (10.749000, 106.657500),
     "cho pham the hien": (10.742000, 106.678000),
     "cho nhi thien duong": (10.738500, 106.658000),
     "cho ba dinh": (10.746500, 106.668500),
@@ -457,6 +460,7 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "dh cnsg": (10.738500, 106.677500),
     "cnsg": (10.738500, 106.677500),
     "stu": (10.738500, 106.677500),
+    "stu q8": (10.738500, 106.677500),
     "ubnd quan 8": (10.742200, 106.677000),
     # --- Trọng điểm hành chính, Đô thị & KCN Huyện Nhà Bè ---
     "ubnd huyen nha be": (10.695000, 106.738000),
