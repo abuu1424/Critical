@@ -125,7 +125,7 @@ def inject_liquid_glass_css() -> None:
 
 def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: str = "PAGE_MAP") -> None:
     """
-    Hiển thị Header Giai đoạn 4 (Sticky trên cùng, nền kính mờ backdrop-filter: blur, gọn 1 dòng):
+    Hiển thị Header Giai đoạn 4 (Sticky trên cùng, nền trắng đặc, viền mảnh, gọn 1 dòng):
     - Bên trái: Logo FloodAware + Tên thương hiệu + Phụ đề ngắn gọn.
     - Bên phải: Gom nhóm nhỏ gồm chip "Quận 7, Quận 8 & Nhà Bè (N tuyến)", chip số đoạn đường có ghi nhận ngập (đếm từ dữ liệu) và trạng thái thời tiết.
     """
@@ -151,7 +151,7 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         if flood_info.get("segments_with_history"):
             flood_chip_html = (
                 '<span class="chip fa-header-chip" title="Số đoạn đường có ghi nhận ngập trong dữ liệu" '
-                'style="background:#F1F5F9; color:#0F172A; border:1px solid #E2E8F0;">'
+                'style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">'
                 f'🌊 {_fmt_int(flood_info["segments_with_history"])} đoạn có ghi nhận ngập'
                 f' · {_fmt_int(flood_info.get("roads_with_history"))} đường</span>'
             )
@@ -159,17 +159,17 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         flood_chip_html = ""
 
     header_html = (
-        f'<div class="fa-header" role="region" aria-label="Thanh đầu trang FloodAware" style="background:#FFFFFF; border:1px solid #E2E8F0; color:#0F172A;">'
+        f'<div class="fa-header" role="region" aria-label="Thanh đầu trang FloodAware" style="background:#FFFFFF; border:1px solid #E3E0D8; color:#1B2430;">'
         f'<div class="fa-brand-group">'
         f'<div class="fa-logo-box" aria-hidden="true">🌊</div>'
-        f'<span class="fa-brand-name" style="color:#0F766E; font-weight:800;">FloodAware</span>'
-        f'<div class="fa-brand-divider" style="background:#CBD5E1;" aria-hidden="true"></div>'
-        f'<span class="fa-brand-subtitle" style="color:#334155; font-weight:600;">Tìm đường tránh ngập · Quận 7, Quận 8, Nhà Bè</span>'
+        f'<span class="fa-brand-name" style="color:#1F5F99; font-weight:800;">FloodAware</span>'
+        f'<div class="fa-brand-divider" style="background:#CFCAC0;" aria-hidden="true"></div>'
+        f'<span class="fa-brand-subtitle" style="color:#3A4350; font-weight:600;">Tìm đường tránh ngập · Quận 7, Quận 8, Nhà Bè</span>'
         f'</div>'
         f'<div class="fa-header-right">'
-        f'<span class="chip fa-header-chip" style="background:#F1F5F9; color:#0F172A; border:1px solid #E2E8F0;">📍 Quận 7, Quận 8 &amp; Nhà Bè{street_chip_suffix}</span>'
+        f'<span class="chip fa-header-chip" style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">📍 Quận 7, Quận 8 &amp; Nhà Bè{street_chip_suffix}</span>'
         f'{flood_chip_html}'
-        f'<span class="chip active fa-header-chip" style="background:#0F766E; color:#FFFFFF; border:1px solid #0F766E;">{w_icon} {w_text}</span>'
+        f'<span class="chip active fa-header-chip" style="background:#1F5F99; color:#FFFFFF; border:1px solid #1F5F99;">{w_icon} {w_text}</span>'
         f'</div>'
         f'</div>'
     )
@@ -238,9 +238,9 @@ def render_route_results_cards(
     short_level, short_badge = depth_badge(short_water_cm, clearance_cm, c.shortest_path.max_sink_depth_m * 100.0)
     safe_level, safe_badge = depth_badge(safe_water_cm, clearance_cm, c.flood_aware_path.max_sink_depth_m * 100.0)
     badge_style = {
-        "high": "background:#FEE2E2; color:#B91C1C; border:1px solid #FCA5A5;",
-        "mid": "background:#FEF3C7; color:#92400E; border:1px solid #FCD34D;",
-        "safe": "background:#DCFCE7; color:#15803D; border:1px solid #86EFAC;",
+        "high": "background:#F8E1DE; color:#A52D25; border:1px solid #E9A49D;",
+        "mid": "background:#F8EED2; color:#84470F; border:1px solid #E8C36A;",
+        "safe": "background:#E1F0E6; color:#276F48; border:1px solid #A9D6B9;",
     }
 
     detour_str = _format_distance(c.distance_overhead_m)
@@ -258,19 +258,19 @@ def render_route_results_cards(
     )
 
     if same_route:
-        safe_risk_line = f'• Rủi ro: <b style="color:#0F172A;">{safe_risk:.0f}%</b> (trùng tuyến ngắn nhất)<br>'
-        safe_detour_line = '• Đi vòng: <b style="color:#0F172A;">không cần</b>'
+        safe_risk_line = f'• Rủi ro: <b style="color:#1B2430;">{safe_risk:.0f}%</b> (trùng tuyến ngắn nhất)<br>'
+        safe_detour_line = '• Đi vòng: <b style="color:#1B2430;">không cần</b>'
         footer_html = (
             '<span>✅ Tuyến ngắn nhất cũng là tuyến ít rủi ro nhất, không cần đi vòng.</span>'
         )
     else:
         safe_risk_line = (
-            f'• Rủi ro: <b style="color:#0F172A;">{safe_risk:.0f}%</b> '
-            f'(Giảm <b style="color:#0F172A;">{c.risk_reduction_percent:.1f}%</b>)<br>'
+            f'• Rủi ro: <b style="color:#1B2430;">{safe_risk:.0f}%</b> '
+            f'(Giảm <b style="color:#1B2430;">{c.risk_reduction_percent:.1f}%</b>)<br>'
         )
-        safe_detour_line = f'• Đi vòng: <b style="color:#0F172A;">+{detour_str}</b> ({diff_min_txt})'
+        safe_detour_line = f'• Đi vòng: <b style="color:#1B2430;">+{detour_str}</b> ({diff_min_txt})'
         footer_html = (
-            f'<span>↔️ Đi vòng thực tế: <b style="color:#0F172A;">+{detour_str} (+{actual_detour_pct:.0f}%)</b></span>'
+            f'<span>↔️ Đi vòng thực tế: <b style="color:#1B2430;">+{detour_str} (+{actual_detour_pct:.0f}%)</b></span>'
             f'<span class="{tol_badge_cls}">{tol_status_txt}</span>'
         )
 
@@ -281,40 +281,40 @@ def render_route_results_cards(
 
     cards_html = (
         f'<div class="route-compare-grid">'
-        f'<div class="route-compact-box shortest stagger-1" style="background:#FFFDFD; border:1.5px solid #FCA5A5; border-radius:10px; padding:10px 14px; color:#0F172A;">'
+        f'<div class="route-compact-box shortest stagger-1" style="background:#FFFCFB; border:1.5px solid #E9A49D; border-radius:10px; padding:10px 14px; color:#1B2430;">'
         f'<div class="route-card-top">'
-        f'<span class="route-card-label" style="color:#DC2626; font-weight:700;">🔴 Ngắn nhất</span>'
-        f'<span class="route-time-meta" style="color:#56687A;">~{short_min} phút</span>'
+        f'<span class="route-card-label" style="color:#C8382E; font-weight:700;">🔴 Ngắn nhất</span>'
+        f'<span class="route-time-meta" style="color:#545E6B;">~{short_min} phút</span>'
         f'</div>'
-        f'<div class="route-distance-big" style="color:#0F172A; font-weight:800;">'
-        f'<span class="count-up-num" data-target="{short_target}" data-decimals="{2 if short_is_km else 0}" data-comma-dec="{1 if short_is_km else 0}" data-suffix="{" km" if short_is_km else " m"}" style="color:#0F172A;">{_format_distance(short_len)}</span>'
+        f'<div class="route-distance-big" style="color:#1B2430; font-weight:800;">'
+        f'<span class="count-up-num" data-target="{short_target}" data-decimals="{2 if short_is_km else 0}" data-comma-dec="{1 if short_is_km else 0}" data-suffix="{" km" if short_is_km else " m"}" style="color:#1B2430;">{_format_distance(short_len)}</span>'
         f'</div>'
         f'<div style="margin-bottom:6px;">'
         f'<span class="badge-risk-{short_level}" style="{badge_style[short_level]}">{html.escape(short_badge)}</span>'
         f'</div>'
-        f'<div class="route-meta-detail" style="color:#334155;">'
-        f'• Rủi ro: <b style="color:#0F172A;">{short_risk:.0f}%</b><br>'
-        f'• Gầm xe: <span class="count-up-num" data-target="{clearance_cm:.0f}" data-decimals="0" data-suffix=" cm" style="color:#0F172A; font-weight:700;">{clearance_cm:.0f} cm</span> (Chết máy)'
+        f'<div class="route-meta-detail" style="color:#3A4350;">'
+        f'• Rủi ro: <b style="color:#1B2430;">{short_risk:.0f}%</b><br>'
+        f'• Gầm xe: <span class="count-up-num" data-target="{clearance_cm:.0f}" data-decimals="0" data-suffix=" cm" style="color:#1B2430; font-weight:700;">{clearance_cm:.0f} cm</span> (Chết máy)'
         f'</div>'
         f'</div>'
-        f'<div class="route-compact-box safe stagger-2" style="background:#F0FDF4; border:1.5px solid #86EFAC; border-radius:10px; padding:10px 14px; color:#0F172A;">'
+        f'<div class="route-compact-box safe stagger-2" style="background:#EDF5EF; border:1.5px solid #A9D6B9; border-radius:10px; padding:10px 14px; color:#1B2430;">'
         f'<div class="route-card-top">'
-        f'<span class="route-card-label" style="color:#047857; font-weight:700;">🟢 An toàn <span class="route-recommend-badge">★ Khuyến nghị</span></span>'
-        f'<span class="route-time-meta" style="color:#56687A;">~{safe_min} phút</span>'
+        f'<span class="route-card-label" style="color:#236B46; font-weight:700;">🟢 An toàn <span class="route-recommend-badge">★ Khuyến nghị</span></span>'
+        f'<span class="route-time-meta" style="color:#545E6B;">~{safe_min} phút</span>'
         f'</div>'
-        f'<div class="route-distance-big" style="color:#0F172A; font-weight:800;">'
-        f'<span class="count-up-num" data-target="{safe_target}" data-decimals="{2 if safe_is_km else 0}" data-comma-dec="{1 if safe_is_km else 0}" data-suffix="{" km" if safe_is_km else " m"}" style="color:#0F172A;">{_format_distance(safe_len)}</span>'
+        f'<div class="route-distance-big" style="color:#1B2430; font-weight:800;">'
+        f'<span class="count-up-num" data-target="{safe_target}" data-decimals="{2 if safe_is_km else 0}" data-comma-dec="{1 if safe_is_km else 0}" data-suffix="{" km" if safe_is_km else " m"}" style="color:#1B2430;">{_format_distance(safe_len)}</span>'
         f'</div>'
         f'<div style="margin-bottom:6px;">'
         f'<span class="badge-risk-{safe_level}" style="{badge_style[safe_level]}">{html.escape(safe_badge)}</span>'
         f'</div>'
-        f'<div class="route-meta-detail" style="color:#334155;">'
+        f'<div class="route-meta-detail" style="color:#3A4350;">'
         f'{safe_risk_line}'
         f'{safe_detour_line}'
         f'</div>'
         f'</div>'
         f'</div>'
-        f'<div class="route-detour-footer stagger-3" style="background:#FFFFFF; border:1px solid #E2E8F0; color:#0F172A;">'
+        f'<div class="route-detour-footer stagger-3" style="background:#FFFFFF; border:1px solid #E3E0D8; color:#1B2430;">'
         f'{footer_html}'
         f'</div>'
     )
@@ -546,20 +546,20 @@ def render_chat_history(
                     src_lbl = html.escape(str(rec.get("source_name", "")))
                     period_lbl = html.escape(str(rec.get("recorded_period", "2022-2026")))
                     card_rows.append(
-                        '<div style="border:1px solid rgba(148,163,184,0.35); border-radius:10px; '
-                        'padding:8px 10px; margin-top:6px; background:rgba(248,250,252,0.85);">'
-                        f'<div style="font-weight:700; font-size:13px; color:#0F172A;">📍 {road_lbl} ({dist_lbl})</div>'
-                        f'<div style="font-size:12px; color:#334155; margin-top:2px;">{seg_lbl}</div>'
-                        f'<div style="font-size:12px; color:#1E293B; margin-top:4px;">'
+                        '<div style="border:1px solid rgba(140,147,156,0.35); border-radius:10px; '
+                        'padding:8px 10px; margin-top:6px; background:rgba(250,249,246,0.85);">'
+                        f'<div style="font-weight:700; font-size:13px; color:#1B2430;">📍 {road_lbl} ({dist_lbl})</div>'
+                        f'<div style="font-size:12px; color:#3A4350; margin-top:2px;">{seg_lbl}</div>'
+                        f'<div style="font-size:12px; color:#232D3A; margin-top:4px;">'
                         f'🌊 Ngập TB: <b>{float(typ_cm):.0f} cm</b> (Cực đại <b>{float(max_cm):.0f} cm</b>) • '
                         f'⚡ Nguyên nhân: <b>{cause_lbl}</b></div>'
-                        f'<div style="font-size:11.5px; color:#475569; margin-top:2px;">🕒 {win_lbl}</div>'
-                        f'<div style="font-size:11px; color:#64748B; margin-top:2px;">📚 Nguồn: {src_lbl} ({period_lbl})</div>'
+                        f'<div style="font-size:11.5px; color:#4A5361; margin-top:2px;">🕒 {win_lbl}</div>'
+                        f'<div style="font-size:11px; color:#5B6573; margin-top:2px;">📚 Nguồn: {src_lbl} ({period_lbl})</div>'
                         '</div>'
                     )
                 flood_cards_html = (
                     '<div style="margin-top:8px;">'
-                    '<div style="font-size:12.5px; font-weight:700; color:#0F172A;">📊 Hồ sơ điểm ngập lịch sử</div>'
+                    '<div style="font-size:12.5px; font-weight:700; color:#1B2430;">📊 Hồ sơ điểm ngập lịch sử</div>'
                     f'{"".join(card_rows)}'
                     '</div>'
                 )
@@ -584,24 +584,24 @@ def render_chat_history(
                     link_html = (
                         f'<div style="margin-top:5px;">'
                         f'<a href="{html.escape(raw_url, quote=True)}" target="_blank" rel="noopener noreferrer" '
-                        f'style="font-size:12px; font-weight:600; color:#2563EB; text-decoration:none;">'
+                        f'style="font-size:12px; font-weight:600; color:#2F7EC1; text-decoration:none;">'
                         f'Đọc bài viết gốc ↗</a></div>'
                         if raw_url.startswith(("https://", "http://"))
                         else ""
                     )
                     art_rows.append(
-                        '<div style="border:1px solid rgba(59,130,246,0.28); border-radius:10px; '
-                        'padding:8px 10px; margin-top:6px; background:rgba(239,246,255,0.75);">'
-                        f'<div style="font-size:11px; font-weight:600; color:#1D4ED8;">'
+                        '<div style="border:1px solid rgba(47,126,193,0.28); border-radius:10px; '
+                        'padding:8px 10px; margin-top:6px; background:rgba(234,241,249,0.75);">'
+                        f'<div style="font-size:11px; font-weight:600; color:#296FAB;">'
                         f'{ev_badge} • {art_pub} ({art_date})</div>'
-                        f'<div style="font-weight:700; font-size:12.5px; color:#0F172A; margin-top:2px;">{art_title}</div>'
-                        f'<div style="font-size:12px; color:#334155; margin-top:3px; line-height:1.45;">{art_sum}</div>'
+                        f'<div style="font-weight:700; font-size:12.5px; color:#1B2430; margin-top:2px;">{art_title}</div>'
+                        f'<div style="font-size:12px; color:#3A4350; margin-top:3px; line-height:1.45;">{art_sum}</div>'
                         f'{link_html}'
                         '</div>'
                     )
                 articles_html = (
                     '<div style="margin-top:8px;">'
-                    '<div style="font-size:12.5px; font-weight:700; color:#0F172A;">📰 Bài báo &amp; Báo cáo dẫn chứng</div>'
+                    '<div style="font-size:12.5px; font-weight:700; color:#1B2430;">📰 Bài báo &amp; Báo cáo dẫn chứng</div>'
                     f'{"".join(art_rows)}'
                     '</div>'
                 )
@@ -617,11 +617,11 @@ def render_chat_history(
                         continue
                     is_real_photo = item.get("media_kind") == "real_photo"
                     kind_badge = (
-                        '<span style="display:inline-block; background:#DC2626; color:#FFF; '
+                        '<span style="display:inline-block; background:#C8382E; color:#FFF; '
                         'font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:999px; margin-bottom:4px;">'
                         '📸 Ảnh thực tế hiện trường / báo chí</span>'
                         if is_real_photo
-                        else '<span style="display:inline-block; background:#0284C7; color:#FFF; '
+                        else '<span style="display:inline-block; background:#2470AA; color:#FFF; '
                         'font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:999px; margin-bottom:4px;">'
                         '📐 Sơ đồ mặt cắt ngưỡng ngập (15/25/45 cm)</span>'
                     )
@@ -630,13 +630,13 @@ def render_chat_history(
                     src_lbl = html.escape(str(item.get("source", "")))
                     per_lbl = html.escape(str(item.get("recorded_period", "")))
                     card_markup = (
-                        '<div style="margin-top:8px; border:1px solid rgba(56,189,248,0.35); '
-                        'border-radius:10px; overflow:hidden; background:#0F172A;">'
+                        '<div style="margin-top:8px; border:1px solid rgba(108,166,219,0.35); '
+                        'border-radius:10px; overflow:hidden; background:#1B2430;">'
                         f'<img src="{html.escape(data_uri, quote=True)}" alt="{title_lbl}" '
                         'style="width:100%; height:auto; max-height:360px; object-fit:cover; display:block;" />'
-                        f'<div style="padding:7px 10px; font-size:11.5px; color:#E2E8F0;">'
+                        f'<div style="padding:7px 10px; font-size:11.5px; color:#E3E0D8;">'
                         f'{kind_badge}<br><b>{title_lbl}</b><br>{cap_lbl}'
-                        f'<div style="color:#94A3B8; margin-top:2px;">Nguồn: {src_lbl}'
+                        f'<div style="color:#8C939C; margin-top:2px;">Nguồn: {src_lbl}'
                         + (f" ({per_lbl})" if per_lbl and per_lbl not in src_lbl else "")
                         + '</div></div></div>'
                     )
@@ -666,9 +666,9 @@ def render_chat_history(
                 safe_analysis = _render_markdown_blocks(analysis_lines, style_lead=False)
                 analysis_html = (
                     '<div style="margin-top:8px; padding:8px 10px; border-radius:10px; '
-                    'background:rgba(15,23,42,0.04); border:1px solid rgba(148,163,184,0.3); '
-                    'font-size:12.5px; color:#1E293B;">'
-                    '<div style="font-weight:700; color:#0F172A; margin-bottom:4px;">'
+                    'background:rgba(27,36,48,0.04); border:1px solid rgba(140,147,156,0.3); '
+                    'font-size:12.5px; color:#232D3A;">'
+                    '<div style="font-weight:700; color:#1B2430; margin-bottom:4px;">'
                     '🧠 Phân tích lộ trình &amp; Rủi ro từ Agent</div>'
                     f'<div class="chat-answer">{safe_analysis}</div>'
                     '</div>'
@@ -678,8 +678,8 @@ def render_chat_history(
             clarify_q = getattr(msg, "clarification_question", None)
             if clarify_q:
                 clarify_html = (
-                    '<div style="margin-top:8px; padding:8px 10px; border-left:3px solid #2563EB; '
-                    'background:rgba(37,99,235,0.08); border-radius:0 8px 8px 0; font-size:12.5px; color:#1E293B;">'
+                    '<div style="margin-top:8px; padding:8px 10px; border-left:3px solid #2F7EC1; '
+                    'background:rgba(47,126,193,0.08); border-radius:0 8px 8px 0; font-size:12.5px; color:var(--body-text);">'
                     f'💡 <b>Agent gợi ý hỏi thêm:</b> {html.escape(str(clarify_q))}'
                     '</div>'
                 )
@@ -735,10 +735,10 @@ def render_chat_history(
 def render_flood_risk_legend_card() -> None:
     """
     Hiển thị Bảng phân loại Mức độ rủi ro ngập thống nhất toàn ứng dụng (Giai đoạn 5: luôn kèm icon + nhãn chữ):
-    - An toàn: #2563EB (< 10 cm)
-    - Nhẹ: #EAB308 (10 – 30 cm)
-    - Cảnh báo: #F97316 (30 – 100 cm)
-    - Nguy hiểm: #DC2626 (> 100 cm)
+    - An toàn: #2F7EC1 (< 10 cm)
+    - Nhẹ: #C9A227 (10 – 30 cm)
+    - Cảnh báo: #DD7A2B (30 – 100 cm)
+    - Nguy hiểm: #C8382E (> 100 cm)
     """
     legend_html = (
         '<div>'

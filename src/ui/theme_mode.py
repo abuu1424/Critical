@@ -19,10 +19,10 @@ THEME_QUERY_PARAM = "theme"
 _DARK_CSS_PATH = Path(__file__).resolve().parents[2] / "assets" / "theme_dark.css"
 
 # Bảng màu biểu đồ (GitHub Primer Dark)
-DARK_CHART_TEXT = "#E6EDF3"
-DARK_CHART_MUTED = "#8B949E"
-DARK_CHART_GRID = "#30363D"
-DARK_CHART_SURFACE = "#0D1117"
+DARK_CHART_TEXT = "#E8ECEF"
+DARK_CHART_MUTED = "#929CA6"
+DARK_CHART_GRID = "#313A43"
+DARK_CHART_SURFACE = "#15191E"
 
 
 def init_theme_state() -> None:
@@ -76,7 +76,7 @@ def apply_plotly_theme(fig: Any) -> Any:
         plot_bgcolor="rgba(0,0,0,0)",
         font=dict(color=DARK_CHART_TEXT),
         legend=dict(font=dict(color=DARK_CHART_TEXT), bgcolor="rgba(0,0,0,0)"),
-        hoverlabel=dict(bgcolor="#21262D", font=dict(color=DARK_CHART_TEXT)),
+        hoverlabel=dict(bgcolor="#262D35", font=dict(color=DARK_CHART_TEXT)),
     )
     axis_style = dict(
         gridcolor=DARK_CHART_GRID,

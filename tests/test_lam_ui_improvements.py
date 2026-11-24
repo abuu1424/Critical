@@ -83,7 +83,7 @@ def test_route_card_no_longer_invents_flood_depth(orchestrator, monkeypatch):
     html = "".join(shown)
     assert "Gần như khô ráo" in html
     assert "Ngập ~" not in html and "Ngập &lt;" not in html
-    assert "#DC2626; border" not in html  # chữ đỏ trên nền hồng 3,95:1 đã thay bằng #B91C1C (5,3:1)
+    assert "#C8382E; border" not in html  # chữ đỏ trên nền hồng phải dùng #A52D25 (5,6:1)
 
 
 def test_embed_uses_st_iframe_when_available(monkeypatch):
@@ -117,9 +117,9 @@ def _contrast(fg: str, bg: str) -> float:
 
 def test_text_colors_meet_wcag_aa():
     css = (Path(__file__).resolve().parents[1] / "assets" / "theme.css").read_text(encoding="utf-8")
-    assert "--muted-text-on-page: #56687A" in css and "color: var(--muted-text-on-page)" in css
-    for fg, bg in [("#56687A", "#F4F7FA"), ("#64748B", "#FFFFFF"), ("#B91C1C", "#FEE2E2"), ("#047857", "#F0FDF4"),
-                   ("#92400E", "#FEF3C7"), ("#15803D", "#DCFCE7"), ("#C2410C", "#FFFFFF")]:
+    assert "--muted-text-on-page: #545E6B" in css and "color: var(--muted-text-on-page)" in css
+    for fg, bg in [("#545E6B", "#F6F5F1"), ("#5B6573", "#FFFFFF"), ("#A52D25", "#F8E1DE"), ("#236B46", "#EDF5EF"),
+                   ("#84470F", "#F8EED2"), ("#276F48", "#E1F0E6"), ("#A84F18", "#FFFFFF")]:
         assert _contrast(fg, bg) >= 4.5, (fg, bg)
 
 

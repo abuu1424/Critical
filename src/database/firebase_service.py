@@ -270,7 +270,7 @@ class FirebaseCommunityService:
                         "<!DOCTYPE html><html><head><meta charset='UTF-8'>"
                         "<title>Google Sign-in Success</title></head>"
                         "<body style='font-family:Arial,sans-serif;text-align:center;padding:48px;'>"
-                        "<h2 style='color:#10B981;'>Đăng nhập Google thành công ✅</h2>"
+                        "<h2 style='color:#2A7F52;'>Đăng nhập Google thành công ✅</h2>"
                         "<p>Bạn có thể đóng tab này và quay lại ứng dụng FloodAware.</p>"
                         "<script>setTimeout(function(){window.close();}, 2500);</script>"
                         "</body></html>"
@@ -280,7 +280,7 @@ class FirebaseCommunityService:
                         "<!DOCTYPE html><html><head><meta charset='UTF-8'>"
                         "<title>Firebase Auth Callback Server</title></head>"
                         "<body style='font-family:Arial,sans-serif;text-align:center;padding:48px;'>"
-                        "<p style='color:#0284C7;'>🔄 Đang chờ callback xác thực từ Google...</p>"
+                        "<p style='color:#2470AA;'>🔄 Đang chờ callback xác thực từ Google...</p>"
                         "</body></html>"
                     )
                 self.wfile.write(body.encode("utf-8"))
