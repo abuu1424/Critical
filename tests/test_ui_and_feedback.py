@@ -183,18 +183,18 @@ def test_stage1_unified_theme_css_design_system():
     css = load_theme_css_text()
     assert len(css) > 1000
     for token in [
-        "--primary: #0F766E",
-        "--primary-soft: #CCFBF1",
-        "--accent: #0EA5E9",
-        "--risk-safe: #2563EB",
-        "--risk-low: #EAB308",
-        "--risk-mid: #F97316",
-        "--risk-high: #DC2626",
-        "--bg-main: #F4F7FA",
+        "--primary: #1F5F99",
+        "--primary-soft: #E3EDF6",
+        "--accent: #2B7BB9",
+        "--risk-safe: #2F7EC1",
+        "--risk-low: #C9A227",
+        "--risk-mid: #DD7A2B",
+        "--risk-high: #C8382E",
+        "--bg-main: #F6F5F1",
         "--surface: #FFFFFF",
-        "--heading: #0F172A",
-        "--muted-text: #64748B",
-        "--border-color: #E2E8F0",
+        "--heading: #1B2430",
+        "--muted-text: #5B6573",
+        "--border-color: #E3E0D8",
         ".card",
         ".chip",
         ".btn-primary",
@@ -294,19 +294,19 @@ def test_stage3_tabs_and_community_timeline_fix():
 
 
 def test_stage4_sticky_header_and_pill_tabs():
-    """Verify Stage 4 sticky glass header and pill-style touch-friendly tab bar (>=40px)."""
+    """Verify Stage 4 sticky header (flat, no blur) and pill-style touch-friendly tab bar (>=40px)."""
     import inspect
     from src.ui.liquid_glass_theme import load_theme_css_text, render_hero_header
 
     css = load_theme_css_text()
     for token in (
         "position: sticky",
-        "backdrop-filter: blur(12px)",
         ".st-key-ui_top_page_nav div[role=\"radiogroup\"]",
         "min-height: 40px !important",
         "border-radius: var(--radius-chip) !important",
     ):
         assert token in css, f"Missing Stage 4 CSS token: {token}"
+    assert "backdrop-filter" not in css  # giao diện phẳng: không dùng kính mờ (tốn GPU, gây giật khi cuộn)
 
     header_src = inspect.getsource(render_hero_header)
     assert "fa-header-right" in header_src
@@ -324,7 +324,7 @@ def test_fix_dark_mode_header_contrast_and_pipeline_stepper_attributes():
     assert ".fa-header" in css
     assert ".route-compact-box" in css
     assert ".route-distance-big" in css
-    assert "#0F766E" in css
+    assert "#1F5F99" in css
 
     # 2. Check Tab 4 Stepper details formatting with real pipeline trace
     orch = FloodPipelineOrchestrator()

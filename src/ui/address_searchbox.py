@@ -56,9 +56,9 @@ def suggestion_options(query: str, limit: int = MAX_SUGGESTIONS) -> List[Tuple[s
 
 def _style(dark: bool) -> Dict[str, Any]:
     if dark:
-        bg, fg, muted, border, hl = "#0F172A", "#E2E8F0", "#94A3B8", "#334155", "#134E4A"
+        bg, fg, muted, border, hl = "#1B2430", "#E3E0D8", "#8C939C", "#3A4350", "#143D63"
     else:
-        bg, fg, muted, border, hl = "#FFFFFF", "#0F172A", "#64748B", "#CBD5E1", "#CCFBF1"
+        bg, fg, muted, border, hl = "#FFFFFF", "#1B2430", "#5B6573", "#CFCAC0", "#E3EDF6"
     return {
         "wrapper": {"backgroundColor": bg},
         "clear": {"width": 18, "height": 18, "stroke": muted, "fill": muted},

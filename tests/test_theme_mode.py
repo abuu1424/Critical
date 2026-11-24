@@ -17,7 +17,7 @@ def _reset_state():
 def test_dark_css_file_defines_palette_and_scopes_overrides():
     css = theme_mode.load_dark_css_text()
     assert css, "assets/theme_dark.css không được rỗng"
-    for token in ("--bg-main: #0D1117", "--surface: #161B22", "--border-color: #30363D", "--heading: #E6EDF3"):
+    for token in ("--bg-main: #15191E", "--surface: #1D2329", "--border-color: #313A43", "--heading: #E8ECEF"):
         assert token in css
     assert css.count("{") == css.count("}"), "CSS tối bị lệch ngoặc"
 

@@ -76,7 +76,7 @@ def _render_hydrology_kpis(
                     🌧️ Hệ số Vũ lượng Mưa (γ)
                     <span class="info-tooltip-icon" title="Hệ số γ (Gamma) đo mức độ mưa khuếch đại ngập: γ=0 (Không mưa), γ=1 (Mưa vừa), γ=2 (Mưa rất to làm nước dâng nhanh gấp đôi).">i</span>
                 </div>
-                <div class="stat-card-value" style="color:#C2410C;">
+                <div class="stat-card-value" style="color:#A84F18;">
                     γ = <span class="count-up-num" data-target="{gamma_str}" data-decimals="1">{gamma_str}</span>
                 </div>
                 <div class="stat-card-sub">{rain_desc}</div>
@@ -120,7 +120,7 @@ def _render_hydrology_kpis(
                 f'data-suffix=" cm">~{short_cm:.0f} cm</span>'
             )
             over = short_cm > clearance_cm
-            depth_color = "var(--risk-high)" if over else ("#B45309" if short_cm >= 10 else "var(--risk-safe)")
+            depth_color = "var(--risk-high)" if over else ("#9C5A17" if short_cm >= 10 else "var(--risk-safe)")
             safe_txt = f"tuyến an toàn ~{safe_cm:.0f} cm" if safe_cm is not None else "tuyến an toàn: —"
             depth_sub = f"{'🟥 Vượt' if over else '🟦 Dưới'} ngưỡng xe {clearance_cm:.0f} cm • {safe_txt}"
         st.markdown(
