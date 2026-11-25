@@ -34,24 +34,25 @@ def test_static_labels_translate_for_every_language(lang):
 
 def test_every_static_entry_has_all_languages_and_placeholders():
     for key, row in i18n.STATIC_TRANSLATIONS.items():
-        assert set(row) == set(i18n.LANG_ORDER), key
+        # mục chỉ có tiếng Anh (i18n_en.py) được phép; các mục còn lại phải đủ mọi ngôn ngữ
+        assert set(row) == set(i18n.LANG_ORDER) or set(row) == {"en"}, key
         for value in row.values():
             for k in range(key.count("{")):
                 assert "{%d}" % k in value, (key, value)
 
 
 def test_unknown_text_is_batched_then_cached_with_numbers():
-    assert i18n.t("Mốc mô phỏng (1.53m)", "en") == "Mốc mô phỏng (1.53m)"  # chưa có bản dịch: giữ nguyên
+    assert i18n.t("Mốc này không có trong từ điển (1.53m)", "en") == "Mốc này không có trong từ điển (1.53m)"  # chưa có bản dịch: giữ nguyên
     assert i18n.pending_count("en") == 1
     calls = []
 
     def fake(items, dest):
         calls.append((list(items), dest))
-        return [x.replace("Mốc mô phỏng", "Simulated mark") for x in items]
+        return [x.replace("Mốc này không có trong từ điển", "Simulated mark") for x in items]
 
     assert i18n.flush_pending("en", translate_fn=fake) == 1
-    assert calls == [(["Mốc mô phỏng (1.53m)"], "en")]
-    assert i18n.t("Mốc mô phỏng (1.60m)", "en") == "Simulated mark (1.60m)"  # số khác vẫn dùng lại bản dịch
+    assert calls == [(["Mốc này không có trong từ điển (1.53m)"], "en")]
+    assert i18n.t("Mốc này không có trong từ điển (1.60m)", "en") == "Simulated mark (1.60m)"  # số khác vẫn dùng lại bản dịch
     assert i18n._CACHE_PATH.exists()
 
 
@@ -107,3 +108,18 @@ def test_app_installs_translation_and_nav_css_is_equal_width():
     assert "install_ui_translation(st)" in app_src and "_finish_i18n_run(st)" in app_src
     css = (root / "assets" / "ui_v2.css").read_text(encoding="utf-8")
     assert "grid-template-columns: repeat(4, minmax(0, 1fr))" in css
+
+
+def test_english_static_dictionary_and_url_in_chat_html():
+    # nhãn ngắn có sẵn bản dịch Anh, không cần Google
+    assert i18n.t("Ngôn ngữ", "en") == "Language"
+    assert i18n.t("Tìm đường: Lotte Mart Quận 7 ➔ ĐH Tôn Đức Thắng (ô tô, trời mưa nhỏ)", "en").startswith("Find route:")
+    # đường link trong khung chat không được làm cả đoạn giữ nguyên tiếng Việt
+    out = i18n.t_html('<div>Đường nào ngập? <a href="https://x.com/a">link</a></div>', "en")
+    assert "Which roads are flooded?" in out and 'href="https://x.com/a"' in out
+
+
+def test_only_vi_and_en_offered_in_selector():
+    import re
+    src = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+    assert re.search(r'for k in \("vi", "en"\) if k in SUPPORTED_LANGUAGES', src)

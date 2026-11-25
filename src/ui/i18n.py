@@ -303,6 +303,32 @@ def _build_static() -> Dict[str, Dict[str, str]]:
 STATIC_TRANSLATIONS: Dict[str, Dict[str, str]] = _build_static()
 
 
+def _merge_english() -> None:
+    """Gộp bản dịch tiếng Anh viết sẵn (i18n_en.py): tiếng Anh chạy ngoại tuyến, không phụ thuộc Google."""
+    from src.ui.i18n_en import EN, EN_REAL
+
+    for vi, en in EN.items():  # khóa đã ở dạng mẫu {i}, dùng nguyên
+        STATIC_TRANSLATIONS.setdefault(vi, {})["en"] = en
+    for vi, en in EN_REAL.items():  # câu viết dạng thật: đổi số về {i} như _build_static
+        core = _split(vi)[1]
+        template, nums = _template(core)
+        STATIC_TRANSLATIONS.setdefault(template, {})["en"] = _to_template(_split(en)[1], nums) or en
+
+
+_merge_english()
+
+# Câu dài viết tự do (VD câu trả lời của trợ lý AI) mới cần máy dịch; nhãn ngắn, tên đường, địa danh thì giữ nguyên
+# thay vì đưa Google dịch (dịch tên riêng làm sai nghĩa và gây độ trễ khi đổi ngôn ngữ).
+_FREE_TEXT_WORDS = frozenset(
+    "và là có của không được đến từ trong khi cho với các một này bị nên hoặc để tại ở đang sẽ nhưng nếu thì rất".split()
+)
+
+
+def _is_free_text(core: str) -> bool:
+    words = core.lower().split()
+    return len(words) >= 5 and any(w.strip(".,;:!?()") in _FREE_TEXT_WORDS for w in words)
+
+
 def needs_translation(text: Any) -> bool:
     return isinstance(text, str) and bool(_VI_CHARS.search(text)) and "://" not in text
 
@@ -330,6 +356,8 @@ def t(text: Any, lang: Optional[str] = None) -> Any:
         filled = _fill(found, nums)
         if filled is not None:
             return f"{lead}{filled}{trail}"
+    if lang == "en" and not _is_free_text(core):
+        return text  # tiếng Anh: chỉ dịch tự động câu dài, còn lại đã có bản dịch viết sẵn
     with _LOCK:
         if template not in _FAILED.get(lang, set()):
             _PENDING.setdefault(lang, {}).setdefault(template, core)
@@ -339,7 +367,9 @@ def t(text: Any, lang: Optional[str] = None) -> Any:
 def t_html(markup: Any, lang: Optional[str] = None) -> Any:
     """Dịch phần chữ giữa các thẻ HTML/Markdown, không đụng vào thẻ, CSS, script, mã."""
     lang = _norm_lang(lang)
-    if lang == DEFAULT_LANG or not needs_translation(markup):
+    # Không dùng needs_translation ở đây: nó loại cả khối có "://" — một đường dẫn trong bài báo dẫn chứng của khung chat
+    # làm cả đoạn hội thoại giữ nguyên tiếng Việt. Từng đoạn chữ bên dưới tự được kiểm tra riêng.
+    if lang == DEFAULT_LANG or not isinstance(markup, str) or not _VI_CHARS.search(markup):
         return markup
     if "<" not in markup:
         return _t_block(markup, lang)
@@ -354,7 +384,7 @@ def t_html(markup: Any, lang: Optional[str] = None) -> Any:
             elif m and not m.group(1):
                 parts[i] = _t_attrs(part, lang)
             continue
-        if skip_depth or not needs_translation(part):
+        if skip_depth or not _VI_CHARS.search(part):
             continue
         raw = _html.unescape(part)
         translated = _t_block(raw, lang)
@@ -410,11 +440,22 @@ def _t_attrs(tag: str, lang: str) -> str:
     return re.sub(r'\b(title|aria-label|placeholder|alt)=(["\'])(.*?)\2', _sub, tag)
 
 
+_URL = re.compile(r"(https?://[^\s)\]>\"']+)")
+
+
+def _t_line(line: str, lang: str) -> str:
+    if "://" not in line:
+        return t(line, lang)
+    if "](" in line:  # liên kết Markdown: giữ nguyên để không phá cú pháp
+        return line
+    return "".join(piece if i % 2 else t(piece, lang) for i, piece in enumerate(_URL.split(line)))
+
+
 def _t_block(text: str, lang: str) -> str:
-    """Dịch từng dòng (giữ xuống dòng và dấu đầu dòng Markdown)."""
+    """Dịch từng dòng (giữ xuống dòng và dấu đầu dòng Markdown, giữ nguyên đường dẫn)."""
     if "\n" not in text:
-        return t(text, lang)
-    return "\n".join(t(line, lang) for line in text.split("\n"))
+        return _t_line(text, lang)
+    return "\n".join(_t_line(line, lang) for line in text.split("\n"))
 
 
 # ------------------------------------------------------------------ dịch hàng loạt các chữ còn thiếu
@@ -481,6 +522,7 @@ _LABEL_FUNCS = (
 )
 _NO_TRANSLATE_KEYS = {"ui_lang"}
 _MAX_TRANSLATED_OPTIONS = 60
+_CHOICE_FUNCS = ("selectbox", "radio", "multiselect", "pills", "segmented_control", "select_slider")
 
 
 def _split_self(args: tuple, has_self: bool) -> Tuple[tuple, tuple]:
@@ -549,7 +591,11 @@ def _wrap_label(fn: Callable, has_self: bool = False) -> Callable:
                 kwargs[name] = t(kwargs[name], lang)
         fmt = kwargs.get("format_func")
         options = kwargs.get("options", args[1] if len(args) > 1 else None)
-        if callable(fmt):
+        if fmt is None and len(args) < 4 and getattr(fn, "__name__", "") in _CHOICE_FUNCS and isinstance(options, (list, tuple)) \
+                and len(options) <= _MAX_TRANSLATED_OPTIONS and any(isinstance(o, str) for o in options):
+            # lựa chọn dạng chữ không có format_func: chỉ đổi chữ hiển thị, giá trị trả về vẫn là bản gốc tiếng Việt
+            kwargs["format_func"] = lambda opt: t(opt, lang) if isinstance(opt, str) else opt
+        elif callable(fmt):
             try:
                 n_opts = len(options) if options is not None else 0
             except TypeError:

@@ -1004,3 +1004,72 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 .st-key-ui_top_page_nav [data-testid="stRadio"] {
     width: 100% !important;
 }
+
+/* ============================================================================
+   Hiệu ứng động (vừa phải). Chỉ dùng opacity + transform nên không làm giật khi cuộn/bấm.
+   `backwards` (không phải `both`): sau khi chạy xong phần tử trở về style gốc, không giữ transform
+   (transform còn lại sẽ làm nút/popup `position: fixed` bên trong bị lệch).
+   ============================================================================ */
+@keyframes faV2Fade { from { opacity: 0; } }
+@keyframes faV2Rise { from { opacity: 0; transform: translate3d(0, 10px, 0); } }
+@keyframes faV2Pop { from { opacity: 0; transform: translate3d(0, -6px, 0) scale(.97); } }
+@keyframes faV2SlideIn { from { opacity: 0; transform: translate3d(28px, 0, 0); } }
+@keyframes faV2Bar { from { transform: scaleX(0); } }
+
+/* 1. Đổi tab / mở trang: khối nào vừa được tạo mới thì hiện dần (khối cũ được giữ nguyên nên không nháy).
+   Chỉ dùng opacity vì bên trong có nút `position: fixed` (Hỏi trợ lý), transform sẽ làm nó lệch vị trí. */
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"]:has(.st-key-ui_top_page_nav) ~ * {
+    animation: faV2Fade .3s var(--ease-smooth, ease-out) backwards;
+}
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"]:has(.st-key-ui_top_page_nav) ~ :nth-child(n+8) { animation-delay: .05s; }
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"]:has(.st-key-ui_top_page_nav) ~ :nth-child(n+10) { animation-delay: .1s; }
+
+/* 2. Nội dung bên trong: thẻ, biểu đồ, thông báo, khung chat, mục mở rộng trượt nhẹ từ dưới lên */
+.stat-card, .saas-kpi-card, .route-result-card, .chat-row,
+[data-testid="stPlotlyChart"], [data-testid="stAlert"], [data-testid="stChatMessage"],
+[data-testid="stDataFrame"], [data-testid="stExpander"] {
+    animation: faV2Rise .38s var(--ease-smooth, ease-out) backwards;
+}
+.stat-card:nth-child(2), .saas-kpi-card:nth-child(2) { animation-delay: .05s; }
+.stat-card:nth-child(3), .saas-kpi-card:nth-child(3) { animation-delay: .1s; }
+.stat-card:nth-child(4), .saas-kpi-card:nth-child(4) { animation-delay: .15s; }
+
+/* 3. Mở khung / danh sách: bật ra từ góc, không nhảy */
+[data-testid="stPopoverBody"], [data-baseweb="popover"] > div, [data-testid="stExpander"] details[open] > div:last-child {
+    animation: faV2Pop .18s var(--ease-smooth, ease-out) backwards;
+    transform-origin: top center;
+}
+[data-testid="stPopoverBody"] { transform-origin: bottom right; }
+
+/* 4. Thông báo (toast) trượt từ bên phải vào */
+[data-testid="stToast"] { animation: faV2SlideIn .32s var(--ease-smooth, ease-out) backwards; }
+
+/* 5. Nút bấm có phản hồi: đổi màu mượt, nhấn xuống nhẹ, nút chính có độ sáng nhẹ khi rê chuột */
+.stApp button[kind], .stApp [data-testid="stBaseButton-secondary"], .stApp [data-testid="stBaseButton-primary"],
+.stApp [data-testid="stPopoverButton"], .stApp .stButton > button {
+    transition: background-color .16s ease, border-color .16s ease, color .16s ease, transform .12s ease !important;
+}
+.stApp button:not(:disabled):active { transform: scale(.97); }
+.stApp [data-testid="stBaseButton-primary"]:not(:disabled):hover { filter: brightness(1.07); }
+
+/* 6. Tab trên cùng: nền tab đang chọn đổi màu mượt; nút Hỏi trợ lý nhún nhẹ khi rê chuột */
+.st-key-ui_top_page_nav label[data-testid="stRadioOption"] {
+    transition: background-color .22s var(--ease-smooth, ease-out), color .22s var(--ease-smooth, ease-out) !important;
+}
+.st-key-ui_top_page_nav label[data-testid="stRadioOption"]:active { transform: scale(.98); }
+.st-key-map_ai_fab button[data-testid="stPopoverButton"]:hover { transform: translateY(-2px); }
+
+/* 7. Đang chạy: thanh trạng thái của Streamlit trượt vào thay vì nháy */
+[data-testid="stStatusWidget"] { animation: faV2Fade .2s ease-out backwards; }
+
+/* 8. Chuyển giao diện sáng/tối: nền và chữ đổi màu mượt */
+.stApp, [data-testid="stHeader"], [data-testid="stMainBlockContainer"] {
+    transition: background-color .3s ease, color .3s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    [data-testid="stMainBlockContainer"] *, [data-testid="stToast"], [data-testid="stPopoverBody"],
+    [data-baseweb="popover"] > div, [data-testid="stStatusWidget"] { animation: none !important; }
+    .stApp button, .stApp label, .stApp { transition: none !important; }
+    .stApp button:not(:disabled):active { transform: none; }
+}

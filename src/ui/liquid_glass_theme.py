@@ -104,12 +104,14 @@ def inject_liquid_glass_css() -> None:
                 try {
                     const doc = window.parent.document;
                     function a11y() {
+                        const langBox = doc.querySelector('.st-key-ui_lang');
+                        const label = (langBox && /English/.test(langBox.innerText)) ? 'Chat history' : 'Lịch sử trò chuyện';
                         doc.querySelectorAll('.chat-viewport-tall, .chat-viewport').forEach((el) => {
                             if (!el.hasAttribute('tabindex')) {
                                 el.setAttribute('tabindex', '0');
                                 el.setAttribute('role', 'log');
-                                el.setAttribute('aria-label', 'Lịch sử trò chuyện');
                             }
+                            if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label);
                         });
                     }
                     a11y();
