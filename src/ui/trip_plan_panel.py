@@ -1,0 +1,232 @@
+"""Giao diện "Lên kế hoạch theo dự báo" trong tab Bản đồ (phần việc của Lâm).
+
+Hai phần: biểu mẫu thu gọn ở cột trái (chọn khung giờ, bật/tắt triều, nút "Lên kế hoạch") và khối kết quả
+phía trên bản đồ (giờ đề xuất, bảng các mốc giờ; bấm một dòng thì bản đồ vẽ tuyến của giờ đó).
+Phần tính toán nằm ở `src/planning/trip_planner.py`; nơi này không tự tính gì.
+"""
+
+import html
+from datetime import datetime, timedelta
+from typing import Any, List, Optional
+
+import streamlit as st
+
+from src.planning.trip_planner import (
+    MAX_HORIZON_H,
+    TIDE_BULLETIN,
+    TIDE_OFF,
+    PlanResult,
+    SlotPlan,
+    plan_trip,
+)
+from src.schemas.pipeline_schemas import RainLevel, VehicleType
+from src.ui.session_actions import run_route_search_from_form
+from src.ui.i18n import current_lang, t as _translate
+from src.ui.vn_time import now_vn
+
+
+def tr(text: str) -> str:
+    """Dịch một nhãn theo ngôn ngữ đang chọn bằng từ điển của i18n (tiếng Việt giữ nguyên)."""
+    return _translate(text, current_lang())
+
+
+_RAIN_LABEL = {
+    RainLevel.NONE: "Không mưa",
+    RainLevel.LIGHT: "Mưa nhỏ",
+    RainLevel.MEDIUM: "Mưa vừa",
+    RainLevel.HEAVY: "Mưa lớn",
+}
+_CONF_LABEL = {"high": "Cao", "medium": "Vừa", "low": "Thấp"}
+_REASON_LABEL = {
+    "high_tide": "triều cao",
+    "heavy_rain": "mưa lớn",
+    "over_clearance": "nước vượt ngưỡng xe",
+    "not_verified": "tuyến chưa đạt kiểm chứng",
+    "no_route": "không tìm được tuyến",
+}
+_PLAN_KEY = "trip_plan"
+_APPLIED_KEY = "trip_plan_applied"
+
+
+def _hour_options(now: datetime) -> List[str]:
+    base = now.replace(minute=0, second=0, microsecond=0)
+    return [(base + timedelta(hours=i)).strftime("%Y-%m-%d %H:%M") for i in range(MAX_HORIZON_H)]
+
+
+def _day_word(when: datetime, today: datetime) -> str:
+    delta = (when.date() - today.date()).days
+    if delta == 0:
+        return "hôm nay"
+    if delta == 1:
+        return "ngày mai"
+    return when.strftime("%d/%m")
+
+
+def _hour_label(value: str, today: Optional[datetime] = None) -> str:
+    when = datetime.strptime(value, "%Y-%m-%d %H:%M")
+    return f"{when:%H:%M} {tr(_day_word(when, today or now_vn()))}"
+
+
+def _tide_text(slot: SlotPlan) -> str:
+    if slot.tide_m is None or slot.tide_source == TIDE_OFF:
+        return "—"
+    mark = "" if slot.tide_source == TIDE_BULLETIN else "~"
+    text = f"{mark}{slot.tide_m:.2f} m"
+    return text.replace(".", ",") if current_lang() == "vi" else text
+
+
+def _depth_text(slot: SlotPlan) -> str:
+    return "—" if slot.safe_depth_cm is None else f"{slot.safe_depth_cm:.0f} cm"
+
+
+def _range_text(first: datetime, last: datetime) -> str:
+    return f"{first:%H:%M}" if first == last else f"{first:%H:%M}–{last:%H:%M}"
+
+
+def render_trip_plan_form(orchestrator: Any, vehicle: VehicleType, origin: str, dest: str) -> None:
+    """Khối thu gọn dưới nút "Tìm đường an toàn"; bấm "Lên kế hoạch" để tính và vẽ sẵn giờ tốt nhất."""
+    with st.expander(tr("Lên kế hoạch theo dự báo"), expanded=False, icon=":material/schedule:"):
+        st.caption(tr("So sánh các giờ đi theo dự báo mưa và triều để chọn giờ ít ngập nhất."))
+        now = now_vn()
+        options = _hour_options(now)
+        col_from, col_to = st.columns(2, gap="small")
+        with col_from:
+            start_val = st.selectbox(
+                tr("Từ giờ"), options, index=0, key="ui_plan_from", format_func=lambda v: _hour_label(v, now)
+            )
+        with col_to:
+            end_val = st.selectbox(
+                tr("Đến giờ"), options, index=min(6, len(options) - 1), key="ui_plan_to",
+                format_func=lambda v: _hour_label(v, now),
+                help="Chọn cùng một giờ ở hai ô nếu chỉ muốn xem một giờ cụ thể.",
+            )
+        include_tide = st.toggle(
+            tr("Tính cả triều cường"), value=True, key="ui_plan_tide",
+            help="Triều Phú An ảnh hưởng mạnh ở khu vực ven sông, kênh. Tắt để chỉ tính theo mưa.",
+        )
+        order_ok = options.index(end_val) >= options.index(start_val)
+        if not order_ok:
+            st.caption(tr("Giờ kết thúc phải sau hoặc bằng giờ bắt đầu."))
+        can_run = bool(origin.strip() and dest.strip()) and order_ok
+        if st.button(
+            tr("Lên kế hoạch"), icon=":material/event_available:", type="primary", width="stretch",
+            disabled=not can_run, key="btn_plan_run",
+        ):
+            with st.spinner(tr("Đang lấy dự báo và tính từng giờ...")):
+                result = plan_trip(
+                    orchestrator, origin, dest, vehicle,
+                    datetime.strptime(start_val, "%Y-%m-%d %H:%M"), datetime.strptime(end_val, "%Y-%m-%d %H:%M"),
+                    include_tide=include_tide, now=now,
+                )
+            st.session_state[_PLAN_KEY] = {
+                "result": result, "origin": origin.strip(), "dest": dest.strip(),
+                "vehicle": vehicle, "tide": include_tide,
+            }
+            st.session_state.pop(_APPLIED_KEY, None)
+            if result.status == "ok" and result.best_index is not None:
+                _apply_slot(orchestrator, st.session_state[_PLAN_KEY], result.slots[result.best_index])
+                st.session_state[_APPLIED_KEY] = result.best_index
+            st.rerun()
+
+
+def _apply_slot(orchestrator: Any, plan: dict, slot: SlotPlan) -> None:
+    """Vẽ tuyến của một giờ lên bản đồ: dùng đúng luồng "Tìm đường" với mức mưa và triều của giờ đó."""
+    use_tide = bool(plan["tide"]) and slot.tide_m is not None
+    run_route_search_from_form(
+        orchestrator=orchestrator,
+        origin_text=plan["origin"],
+        dest_text=plan["dest"],
+        rain_level=slot.rain_level,
+        vehicle_type=plan["vehicle"],
+        force_offline=bool(st.session_state.get("force_offline_mode", False)),
+        tide_level=slot.tide_m if use_tide else None,
+        departure_time=slot.start.strftime("%Y-%m-%d %H:%M") if use_tide else None,
+    )
+
+
+def _summary_html(result: PlanResult, today: datetime) -> str:
+    best = result.best
+    parts: List[str] = []
+    if best is not None and best.passable:
+        head = f"{tr('Nên xuất phát lúc')} {best.start:%H:%M} {tr(_day_word(best.start, today))}"
+        tone = "ok"
+        facts = [tr(_RAIN_LABEL[best.rain_level]), f"{tr('nước sâu nhất')} ~{_depth_text(best)}"]
+        if best.tide_m is not None:
+            src = tr("theo bản tin") if best.tide_source == TIDE_BULLETIN else tr("ước tính")
+            facts.append(f"{tr('triều')} {_tide_text(best).lstrip('~')} ({src})")
+        facts.append(f"{tr('độ tin cậy')} {tr(_CONF_LABEL[best.confidence]).lower()}")
+        parts.append(" · ".join(facts))
+    else:
+        head = tr("Không có giờ nào an toàn trong khung giờ đã chọn")
+        tone = "bad"
+        parts.append(tr("Hãy thử khung giờ khác, loại xe có gầm cao hơn hoặc chờ nước rút."))
+    avoid = result.avoid_ranges()
+    if avoid:
+        reasons = sorted({r for s in result.slots if not s.passable for r in s.reasons if r in _REASON_LABEL})
+        why = f" ({', '.join(tr(_REASON_LABEL[r]) for r in reasons)})" if reasons else ""
+        parts.append(f"{tr('Nên tránh')}: " + ", ".join(_range_text(a, b) for a, b in avoid) + why)
+    body = "".join(f"<div class='plan-line'>{html.escape(p)}</div>" for p in parts)
+    return f"<div class='plan-card plan-{tone}'><div class='plan-head'>{html.escape(head)}</div>{body}</div>"
+
+
+def _table_rows(result: PlanResult, today: datetime) -> List[dict]:
+    rows = []
+    for s in result.slots:
+        rows.append({
+            tr("Giờ"): ("★ " if s.is_best else "") + f"{s.start:%H:%M} {tr(_day_word(s.start, today))}",
+            tr("Mưa"): tr(_RAIN_LABEL[s.rain_level]) + (f" ({s.rain_mm_h:g} mm)" if s.rain_mm_h else ""),
+            tr("Triều"): _tide_text(s),
+            tr("Nước sâu nhất"): _depth_text(s),
+            tr("Đi vòng"): f"+{s.detour_pct:.0f}%",
+            tr("Trạng thái"): tr("Đi được") if s.passable else tr("Không an toàn"),
+            tr("Tin cậy"): tr(_CONF_LABEL[s.confidence]),
+        })
+    return rows
+
+
+def render_trip_plan_results(orchestrator: Any, vehicle: VehicleType, origin: str, dest: str) -> None:
+    """Khối kết quả phía trên bản đồ; không vẽ gì nếu chưa lên kế hoạch."""
+    plan = st.session_state.get(_PLAN_KEY)
+    if not plan:
+        return
+    result: PlanResult = plan["result"]
+    today = now_vn()
+    with st.container(border=True, key="trip_plan_results"):
+        st.markdown(
+            f"<div class='saas-section-title'><span>{html.escape(tr('Kế hoạch lộ trình theo dự báo'))}</span></div>",
+            unsafe_allow_html=True,
+        )
+        stale = (plan["origin"], plan["dest"], plan["vehicle"]) != (origin.strip(), dest.strip(), vehicle)
+        if stale:
+            st.caption(tr("Kế hoạch này tính cho điểm đi, điểm đến hoặc loại xe khác. Bấm Lên kế hoạch để cập nhật."))
+            return
+        if result.status != "ok":
+            st.warning(tr(result.message or "Chưa lên được kế hoạch."))
+            return
+        st.markdown(_summary_html(result, today), unsafe_allow_html=True)
+        import pandas as pd  # nhập chậm: chỉ cần khi có kế hoạch
+
+        event = st.dataframe(
+            pd.DataFrame(_table_rows(result, today)), hide_index=True, width="stretch",
+            on_select="rerun", selection_mode="single-row", key="ui_plan_table",
+        )
+        rows = list(getattr(getattr(event, "selection", None), "rows", []) or [])
+        if rows and rows[0] != st.session_state.get(_APPLIED_KEY) and rows[0] < len(result.slots):
+            _apply_slot(orchestrator, plan, result.slots[rows[0]])
+            st.session_state[_APPLIED_KEY] = rows[0]
+            st.rerun()
+        notes = []
+        if plan["tide"] and any(s.tide_source != TIDE_BULLETIN for s in result.slots):
+            notes.append("Dấu ~ là triều ước tính theo quy luật (chưa có bản tin cho giờ đó), chỉ để tham khảo.")
+        if any(s.confidence == "low" for s in result.slots):
+            notes.append("Các giờ cách hơn 24 giờ có độ tin cậy thấp vì dự báo mưa xa kém chính xác.")
+        if any(s.rain_level != RainLevel.NONE and s.rain_mm_h == 0 or s.rain_mm_h > 0 for s in result.slots):
+            notes.append("Mức mưa đã cộng thêm nước còn tích từ 3 giờ trước, nên có thể cao hơn số mm ghi trong ngoặc.")
+        if not plan["tide"]:
+            notes.append("Kế hoạch này chưa tính triều cường.")
+        if result.forecast_note:
+            notes.append(result.forecast_note)
+        for n in notes:
+            st.caption(tr(n))
+        if result.area is not None:
+            st.caption(f"{tr('Dự báo mưa theo khu vực')} {result.area.label} (Open-Meteo). {tr('Bấm một dòng trong bảng để vẽ tuyến của giờ đó.')}")

@@ -60,6 +60,7 @@ from src.ui.liquid_glass_theme import (
     render_route_results_cards,
 )
 from src.ui.map_page import infer_turn_step_icon
+from src.ui.trip_plan_panel import render_trip_plan_form, render_trip_plan_results
 from src.ui.maps import (
     render_2d_route_map,
     render_3d_map,
@@ -577,6 +578,11 @@ def _render_page_map(
                 )
                 st.rerun()
 
+            # Lên kế hoạch theo dự báo mưa/triều (khối thu gọn; kết quả hiện phía trên bản đồ)
+            render_trip_plan_form(
+                orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"]
+            )
+
             # KẾT QUẢ HIỆN NGAY DƯỚI CTA (Bảng so sánh gọn Ngắn nhất vs An toàn)
             active_computation = trace.computation if trace else None
             short_water_cm = safe_water_cm = None
@@ -650,6 +656,9 @@ def _render_page_map(
                 st.session_state["selected_route_highlight"] = hl_choice
 
     with col_main:
+        render_trip_plan_results(
+            orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"]
+        )
         with st.container(border=True, key="map_panel"):
             # Thanh điều khiển bản đồ: chế độ (sổ xuống) · lớp hiển thị (sổ xuống) · toàn màn hình
             ctrl_left, ctrl_mid, ctrl_right = st.columns([1.35, 1.0, 0.75], vertical_alignment="bottom")

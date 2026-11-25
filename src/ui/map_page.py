@@ -18,6 +18,7 @@ from src.ui.charts import build_ors_elevation_chart
 from src.ui.liquid_glass_theme import render_route_results_cards
 from src.ui.maps import render_2d_route_map, render_3d_map, render_default_support_map
 from src.ui.route_depth import path_max_water_depth_cm
+from src.ui.trip_plan_panel import render_trip_plan_form, render_trip_plan_results
 from src.ui.session_actions import (
     handle_user_chat_submit,
     render_address_autocomplete_suggestions,
@@ -602,8 +603,15 @@ def render_page_map(
                 )
                 st.rerun()
 
+            render_trip_plan_form(
+                orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"]
+            )
+
             _render_route_comparison_and_rain_caption(orchestrator, trace, current_vehicle_enum, max_detour_val)
 
     with col_main:
+        render_trip_plan_results(
+            orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"]
+        )
         _render_map_viewport(orchestrator, trace, current_vehicle_enum, is_full, handle_chat_submit_fn)
         _render_turn_by_turn_timeline(trace)

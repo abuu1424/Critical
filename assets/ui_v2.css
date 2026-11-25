@@ -1073,3 +1073,10 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     .stApp button, .stApp label, .stApp { transition: none !important; }
     .stApp button:not(:disabled):active { transform: none; }
 }
+
+/* ---------- Kế hoạch lộ trình theo dự báo: thẻ đề xuất giờ đi ---------- */
+.plan-card { border: 1px solid var(--border, #E2DFD6); border-left-width: 4px; border-radius: 8px; padding: .65rem .85rem; margin: .25rem 0 .6rem; background: var(--surface, #fff); }
+.plan-card.plan-ok { border-left-color: var(--safe, #2A7F52); background: var(--safe-bg, #EDF5EF); }
+.plan-card.plan-bad { border-left-color: var(--danger, #C8382E); background: var(--danger-bg, #FBEFED); }
+.plan-head { font-weight: 650; font-size: 1.02rem; color: var(--heading, #1B2430); }
+.plan-line { font-size: .9rem; color: var(--body-text, #3A4350); margin-top: .15rem; }
