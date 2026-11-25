@@ -132,7 +132,7 @@ def _sync_route_field(widget_key: str) -> None:
     ô vẫn trống/cũ dù đã bấm "Đặt Điểm đến" trong danh bạ. Giờ đặt cờ, rồi
     `_apply_route_field_sync` ghi giá trị mới vào ô TRƯỚC khi ô được vẽ.
     """
-    pending = set(st.session_state.get("_route_field_sync", ()))
+    pending: set[str] = set(st.session_state.get("_route_field_sync", ()))
     pending.add(widget_key)
     st.session_state["_route_field_sync"] = sorted(pending)
 
@@ -455,6 +455,8 @@ def _render_page_map(
                 disabled=is_invalid_input,
                 key="btn_main_route_cta",
             )
+            if is_invalid_input:
+                st.caption("Nhập đủ Điểm xuất phát và Điểm đến để bật nút tìm đường.")
 
             # Mục thu gọn "Thử nhanh" (lộ trình mẫu & kịch bản mẫu không chiếm chỗ)
             preset_triggered = False
@@ -903,8 +905,8 @@ def _render_page_ai_and_crowdsourcing(
                 <div class="saas-section-title">
                     <span>📡 Báo ngập Cộng đồng (Crowdsourcing)</span>
                 </div>
-                <div class="saas-section-subtitle">
-                    Mô hình <b>EWMA (α = 0.35)</b> kết hợp chốt chặn <b>Đồng thuận ≥ 3 báo cáo</b> trong 60 phút
+                <div class="saas-section-subtitle" title="Mô hình EWMA (α = 0.35) kết hợp chốt chặn Đồng thuận ≥ 3 báo cáo trong 60 phút">
+                    Một đoạn đường chỉ được xác nhận ngập khi có từ 3 báo cáo trong 60 phút; báo cáo mới được tính nặng hơn báo cáo cũ.
                 </div>
                 """,
                 unsafe_allow_html=True,

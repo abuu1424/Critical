@@ -245,6 +245,20 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     cursor: not-allowed !important;
 }
 
+/* Nút chính bị khóa: nền xám rõ ràng + chữ đậm (opacity .55 trên nền xanh làm chữ trắng mờ, khó đọc
+   và trông như nút hỏng). Chữ #3A4350 trên #E3E0D8 đạt ~8:1. */
+.stApp button[kind="primary"]:disabled {
+    opacity: 1 !important;
+    background: #E3E0D8 !important;
+    border: 1px dashed #B9B4A8 !important;
+    box-shadow: none !important;
+}
+
+.stApp button[kind="primary"]:disabled p,
+.stApp button[kind="primary"]:disabled span {
+    color: #3A4350 !important;
+}
+
 /* ---------------------------------------------------------------- popover (lớp bản đồ, Hỏi AI) */
 [data-testid="stPopoverBody"] {
     border-radius: 8px !important;
@@ -851,6 +865,36 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     background: #FAF9F6 !important;
 }
 
+/* khung chat mới chỉ có lời chào: vài câu hỏi mẫu lấp khoảng trống */
+.stApp .chat-empty-hint {
+    margin: 18px 4px 4px;
+    padding: 12px 14px;
+    border: 1px dashed var(--border-color, #D6D2C8);
+    border-radius: 10px;
+    font-size: 13px;
+    color: var(--body-text, #3A4350);
+}
+
+.stApp .chat-empty-hint-title {
+    font-weight: 700;
+    margin-bottom: 6px;
+    color: var(--heading, #1B2430);
+}
+
+.stApp .chat-empty-hint-item {
+    padding: 3px 0;
+}
+
+.stApp .chat-empty-hint-item::before {
+    content: "“";
+    color: var(--muted-text, #5B6573);
+}
+
+.stApp .chat-empty-hint-item::after {
+    content: "”";
+    color: var(--muted-text, #5B6573);
+}
+
 /* nút gợi ý địa chỉ: chữ canh trái như một danh sách */
 .stApp [class*="st-key-ac_btn_"] button > div,
 .stApp [class*="st-key-ac_btn_"] button [data-testid="stMarkdownContainer"] {
@@ -993,7 +1037,22 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     .st-key-ui_top_page_nav label[data-testid="stRadioOption"] p {
         flex-direction: column !important;
         gap: 2px !important;
-        font-size: 11.5px !important;
+        font-size: 12.5px !important;   /* 11,5px quá nhỏ để đọc trên điện thoại */
+    }
+    /* Hàng điều hướng: tab chiếm cả hàng; ô ngôn ngữ và công tắc giao diện tối chung một hàng bên dưới
+       (Streamlit mặc định xếp mỗi cột một hàng → mất 3 hàng trước khi tới nội dung). */
+    [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-ui_top_page_nav) {
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        gap: 8px !important;
+    }
+    [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-ui_top_page_nav) > [data-testid="stColumn"] {
+        flex: 1 1 0 !important;
+        min-width: 0 !important;
+        width: auto !important;
+    }
+    [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-ui_top_page_nav) > [data-testid="stColumn"]:first-child {
+        flex: 1 1 100% !important;
     }
     .st-key-ui_top_page_nav label[data-testid="stRadioOption"] p [data-testid="stIconMaterial"] {
         font-size: 18px !important;

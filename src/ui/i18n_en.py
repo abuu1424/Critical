@@ -133,6 +133,10 @@ EN: Dict[str, str] = {
     "kết hợp chốt chặn": "combined with a consensus gate of",
     "Đồng thuận ≥ {0} báo cáo": "Consensus ≥ {0} reports",
     "trong {0} phút": "within {0} minutes",
+    "Một đoạn đường chỉ được xác nhận ngập khi có từ {0} báo cáo trong {1} phút; báo cáo mới được tính nặng hơn báo cáo cũ.": "A road segment is confirmed flooded only after {0} reports within {1} minutes; newer reports weigh more than older ones.",
+    "Nhập đủ Điểm xuất phát và Điểm đến để bật nút tìm đường.": "Enter both a starting point and a destination to enable route search.",
+    "Hệ số mưa (γ)": "Rain factor (γ)",
+    "Bạn có thể hỏi, ví dụ:": "You can ask, for example:",
     "Số đoạn đường có ghi nhận ngập trong dữ liệu": "Number of road segments with recorded flooding in the data",
 
     # ---- bản đồ / mặt cắt

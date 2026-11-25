@@ -27,12 +27,12 @@ def embed_html(html_text: str, height: int, scrolling: bool = False) -> None:
         _components.html(html_text, height=int(height), scrolling=scrolling)
 
 
-def embed_hidden_script(html_text: str) -> None:
+def embed_hidden_script(html_text: str, key: str = "fa_hidden_js") -> None:
     """Nhúng đoạn mã chạy ngầm (không chiếm chỗ). `st.iframe` không nhận chiều cao 0, nên đặt khung 1 px
-    trong một khối có key rồi dùng CSS ẩn khối đó."""
+    trong một khối có key rồi dùng CSS ẩn khối đó. Gọi nhiều lần trong một lượt chạy thì mỗi lần một `key`."""
     if hasattr(st, "iframe"):
-        st.markdown(_HIDDEN_CSS, unsafe_allow_html=True)
-        with st.container(key="fa_hidden_js"):
+        st.markdown(_HIDDEN_CSS.replace("fa_hidden_js", key), unsafe_allow_html=True)
+        with st.container(key=key):
             st.iframe(html_text, height=1)
     elif _components is not None:
         _components.html(html_text, height=0)
