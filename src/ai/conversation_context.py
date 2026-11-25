@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Optional
 
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.ai.area_status import is_area_status_question
 from src.ai.fallback_rules import StaticFallbackExtractor, strip_route_vehicle_suffix
@@ -64,6 +64,31 @@ class SemanticTurn(BaseModel):
     reply: Optional[str] = Field(default=None, max_length=180)
     confidence: float = Field(default=0.0, ge=0, le=1)
     evidence: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sanitize_nullable_llm_fields(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        cleaned = dict(data)
+        if cleaned.get("confidence") is None:
+            cleaned["confidence"] = 0.0
+        ev = cleaned.get("evidence")
+        if ev is None or not isinstance(ev, dict):
+            cleaned["evidence"] = {}
+        else:
+            cleaned["evidence"] = {
+                str(k): str(v)
+                for k, v in ev.items()
+                if isinstance(k, str) and isinstance(v, str) and v.strip()
+            }
+        kind_val = cleaned.get("kind")
+        kind_str = getattr(kind_val, "value", kind_val)
+        if kind_str not in ("social", "help", "unsupported"):
+            cleaned["reply"] = None
+        elif isinstance(cleaned.get("reply"), str) and len(cleaned["reply"]) > 180:
+            cleaned["reply"] = cleaned["reply"][:180].rstrip()
+        return cleaned
 
 
 @dataclass(frozen=True)
@@ -322,7 +347,12 @@ def _result_from_model(raw_query: str, parsed: SemanticTurn, context: ChatContex
         raise SemanticConflict("status_question_mislabeled")
     if parsed.kind in (ChatKind.WEATHER, ChatKind.REPORT):
         route_hint = StaticFallbackExtractor.extract(raw_query)
-        if route_hint.origin and route_hint.destination:
+        if (
+            route_hint.origin
+            and route_hint.destination
+            and _fallback_place(route_hint.origin).value
+            and _fallback_place(route_hint.destination).value
+        ):
             raise SemanticConflict("route_mislabeled")
     if parsed.kind == ChatKind.REPORT and re.search(
         r"\b(?:co ngap|ngap|co mua)\s+(?:khong|ko|k|hong|hok)\b",

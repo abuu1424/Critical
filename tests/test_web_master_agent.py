@@ -226,3 +226,185 @@ def test_web_features_and_community_routing_respects_help_contract() -> None:
     )
     assert msg_help.branch_code == "HELP"
     assert "chỉ ghi báo cáo" in msg_help.content
+
+
+def test_time_horizon_weather_query_does_not_trigger_route_mislabeled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cụm '24h tới' / '7 ngày tới' không bị tách thành origin/destination gây lỗi route_mislabeled."""
+    from src.ai.conversation_context import understand_chat_turn
+    from src.ai.fallback_rules import StaticFallbackExtractor
+
+    for q in (
+        "Dự báo thời tiết 24h tới ở Phường Tân Mỹ Quận 7 thế nào?",
+        "Thời tiết 7 ngày tới ở Quận 8 ra sao?",
+        "Tuần tới Nhà Bè có mưa không?",
+    ):
+        ext = StaticFallbackExtractor.extract(q)
+        assert not (ext.origin and ext.destination), (q, ext.origin, ext.destination)
+
+    choices: list[str] = []
+
+    def fake_provider(**kwargs: object) -> SimpleNamespace:
+        choices.append(str(kwargs["model_choice"]))
+        return SimpleNamespace(
+            is_fallback=False,
+            json_data={
+                "kind": "weather",
+                "operation": "new",
+                "confidence": 0.92,
+                "area": "Quận 7",
+                "evidence": {"area": "Quận 7"},
+            },
+        )
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr("src.ai.conversation_context.execute_llm_request", fake_provider)
+
+    res = understand_chat_turn("Dự báo thời tiết 24h tới ở Phường Tân Mỹ Quận 7 thế nào?", ChatContext())
+    assert choices == ["openai/gpt-oss-20b"]
+    assert res.kind is ChatKind.WEATHER and res.source == "llm"
+    assert res.area == "quan 7"
+
+
+def test_semantic_turn_tolerates_null_confidence_evidence_and_non_social_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SemanticTurn chấp nhận null confidence/evidence hoặc reply thừa trên non-social từ Groq."""
+    from src.ai.conversation_context import SemanticTurn, understand_chat_turn
+
+    turn = SemanticTurn.model_validate(
+        {
+            "kind": "report",
+            "operation": "new",
+            "report_location": "Trần Xuân Soạn",
+            "report_flood_status": "deep",
+            "report_depth_cm": 35,
+            "confidence": None,
+            "evidence": None,
+            "reply": "Đã nhận báo cáo của bạn ngay lập tức!",
+        }
+    )
+    assert turn.confidence == 0.0
+    assert turn.evidence == {}
+    assert turn.reply is None
+
+    choices: list[str] = []
+
+    def fake_provider(**kwargs: object) -> SimpleNamespace:
+        choices.append(str(kwargs["model_choice"]))
+        return SimpleNamespace(
+            is_fallback=False,
+            json_data={
+                "kind": "report",
+                "operation": "new",
+                "report_location": "Trần Xuân Soạn",
+                "report_flood_status": "deep",
+                "report_depth_cm": 35,
+                "confidence": None,
+                "evidence": {
+                    "report_location": "Trần Xuân Soạn",
+                    "report_flood_status": "ngập sâu 35cm",
+                    "report_depth_cm": "35cm",
+                },
+                "reply": "Đã nhận báo cáo",
+            },
+        )
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr("src.ai.conversation_context.execute_llm_request", fake_provider)
+
+    res = understand_chat_turn("Báo ngập: đường Trần Xuân Soạn ngập sâu 35cm", ChatContext())
+    assert choices == ["openai/gpt-oss-20b"]
+    assert res.kind is ChatKind.REPORT and res.source == "llm"
+    assert res.intent is not None
+    assert res.intent.report_location == "Trần Xuân Soạn"
+    assert res.intent.report_depth_cm == 35.0
+
+
+def test_app_tab2_delegates_to_modular_ai_report_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tab 2 trên app.py phải ủy quyền sang ai_report_page.render_page_ai_and_crowdsourcing."""
+    import app
+
+    called: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        app,
+        "render_page_ai_and_crowdsourcing",
+        lambda **kwargs: called.append(kwargs),
+    )
+    orch = SimpleNamespace()
+    app._render_page_ai_and_crowdsourcing(orch)
+    assert len(called) == 1
+    assert called[0]["orchestrator"] is orch
+    assert called[0]["start_quick_chat_fn"] is app._start_quick_chat
+    assert called[0]["handle_chat_submit_fn"] is app._handle_user_chat_submit
+
+
+def test_synthesize_strips_heavy_base64_data_uri(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_synthesize_grounded_analysis phải bỏ data_uri base64 khỏi JSON gửi tới LLM."""
+    from src.ai.flood_agent import _synthesize_grounded_analysis
+
+    prompts_seen: list[str] = []
+
+    def fake_llm(**kwargs: object) -> SimpleNamespace:
+        prompts_seen.append(str(kwargs["prompt"]))
+        return SimpleNamespace(is_fallback=False, text="Tóm tắt ngắn gọn hợp lệ.")
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setattr("src.ai.flood_agent.execute_llm_request", fake_llm)
+
+    heavy_facts = {
+        "weather": {"status": "live", "area_label": "Quận 7 · P. Tân Mỹ"},
+        "flood_history": {
+            "media_items": [
+                {
+                    "title": "Sơ đồ",
+                    "source": "CSDL",
+                    "media_kind": "diagram_svg",
+                    "data_uri": "data:image/svg+xml;base64," + ("A" * 500_000),
+                }
+            ]
+        },
+    }
+    ans = _synthesize_grounded_analysis("Thời tiết Tân Mỹ?", heavy_facts)
+    assert ans == "Tóm tắt ngắn gọn hợp lệ."
+    assert prompts_seen and len(prompts_seen[0]) < 10_000
+    assert "data_uri" not in prompts_seen[0]
+    assert "AAAA" not in prompts_seen[0]
+
+
+def test_web_feature_query_not_hijacked_by_llm_help_or_route_explanation_prior_context() -> None:
+    """Câu hỏi kiến thức Web và 'Tại sao đi vòng' phải vào Web Agent dù LLM gán HELP hoặc route context cũ."""
+    from src.schemas.pipeline_schemas import ExtractedIntent
+
+    fake_db = SimpleNamespace(
+        get_recent_user_feedback=lambda limit=8: [],
+        get_db_stats=lambda: {
+            "total_roads_in_master": 8620,
+            "total_routing_sub_edges": 19400,
+            "total_tide_records": 3000,
+            "total_user_feedback": 0,
+        },
+    )
+    orchestrator = SimpleNamespace(db_manager=fake_db, run=lambda **_: pytest.fail("pipeline must not run"))
+
+    msg_web, _ = process_user_chat_turn(
+        "Web FloodAware có những tab nào và xem bản đồ 3D ở đâu?",
+        orchestrator,
+        force_fallback=True,
+        understanding=ChatTurnResult(ChatKind.HELP, ChatContext(), source="llm"),
+    )
+    assert msg_web.branch_code == "AGENT_TOOL"
+    assert "Bản đồ & Tìm đường" in msg_web.content
+
+    prior_intent = ExtractedIntent(origin="Cầu Kênh Tẻ", destination="ĐH RMIT")
+    msg_why, _ = process_user_chat_turn(
+        "Tại sao hệ thống khuyên đi vòng qua Lê Văn Lương thay vì đi thẳng Nguyễn Hữu Thọ?",
+        orchestrator,
+        force_fallback=True,
+        understanding=ChatTurnResult(ChatKind.ROUTE, ChatContext(origin="Cầu Kênh Tẻ", destination="ĐH RMIT"), intent=prior_intent, source="llm"),
+    )
+    assert msg_why.branch_code == "ROUTE_EXPLANATION"
+    assert "Nguyễn Hữu Thọ" in msg_why.content

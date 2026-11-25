@@ -470,6 +470,15 @@ class StaticFallbackExtractor:
             if match:
                 raw_origin = match.group("origin").strip()
                 raw_dest = match.group("dest").strip()
+                norm_raw_origin = strip_vietnamese_accents(raw_origin.lower())
+                if re.search(
+                    r"\b(?:\d+\s*(?:h|gio|ngay|phut|tuan|thang|nam)|gio|ngay|tuan|thang|nam|sap)\s*$",
+                    norm_raw_origin,
+                ) or re.match(
+                    r"^(?:du\s+bao|thoi\s+tiet|xem\s+thoi\s+tiet|kiem\s+tra\s+mua)\b",
+                    norm_raw_origin,
+                ):
+                    continue
 
                 # Dọn dẹp phần đuôi câu hỏi của điểm đến
                 cleaned_dest = re.sub(
@@ -529,15 +538,20 @@ class StaticFallbackExtractor:
                 re.IGNORECASE,
             )
             if dest_only_match:
-                candidate_dest = re.sub(
-                    r"\s+\b(?:bây\s+giờ|nhé|không|vậy|ạ|thì\s+sao)\b.*$",
-                    "",
-                    dest_only_match.group("dest").strip(),
-                    flags=re.IGNORECASE,
-                ).strip()
-                candidate_dest = strip_route_vehicle_suffix(candidate_dest)
-                if len(candidate_dest) >= 3:
-                    dest = candidate_dest
+                prefix_before = strip_vietnamese_accents(query[: dest_only_match.start()].lower())
+                if not re.search(
+                    r"\b(?:\d+\s*(?:h|gio|ngay|phut|tuan|thang|nam)|gio|ngay|tuan|thang|nam|sap)\s+$",
+                    prefix_before,
+                ):
+                    candidate_dest = re.sub(
+                        r"\s+\b(?:bây\s+giờ|nhé|không|vậy|ạ|thì\s+sao)\b.*$",
+                        "",
+                        dest_only_match.group("dest").strip(),
+                        flags=re.IGNORECASE,
+                    ).strip()
+                    candidate_dest = strip_route_vehicle_suffix(candidate_dest)
+                    if len(candidate_dest) >= 3:
+                        dest = candidate_dest
 
         # Nếu vẫn chưa đủ, quét các địa danh quen thuộc theo thứ tự xuất hiện trong câu
         if not origin or not dest:

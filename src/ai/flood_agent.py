@@ -234,6 +234,15 @@ def _extract_route_metrics(comp: Any) -> Dict[str, Any]:
     }
 
 
+def _strip_heavy_media_payloads(obj: Any) -> Any:
+    """Loại bỏ chuỗi ảnh base64 (`data_uri`) khỏi JSON gửi lên LLM để tránh vượt giới hạn token."""
+    if isinstance(obj, dict):
+        return {k: _strip_heavy_media_payloads(v) for k, v in obj.items() if k != "data_uri"}
+    if isinstance(obj, list):
+        return [_strip_heavy_media_payloads(item) for item in obj]
+    return obj
+
+
 def _synthesize_grounded_analysis(
     user_query: str,
     verified_facts: Dict[str, Any],
@@ -252,8 +261,8 @@ def _synthesize_grounded_analysis(
         return None
 
     effective_choice = model_choice
-    if (model_choice or "auto").lower() == "auto" and q_key:
-        effective_choice = "openai/gpt-oss-120b"
+    if (model_choice or "auto").lower() == "auto":
+        effective_choice = "auto"
 
     depth_rule = (
         "3. CHẾ ĐỘ NGẮN GỌN (mặc định): Trả lời cực kỳ súc tích trong 2–4 dòng ngắn (dưới 420 ký tự), "
@@ -273,9 +282,10 @@ def _synthesize_grounded_analysis(
         f"{depth_rule}"
         "4. Không nhắc tên biến hay trường JSON kỹ thuật tiếng Anh; diễn đạt hoàn toàn tự nhiên bằng tiếng Việt."
     )
+    sanitized_facts = _strip_heavy_media_payloads(verified_facts)
     prompt = (
         f"CÂU HỎI NGƯỜI DÙNG: {user_query}\n\n"
-        f"DỮ KIỆN ĐÃ KIỂM CHỨNG (JSON):\n{json.dumps(verified_facts, ensure_ascii=False)}"
+        f"DỮ KIỆN ĐÃ KIỂM CHỨNG (JSON):\n{json.dumps(sanitized_facts, ensure_ascii=False)}"
     )
     try:
         res = execute_llm_request(
@@ -286,7 +296,7 @@ def _synthesize_grounded_analysis(
             gemini_api_key=g_key,
             groq_api_key=q_key,
             timeout=5.5,
-            max_attempts=1,
+            max_attempts=2,
         )
         if res.is_fallback or not _is_safe_grounded_text(res.text, (g_key, q_key)):
             return None
@@ -827,7 +837,7 @@ class FloodAwareWebAgent:
             "historical_hotspots_near_route": [r.to_dict() for r in matched_records],
         }
 
-        if enable_llm and raw_query:
+        if enable_llm and raw_query and response_depth == "detailed":
             llm_summary = _synthesize_grounded_analysis(
                 f"Phân tích kết quả định tuyến cho câu hỏi: {raw_query}",
                 facts,
@@ -1137,7 +1147,7 @@ class FloodAwareWebAgent:
         ):
             _push("tool_web_knowledge_and_stats")
 
-        if not force_fallback and (model_choice or "").lower() != "offline":
+        if not tools and not force_fallback and (model_choice or "").lower() != "offline":
             q_key = groq_api_key or os.getenv("GROQ_API_KEY")
             g_key = os.getenv("GEMINI_API_KEY")
             if q_key or g_key:

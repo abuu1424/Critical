@@ -250,6 +250,7 @@ def process_user_chat_turn(
     understanding: Optional[ChatTurnResult] = None,
     prior_trace: Optional[PipelineExecutionTrace] = None,
     recent_history: Optional[List[Dict[str, str]]] = None,
+    ui_surface: str = "tab_chat",
 ) -> Tuple[ChatMessage, Optional[PipelineExecutionTrace]]:
     """
     Xử lý 1 lượt tin nhắn từ khung chat:
@@ -291,14 +292,21 @@ def process_user_chat_turn(
         and understanding.kind == ChatKind.ROUTE
         and understanding.intent is not None
     )
-    if known_intent is None and not is_confirmed_report and (understanding is None or understanding.kind != ChatKind.HELP):
-        if (understanding is None or understanding.intent is None) and FloodAwareWebAgent.is_route_explanation_query(raw_query):
+    is_report_howto_help = (
+        understanding is not None
+        and understanding.kind == ChatKind.HELP
+        and not FloodAwareWebAgent.is_web_knowledge_or_feature_query(raw_query)
+        and not FloodAwareWebAgent.is_route_explanation_query(raw_query)
+    )
+    if known_intent is None and not is_confirmed_report and not is_report_howto_help:
+        if FloodAwareWebAgent.is_route_explanation_query(raw_query):
             exp_res = _WEB_AGENT.handle_route_explanation_query(
                 raw_query,
                 prior_trace=prior_trace,
                 force_fallback=force_fallback or not hasattr(orchestrator, "db_manager"),
                 model_choice=model_choice,
                 groq_api_key=groq_api_key,
+                ui_surface=ui_surface,
             )
             return _agent_result_to_message(exp_res, timestamp=now_str, branch_code="ROUTE_EXPLANATION"), None
 
@@ -315,6 +323,7 @@ def process_user_chat_turn(
                 force_fallback=force_fallback,
                 model_choice=model_choice,
                 groq_api_key=groq_api_key,
+                ui_surface=ui_surface,
             )
             return _agent_result_to_message(agent_res, timestamp=now_str, branch_code="AGENT_TOOL"), None
 
@@ -343,6 +352,7 @@ def process_user_chat_turn(
                 force_fallback=force_fallback,
                 model_choice=model_choice,
                 groq_api_key=groq_api_key,
+                ui_surface=ui_surface,
             )
             return _agent_result_to_message(agent_res, timestamp=now_str, branch_code="AGENT_TOOL"), None
 
@@ -353,12 +363,14 @@ def process_user_chat_turn(
                 force_fallback=force_fallback or not hasattr(orchestrator, "db_manager"),
                 model_choice=model_choice,
                 groq_api_key=groq_api_key,
+                ui_surface=ui_surface,
             )
             return _agent_result_to_message(tide_res, timestamp=now_str, branch_code="TIDE_ADVISOR"), None
 
         if not is_confirmed_route and FloodAwareWebAgent.is_flood_history_query(raw_query):
             flood_res = _WEB_AGENT.handle_flood_history_query(
                 raw_query,
+                ui_surface=ui_surface,
                 force_fallback=force_fallback,
             )
             return _agent_result_to_message(flood_res, timestamp=now_str, branch_code="FLOOD_HISTORY"), None
@@ -415,7 +427,9 @@ def process_user_chat_turn(
                 badge=understanding.source,
                 branch_code="CLARIFY",
             )
-            return _attach_agent_enrichment(msg, understanding=understanding, raw_query=raw_query), None
+            return _attach_agent_enrichment(
+                msg, understanding=understanding, raw_query=raw_query, ui_surface=ui_surface
+            ), None
         if understanding.kind == ChatKind.HELP:
             msg = ChatMessage(
                 role="assistant", timestamp=now_str, branch_code="HELP",
@@ -423,7 +437,9 @@ def process_user_chat_turn(
                         "Lưu ý: mình chỉ ghi báo cáo sau khi bạn cung cấp thông tin thực tế.",
                 badge=understanding.source,
             )
-            return _attach_agent_enrichment(msg, understanding=understanding, raw_query=raw_query), None
+            return _attach_agent_enrichment(
+                msg, understanding=understanding, raw_query=raw_query, ui_surface=ui_surface
+            ), None
         if understanding.kind == ChatKind.SOCIAL:
             social = understanding.reply or (
                 "Cảm ơn bạn!" if "cảm ơn" in raw_query.casefold() else
@@ -436,7 +452,9 @@ def process_user_chat_turn(
                 badge=understanding.source,
                 branch_code="CHAT",
             )
-            return _attach_agent_enrichment(msg, understanding=understanding, raw_query=raw_query), None
+            return _attach_agent_enrichment(
+                msg, understanding=understanding, raw_query=raw_query, ui_surface=ui_surface
+            ), None
         if understanding.kind == ChatKind.UNSUPPORTED:
             if FloodAwareWebAgent.is_domain_or_place_question(
                 raw_query, recent_history=recent_history, prior_trace=prior_trace
@@ -449,6 +467,7 @@ def process_user_chat_turn(
                     force_fallback=force_fallback,
                     model_choice=model_choice,
                     groq_api_key=groq_api_key,
+                    ui_surface=ui_surface,
                 )
                 return _agent_result_to_message(agent_res, timestamp=now_str, branch_code="AGENT_TOOL"), None
             msg = ChatMessage(
@@ -456,7 +475,9 @@ def process_user_chat_turn(
                 content="Mình hỗ trợ tìm đường, xem mưa và báo ngập ở Quận 7, Quận 8 và Nhà Bè.",
                 badge=understanding.source,
             )
-            return _attach_agent_enrichment(msg, understanding=understanding, raw_query=raw_query), None
+            return _attach_agent_enrichment(
+                msg, understanding=understanding, raw_query=raw_query, ui_surface=ui_surface
+            ), None
         if understanding.kind == ChatKind.WEATHER:
             ward_match = match_weather_ward_area(raw_query)
             asks_extended_forecast = any(
@@ -480,6 +501,7 @@ def process_user_chat_turn(
                     force_fallback=force_fallback,
                     model_choice=model_choice,
                     groq_api_key=groq_api_key,
+                    ui_surface=ui_surface,
                 )
                 return _agent_result_to_message(agent_res, timestamp=now_str, branch_code="AGENT_TOOL"), None
             if reference is None:
@@ -488,7 +510,9 @@ def process_user_chat_turn(
                     content="Bạn muốn xem mưa ở Quận 7, Quận 8 hay Nhà Bè?",
                     badge=understanding.source,
                 )
-                return _attach_agent_enrichment(msg, understanding=understanding, raw_query=raw_query), None
+                return _attach_agent_enrichment(
+                    msg, understanding=understanding, raw_query=raw_query, ui_surface=ui_surface
+                ), None
             reply, badge = render_area_status(
                 reference, offline=force_fallback,
                 rain_service=getattr(orchestrator, "rain_service", None),
@@ -503,7 +527,7 @@ def process_user_chat_turn(
                 branch_code="AREA_STATUS",
             )
             return _attach_agent_enrichment(
-                msg, understanding=understanding, area=reference.area, raw_query=raw_query
+                msg, understanding=understanding, area=reference.area, raw_query=raw_query, ui_surface=ui_surface
             ), None
         known_intent = understanding.intent
         override_vehicle = None
@@ -529,7 +553,9 @@ def process_user_chat_turn(
             role="assistant", content=reply, timestamp=now_str,
             badge=badge, branch_code="AREA_STATUS",
         )
-        return _attach_agent_enrichment(msg, area=area_reference.area, raw_query=raw_query), None
+        return _attach_agent_enrichment(
+            msg, area=area_reference.area, raw_query=raw_query, ui_surface=ui_surface
+        ), None
 
     if known_intent is None and not observation and is_area_status_question(raw_query):
         live_service = getattr(orchestrator, "rain_service", None)
@@ -553,7 +579,7 @@ def process_user_chat_turn(
                 badge=badge,
                 branch_code="AREA_STATUS",
             )
-            return _attach_agent_enrichment(msg, raw_query=raw_query), None
+            return _attach_agent_enrichment(msg, raw_query=raw_query, ui_surface=ui_surface), None
         msg = ChatMessage(
             role="assistant",
             content="Bạn muốn xem ước tính mưa tại Quận 7, Quận 8 hay Nhà Bè? "
@@ -562,7 +588,7 @@ def process_user_chat_turn(
             badge="AREA_STATUS • Cần chọn khu vực",
             branch_code="AREA_STATUS",
         )
-        return _attach_agent_enrichment(msg, raw_query=raw_query), None
+        return _attach_agent_enrichment(msg, raw_query=raw_query, ui_surface=ui_surface), None
 
     if chat_intent == ChatIntent.SOCIAL:
         norm_social = normalize_for_security(raw_query)
@@ -590,7 +616,7 @@ def process_user_chat_turn(
                 badge=badge,
                 branch_code="AREA_STATUS",
             )
-            return _attach_agent_enrichment(msg, area="Quận 7", raw_query=raw_query), None
+            return _attach_agent_enrichment(msg, area="Quận 7", raw_query=raw_query, ui_surface=ui_surface), None
         reply_text, badge_text = generate_conversational_reply_with_badge(
             raw_query=raw_query,
             active_rain=eff_rain,
@@ -606,7 +632,7 @@ def process_user_chat_turn(
             badge=badge_text,
             branch_code="CHAT",
         )
-        return _attach_agent_enrichment(msg, raw_query=raw_query), None
+        return _attach_agent_enrichment(msg, raw_query=raw_query, ui_surface=ui_surface), None
 
     trace = orchestrator.run(
         raw_query=raw_query,
@@ -730,5 +756,6 @@ def process_user_chat_turn(
         ),
         model_choice=model_choice,
         groq_api_key=groq_api_key,
+        ui_surface=ui_surface,
     )
     return assistant_msg, trace

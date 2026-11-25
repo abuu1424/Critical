@@ -1,5 +1,6 @@
 """Quản lý session state, tìm đường từ form, xử lý hội thoại AI và gợi ý địa chỉ."""
 
+import inspect
 import os
 from dataclasses import replace
 from typing import Any, Callable, List, Optional
@@ -238,16 +239,19 @@ def handle_user_chat_submit(
             {"role": m.role, "content": m.content}
             for m in st_module.session_state.get("chat_messages", [])[-7:-1]
         ]
-        assistant_msg, new_trace = process_chat_fn(
-            raw_query=cleaned,
-            orchestrator=orchestrator,
-            force_fallback=force_offline,
-            model_choice=active_model,
-            groq_api_key=groq_k,
-            understanding=understood,
-            prior_trace=st_module.session_state.get("last_trace"),
-            recent_history=recent_hist,
-        )
+        chat_kwargs = {
+            "raw_query": cleaned,
+            "orchestrator": orchestrator,
+            "force_fallback": force_offline,
+            "model_choice": active_model,
+            "groq_api_key": groq_k,
+            "understanding": understood,
+            "prior_trace": st_module.session_state.get("last_trace"),
+            "recent_history": recent_hist,
+        }
+        if "ui_surface" in inspect.signature(process_chat_fn).parameters:
+            chat_kwargs["ui_surface"] = ui_surface
+        assistant_msg, new_trace = process_chat_fn(**chat_kwargs)
     if ui_surface == "map_fab" and hasattr(assistant_msg, "response_depth"):
         assistant_msg.response_depth = "concise"
     st_module.session_state["chat_context"] = understood.context
