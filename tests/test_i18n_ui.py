@@ -123,3 +123,17 @@ def test_only_vi_and_en_offered_in_selector():
     import re
     src = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
     assert re.search(r'for k in \("vi", "en"\) if k in SUPPORTED_LANGUAGES', src)
+
+
+def test_untouched_selectbox_is_refreshed_on_language_change(monkeypatch):
+    """Ô sổ xuống chưa bị đụng tới vẫn phải đổi chữ ngay khi đổi ngôn ngữ (không đợi chuyển tab)."""
+    import streamlit as st
+    from src.ui import i18n
+
+    state = {}
+    monkeypatch.setattr(st, "session_state", state, raising=False)
+    kwargs = {"key": "ui_x", "options": ["a", "b"], "index": 1}
+    i18n._keep_choice_after_language_change(kwargs, (), "vi", "selectbox")  # lần đầu: chỉ ghi nhận ngôn ngữ
+    assert "ui_x" not in state and kwargs["index"] == 1
+    i18n._keep_choice_after_language_change(kwargs, (), "en", "selectbox")
+    assert state["ui_x"] == "b" and "index" not in kwargs

@@ -53,7 +53,8 @@ def test_tide_text_marks_estimates_and_off():
 
 def test_table_rows_mark_best_hour_and_status():
     rows = panel._table_rows(PlanResult([_slot(0, best=True), _slot(1, 50.0, passable=False)], 0, None, "ok"), NOW)
-    assert rows[0]["Giờ"].startswith("★ 07:00") and rows[0]["Trạng thái"] == "Đi được"
+    assert rows[0]["Giờ"].startswith("07:00") and rows[0]["Trạng thái"] == "Tốt nhất"
+    assert "★" not in rows[0]["Giờ"] and "Đi vòng" not in rows[0] and "Tin cậy" not in rows[0]
     assert rows[1]["Trạng thái"] == "Không an toàn" and rows[1]["Nước sâu nhất"] == "50 cm"
 
 
@@ -67,5 +68,5 @@ def test_hour_options_cover_48_hours_and_label_days():
 
 def test_english_labels_exist_for_every_planner_string():
     from src.ui import i18n
-    for text in ("Lên kế hoạch theo dự báo", "Nên xuất phát lúc", "Đi được", "Không an toàn", "Nước sâu nhất", "theo bản tin"):
+    for text in ("Lên kế hoạch theo dự báo", "Nên xuất phát lúc", "Đi được", "Không an toàn", "Nước sâu nhất", "Tốt nhất", "khoảng"):
         assert i18n.t(text, "en") != text

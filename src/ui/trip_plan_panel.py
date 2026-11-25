@@ -150,12 +150,12 @@ def _summary_html(result: PlanResult, today: datetime) -> str:
     if best is not None and best.passable:
         head = f"{tr('Nên xuất phát lúc')} {best.start:%H:%M} {tr(_day_word(best.start, today))}"
         tone = "ok"
-        facts = [tr(_RAIN_LABEL[best.rain_level]), f"{tr('nước sâu nhất')} ~{_depth_text(best)}"]
+        facts = [tr(_RAIN_LABEL[best.rain_level]), f"{tr('nước sâu nhất')} {tr('khoảng')} {_depth_text(best)}"]
         if best.tide_m is not None:
-            src = tr("theo bản tin") if best.tide_source == TIDE_BULLETIN else tr("ước tính")
-            facts.append(f"{tr('triều')} {_tide_text(best).lstrip('~')} ({src})")
-        facts.append(f"{tr('độ tin cậy')} {tr(_CONF_LABEL[best.confidence]).lower()}")
-        parts.append(" · ".join(facts))
+            facts.append(f"{tr('triều')} {_tide_text(best)}")
+        if best.confidence != "high":
+            facts.append(f"{tr('độ tin cậy')} {tr(_CONF_LABEL[best.confidence]).lower()}")
+        parts.append(", ".join(facts))
     else:
         head = tr("Không có giờ nào an toàn trong khung giờ đã chọn")
         tone = "bad"
@@ -170,17 +170,24 @@ def _summary_html(result: PlanResult, today: datetime) -> str:
 
 
 def _table_rows(result: PlanResult, today: datetime) -> List[dict]:
+    slots = result.slots
+    show_detour = len({round(s.detour_pct) for s in slots}) > 1
+    show_conf = any(s.confidence != "high" for s in slots)
     rows = []
-    for s in result.slots:
-        rows.append({
-            tr("Giờ"): ("★ " if s.is_best else "") + f"{s.start:%H:%M} {tr(_day_word(s.start, today))}",
+    for s in slots:
+        status = tr("Tốt nhất") if s.is_best and s.passable else (tr("Đi được") if s.passable else tr("Không an toàn"))
+        row = {
+            tr("Giờ"): f"{s.start:%H:%M} {tr(_day_word(s.start, today))}",
             tr("Mưa"): tr(_RAIN_LABEL[s.rain_level]) + (f" ({s.rain_mm_h:g} mm)" if s.rain_mm_h else ""),
             tr("Triều"): _tide_text(s),
             tr("Nước sâu nhất"): _depth_text(s),
-            tr("Đi vòng"): f"+{s.detour_pct:.0f}%",
-            tr("Trạng thái"): tr("Đi được") if s.passable else tr("Không an toàn"),
-            tr("Tin cậy"): tr(_CONF_LABEL[s.confidence]),
-        })
+        }
+        if show_detour:
+            row[tr("Đi vòng")] = f"+{s.detour_pct:.0f}%"
+        row[tr("Trạng thái")] = status
+        if show_conf:
+            row[tr("Tin cậy")] = tr(_CONF_LABEL[s.confidence])
+        rows.append(row)
     return rows
 
 
@@ -226,7 +233,4 @@ def render_trip_plan_results(orchestrator: Any, vehicle: VehicleType, origin: st
             notes.append("Kế hoạch này chưa tính triều cường.")
         if result.forecast_note:
             notes.append(result.forecast_note)
-        for n in notes:
-            st.caption(tr(n))
-        if result.area is not None:
-            st.caption(f"{tr('Dự báo mưa theo khu vực')} {result.area.label} (Open-Meteo). {tr('Bấm một dòng trong bảng để vẽ tuyến của giờ đó.')}")
+        st.caption(tr("Bấm một dòng trong bảng để vẽ tuyến của giờ đó."), help="\n\n".join(tr(n) for n in notes) or None)

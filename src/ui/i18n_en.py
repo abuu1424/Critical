@@ -401,6 +401,8 @@ EN_REAL.update({
     "Đang lấy dự báo và tính từng giờ...": "Fetching the forecast and calculating each hour...",
     "Kế hoạch lộ trình theo dự báo": "Forecast-based route plan",
     "Nên xuất phát lúc": "Best to leave at",
+    "khoảng": "about",
+    "Tốt nhất": "Best",
     "hôm nay": "today",
     "ngày mai": "tomorrow",
     "nước sâu nhất": "deepest water",
