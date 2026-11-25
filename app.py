@@ -1,6 +1,5 @@
 """app.py — Entry-point router điều phối 4 tab FloodAware (Bản đồ, Trợ lý & Báo ngập, Thủy văn, Thời tiết)."""
 
-import html
 import os
 import subprocess
 import sys
@@ -28,21 +27,21 @@ import streamlit as st
 
 from src.ai.conversation_context import understand_chat_turn
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
-from src.ai.llm_provider import SUPPORTED_MODELS
-from src.ai.conversation_context import ChatContext
 from src.schemas.pipeline_schemas import RainLevel, VehicleType
-from src.ui.ai_report_page import format_relative_time_vn, resolve_display_road_name
+from src.ui.ai_report_page import (
+    format_relative_time_vn,
+    render_page_ai_and_crowdsourcing,
+    resolve_display_road_name,
+)
 from src.ui.charts import (
     _build_3d_terrain_surface_figure,
     build_flood_hub_forecast_chart,
     build_ors_elevation_chart,
 )
 from src.ui.chat_assistant import process_user_chat_turn
-from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 from src.ui.hydrology_page import render_page_hydrology_and_terrain
 from src.ui.liquid_glass_theme import (
     inject_liquid_glass_css,
-    render_chat_history,
     render_hero_header,
 )
 from src.ui import map_page
@@ -128,231 +127,12 @@ def _render_page_ai_and_crowdsourcing(
     start_quick_chat_fn=None,
     handle_chat_submit_fn=None,
 ) -> None:
-    col_chat, col_crowd = st.columns([1.35, 1.05], gap="medium")
-
-    with col_chat:
-        with st.container(border=True):
-            snapshot = browser_route_memory(
-                st.session_state["chat_memory_request_id"],
-                st.session_state["chat_memory_command"],
-                st.session_state["chat_memory_route"],
-            )
-            if snapshot and snapshot.get("request_id") == st.session_state["chat_memory_request_id"]:
-                if not st.session_state["chat_memory_loaded"]:
-                    restored = parse_saved_route(snapshot.get("route"))
-                    if restored is not None and not route_to_store(st.session_state["chat_context"]):
-                        st.session_state["chat_context"] = restored
-                    st.session_state["chat_memory_loaded"] = True
-                if st.session_state["chat_memory_command"] != "read":
-                    st.session_state["chat_memory_command"] = "read"
-                    st.session_state["chat_memory_route"] = None
-                    st.session_state["chat_memory_request_id"] += 1
-            active_m = st.session_state.get("ai_model_choice", "auto")
-            st.markdown(
-                """
-                <div class="ai-panel-header">
-                    <div class="ai-title-left">
-                        <span class="ai-icon-badge">💬</span>
-                        <span>Trợ lý AI Hội thoại Đa Lượt</span>
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-            with st.expander("⚙️ Chế độ trợ lý", expanded=False):
-                model_keys = list(SUPPORTED_MODELS.keys())
-                c_idx = model_keys.index(active_m) if active_m in model_keys else 0
-                chosen_model = st.selectbox(
-                    "Mô hình AI:",
-                    options=model_keys,
-                    index=c_idx,
-                    format_func=lambda k: SUPPORTED_MODELS[k],
-                    key="ui_ai_model_selector",
-                )
-                if chosen_model != active_m:
-                    st.session_state["ai_model_choice"] = chosen_model
-                    st.rerun()
-
-                st.caption(
-                    "AI được cấu hình trên máy chủ. Khi không kết nối được, trợ lý dùng chế độ dự phòng."
-                )
-
-                force_offline_val = st.checkbox(
-                    "Dùng chế độ offline",
-                    value=st.session_state.get("force_offline_mode", False),
-                )
-                st.session_state["force_offline_mode"] = force_offline_val
-
-                remembered = route_to_store(st.session_state["chat_context"])
-                if remembered is not None:
-                    st.caption(
-                        f"Tuyến gần nhất trên trình duyệt này (tối đa 7 ngày): "
-                        f"{remembered['origin']} → {remembered['destination']}."
-                    )
-                if st.button("Xóa tuyến đã nhớ", key="clear_chat_route_memory"):
-                    st.session_state["chat_context"] = ChatContext()
-                    st.session_state["chat_memory_loaded"] = True
-                    st.session_state["chat_memory_request_id"] += 1
-                    st.session_state["chat_memory_command"] = "clear"
-                    st.session_state["chat_memory_route"] = None
-                    st.rerun()
-
-            # Khung chat cao ≥ 70vh.
-            render_chat_history(
-                st.session_state["chat_messages"],
-                tall_mode=True,
-                show_typing_indicator=False,
-            )
-
-            # Gợi ý nhanh đồng bộ kích thước, không lệch dòng
-            qa1, qa2, qa3 = st.columns(3, vertical_alignment="center")
-            quick_chat_prompt: Optional[str] = None
-            with qa1:
-                if st.button("🧭 Tìm đường", width="stretch"):
-                    quick_chat_prompt = "Mình đi từ Cầu Kênh Tẻ đến RMIT, đường nào ít ngập?"
-            with qa2:
-                if st.button("🌦️ Kiểm tra mưa", width="stretch"):
-                    quick_chat_prompt = "Quận 7 hiện có mưa không?"
-            with qa3:
-                if st.button("📍 Cách báo ngập", width="stretch"):
-                    quick_chat_prompt = "Mình muốn báo một chỗ đang ngập, cần cung cấp gì?"
-
-            chat_text = st.chat_input("Hỏi thời tiết Quận 7/8/Nhà Bè, tìm đường hoặc báo ngập...")
-
-        # Câu soạn từ nút "Hỏi AI" trên bản đồ → gửi ngay khi mở tab này.
-        pending_prompt = st.session_state.pop("chat_pending_prompt", None)
-        if quick_chat_prompt or chat_text or pending_prompt:
-            _handle_user_chat_submit(
-                user_text=quick_chat_prompt or chat_text or pending_prompt,
-                orchestrator=orchestrator,
-                force_offline=st.session_state.get("force_offline_mode", False),
-            )
-            st.rerun()
-
-    with col_crowd:
-        with st.container(border=True):
-            st.markdown(
-                """
-                <div class="saas-section-title">
-                    <span>📡 Báo ngập Cộng đồng (Crowdsourcing)</span>
-                </div>
-                <div class="saas-section-subtitle" title="Mô hình EWMA (α = 0.35) kết hợp chốt chặn Đồng thuận ≥ 3 báo cáo trong 60 phút">
-                    Một đoạn đường chỉ được xác nhận ngập khi có từ 3 báo cáo trong 60 phút; báo cáo mới được tính nặng hơn báo cáo cũ.
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-            rep_road = st.text_input(
-                "🛣️ Tuyến đường hoặc địa điểm ghi nhận (hỗ trợ Autocomplete):",
-                value=st.session_state.get("report_road_input", "Đường Huỳnh Tấn Phát, Quận 7"),
-                placeholder="Gõ số nhà, tên đường (VD: 15 trần xuân, Huỳnh Tấn Phát)...",
-                key="ui_report_road_field",
-            )
-            st.session_state["report_road_input"] = rep_road
-
-            _render_address_autocomplete_suggestions(
-                current_val=st.session_state["report_road_input"],
-                state_key="report_road_input",
-                widget_key="ui_report_road_field",
-                prefix_id="report",
-            )
-
-            # Mức ngập quan sát được: danh sách sổ xuống (giao diện v2) thay cho 3 thẻ + 3 nút "Chọn ...".
-            report_levels = {
-                "dry": "🟦 Khô ráo · 0 cm (an toàn)",
-                "shallow": "🟨 Ngập nhẹ · khoảng 20 cm (đi chậm)",
-                "deep": "🟥 Ngập sâu · trên 50 cm (nguy hiểm)",
-            }
-            level_keys = list(report_levels.keys())
-            sel_status = st.selectbox(
-                "Mức ngập bạn thấy",
-                options=level_keys,
-                index=level_keys.index(st.session_state.get("selected_report_status", "deep")),
-                format_func=lambda k: report_levels[k],
-                key="ui_report_level",
-            )
-            st.session_state["selected_report_status"] = sel_status
-
-            depth_map = {"dry": 0.0, "shallow": 20.0, "deep": 55.0}
-            label_map = {"dry": "Khô ráo (0cm)", "shallow": "Ngập nhẹ (20cm)", "deep": "Ngập sâu (55cm)"}
-            fb_target_road = st.session_state["report_road_input"].strip() or "Đường Huỳnh Tấn Phát, Quận 7"
-
-            if st.button(
-                f"📤 Gửi báo cáo: {label_map[sel_status]} tại {fb_target_road}",
-                type="primary",
-                width="stretch",
-                key="btn_submit_flood_report",
-            ):
-                res_fb = orchestrator.record_community_feedback(
-                    edge_or_road_name=fb_target_road,
-                    reported_status=sel_status,
-                    water_depth_cm=depth_map[sel_status],
-                )
-                cons_ok = res_fb.get("consensus_reached", False)
-                cnt = res_fb.get("recent_matching_reports", 1)
-                st.toast(
-                    f"Đã lưu báo cáo #{res_fb.get('feedback_id')} ({fb_target_road}) — "
-                    f"Tiến độ đồng thuận: {cnt}/3 ({'Đã cập nhật đồ thị!' if cons_ok else 'Chờ đủ 3 báo cáo'}).",
-                    icon="✅" if cons_ok else "📡",
-                )
-                st.rerun()
-
-            # SỬA LỖI NHẬT KÝ BÁO CÁO CỘNG ĐỒNG: Lấy đúng `edge_sub_id` & `timestamp`, hiển thị "x phút trước" dạng Timeline
-            st.markdown(
-                """
-                <div class="saas-section-title" style="font-size:14.5px; margin-top:12px; margin-bottom:4px;">
-                    <span>📋 Nhật ký Báo cáo Cộng đồng (Timeline Mới nhất)</span>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            recent_logs = orchestrator.db_manager.get_recent_user_feedback(limit=6)
-            if recent_logs:
-                tl_html = []
-                for row in recent_logs:
-                    status_code = str(row.get("reported_status") or "shallow").lower()
-                    road_display = _resolve_display_road_name(row)
-                    rel_time = _format_relative_time_vn(row.get("timestamp") or row.get("created_at"))
-                    depth_cm_val = float(row.get("water_depth_cm") or 0.0)
-
-                    if status_code == "deep":
-                        dot_color = "var(--risk-high)"
-                        badge_html = f'<span class="badge-risk-high">🟥 Ngập sâu ({depth_cm_val:.0f} cm)</span>'
-                    elif status_code == "shallow":
-                        dot_color = "var(--risk-low)"
-                        badge_html = f'<span class="badge-risk-low">🟨 Ngập nhẹ ({depth_cm_val:.0f} cm)</span>'
-                    else:
-                        dot_color = "var(--risk-safe)"
-                        badge_html = '<span class="badge-risk-safe">🟦 Khô ráo (0 cm)</span>'
-
-                    tl_html.append(
-                        f'<div class="feedback-timeline-item">'
-                        f'<span class="feedback-timeline-dot" style="background:{dot_color};"></span>'
-                        f'<div>'
-                        f'<div style="font-weight:700; font-size:13px; color:var(--heading);">'
-                        f'#{row.get("feedback_id")} • {html.escape(road_display)}'
-                        f"</div>"
-                        f'<div style="font-size:12px; color:var(--muted-text); margin-top:2px;">'
-                        f'🕒 {html.escape(rel_time)}'
-                        f"</div>"
-                        f"</div>"
-                        f"{badge_html}"
-                        f"</div>"
-                    )
-                st.markdown(f'<div class="feedback-timeline">{"".join(tl_html)}</div>', unsafe_allow_html=True)
-            else:
-                st.markdown(
-                    """
-                    <div class="empty-state-box">
-                        <div style="font-size:22px; margin-bottom:4px;">🌤️</div>
-                        <b>Chưa có báo cáo ngập nào gần đây</b><br>
-                        Hãy là người đầu tiên gửi cập nhật tình trạng mặt đường để hỗ trợ cộng đồng!
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+    """Ủy quyền Tab 2 sang module `src.ui.ai_report_page`."""
+    render_page_ai_and_crowdsourcing(
+        orchestrator=orchestrator,
+        start_quick_chat_fn=start_quick_chat_fn or _start_quick_chat,
+        handle_chat_submit_fn=handle_chat_submit_fn or _handle_user_chat_submit,
+    )
 
 
 # =============================================================================

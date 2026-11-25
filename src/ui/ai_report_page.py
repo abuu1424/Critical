@@ -526,7 +526,7 @@ def render_page_ai_and_crowdsourcing(
             handle_chat_submit_fn(
                 user_text=quick_chat_prompt or chat_text or pending_prompt,
                 orchestrator=orchestrator,
-                force_offline=False,
+                force_offline=bool(st.session_state.get("force_offline_mode", False)),
             )
             st.rerun()
 
