@@ -1,7 +1,8 @@
 """Giao diện "Lên kế hoạch theo dự báo" trong tab Bản đồ (phần việc của Lâm).
 
 Hai phần: biểu mẫu thu gọn ở cột trái (chọn khung giờ, bật/tắt triều, nút "Lên kế hoạch") và khối kết quả
-phía trên bản đồ (giờ đề xuất, bảng các mốc giờ; bấm một dòng thì bản đồ vẽ tuyến của giờ đó).
+(giờ đề xuất, bảng các mốc giờ; đánh dấu ô "Xem đường đi" ở dòng nào thì bản đồ vẽ tuyến của giờ đó).
+Khi có kế hoạch, tab Bản đồ thu gọn bảng tìm đường và đặt kết quả cạnh bản đồ (xem `app.py`).
 Phần tính toán nằm ở `src/planning/trip_planner.py`; nơi này không tự tính gì.
 """
 
@@ -46,6 +47,7 @@ _REASON_LABEL = {
 }
 _PLAN_KEY = "trip_plan"
 _APPLIED_KEY = "trip_plan_applied"
+PLAN_SHOW_FORM_KEY = "trip_plan_show_form"  # đang có kế hoạch mà người dùng mở lại bảng tìm đường
 
 
 def _hour_options(now: datetime) -> List[str]:
@@ -120,9 +122,10 @@ def render_trip_plan_form(orchestrator: Any, vehicle: VehicleType, origin: str, 
                 )
             st.session_state[_PLAN_KEY] = {
                 "result": result, "origin": origin.strip(), "dest": dest.strip(),
-                "vehicle": vehicle, "tide": include_tide,
+                "vehicle": vehicle, "tide": include_tide, "token": int(now_vn().timestamp()),
             }
             st.session_state.pop(_APPLIED_KEY, None)
+            st.session_state[PLAN_SHOW_FORM_KEY] = False  # vừa lên kế hoạch: thu gọn bảng tìm đường
             if result.status == "ok" and result.best_index is not None:
                 _apply_slot(orchestrator, st.session_state[_PLAN_KEY], result.slots[result.best_index])
                 st.session_state[_APPLIED_KEY] = result.best_index
@@ -211,17 +214,7 @@ def render_trip_plan_results(orchestrator: Any, vehicle: VehicleType, origin: st
             st.warning(tr(result.message or "Chưa lên được kế hoạch."))
             return
         st.markdown(_summary_html(result, today), unsafe_allow_html=True)
-        import pandas as pd  # nhập chậm: chỉ cần khi có kế hoạch
-
-        event = st.dataframe(
-            pd.DataFrame(_table_rows(result, today)), hide_index=True, width="stretch",
-            on_select="rerun", selection_mode="single-row", key="ui_plan_table",
-        )
-        rows = list(getattr(getattr(event, "selection", None), "rows", []) or [])
-        if rows and rows[0] != st.session_state.get(_APPLIED_KEY) and rows[0] < len(result.slots):
-            _apply_slot(orchestrator, plan, result.slots[rows[0]])
-            st.session_state[_APPLIED_KEY] = rows[0]
-            st.rerun()
+        _render_slot_table(orchestrator, plan, result, today)
         notes = []
         if plan["tide"] and any(s.tide_source != TIDE_BULLETIN for s in result.slots):
             notes.append("Dấu ~ là triều ước tính theo quy luật (chưa có bản tin cho giờ đó), chỉ để tham khảo.")
@@ -233,4 +226,82 @@ def render_trip_plan_results(orchestrator: Any, vehicle: VehicleType, origin: st
             notes.append("Kế hoạch này chưa tính triều cường.")
         if result.forecast_note:
             notes.append(result.forecast_note)
-        st.caption(tr("Bấm một dòng trong bảng để vẽ tuyến của giờ đó."), help="\n\n".join(tr(n) for n in notes) or None)
+        st.caption(
+            tr("Đánh dấu ô Xem đường đi ở một dòng để vẽ tuyến của giờ đó lên bản đồ."),
+            help="\n\n".join(tr(n) for n in notes) or None,
+        )
+
+
+_TABLE_MAX_ROWS = 8  # bảng cao tối đa 8 dòng rồi cuộn bên trong, để bản đồ không bị đẩy xuống
+
+
+def view_column_values(n_rows: int, applied: Optional[int]) -> List[bool]:
+    """Giá trị cột "Xem đường đi": chỉ dòng đang vẽ trên bản đồ được đánh dấu."""
+    return [i == applied for i in range(n_rows)]
+
+
+def picked_row(values: List[bool], applied: Optional[int]) -> Optional[int]:
+    """Dòng người dùng vừa đánh dấu (khác dòng đang vẽ); None nếu không có."""
+    for i, checked in enumerate(values):
+        if bool(checked) and i != applied:
+            return i
+    return None
+
+
+def _render_slot_table(orchestrator: Any, plan: dict, result: PlanResult, today: datetime) -> None:
+    """Bảng các mốc giờ, cột đầu "Xem đường đi" là ô đánh dấu: đánh dấu dòng nào thì vẽ tuyến giờ đó.
+
+    Chỉ một dòng được đánh dấu: khóa (key) của bảng đổi theo dòng đang vẽ, nên sau mỗi lần chọn bảng vẽ lại
+    với đúng một ô được đánh dấu.
+    """
+    import pandas as pd  # nhập chậm: chỉ cần khi có kế hoạch
+
+    applied = st.session_state.get(_APPLIED_KEY)
+    view_col = tr("Xem đường đi")
+    frame = pd.DataFrame(_table_rows(result, today))
+    frame.insert(0, view_col, view_column_values(len(frame), applied))
+    shown = min(len(frame), _TABLE_MAX_ROWS)
+    nonce = st.session_state.get("trip_plan_table_nonce", 0)
+    edited = st.data_editor(
+        frame,
+        hide_index=True,
+        width="stretch",
+        height=38 + 35 * shown + 2,
+        disabled=[c for c in frame.columns if c != view_col],
+        column_config={
+            view_col: st.column_config.CheckboxColumn(
+                view_col, help=tr("Đánh dấu để vẽ tuyến của giờ này lên bản đồ."), width=96,
+            ),
+            tr("Giờ"): st.column_config.TextColumn(width=104),
+            tr("Triều"): st.column_config.TextColumn(width=64),
+            tr("Nước sâu nhất"): st.column_config.TextColumn(width=96),
+        },
+        # cột quan trọng lên trước để bảng hẹp cạnh bản đồ vẫn thấy ngay; các cột còn lại cuộn ngang
+        column_order=[
+            c for c in (view_col, tr("Giờ"), tr("Trạng thái"), tr("Nước sâu nhất"), tr("Mưa"), tr("Triều"),
+                        tr("Đi vòng"), tr("Tin cậy"))
+            if c in frame.columns
+        ],
+        key=f"ui_plan_table_{plan.get('token', 0)}_{applied}_{nonce}",
+    )
+    values = list(edited[view_col])
+    row = picked_row(values, applied)
+    if row is not None and row < len(result.slots):
+        _apply_slot(orchestrator, plan, result.slots[row])
+        st.session_state[_APPLIED_KEY] = row
+        st.rerun()
+    if applied is not None and applied < len(values) and not values[applied]:
+        # Bỏ đánh dấu dòng đang vẽ: tuyến vẫn giữ trên bản đồ, nên đánh dấu lại cho khớp.
+        st.session_state["trip_plan_table_nonce"] = nonce + 1
+        st.rerun()
+
+
+def has_trip_plan() -> bool:
+    """Đã có kế hoạch đang hiển thị chưa (dùng để đổi bố cục tab Bản đồ)."""
+    return bool(st.session_state.get(_PLAN_KEY))
+
+
+def close_trip_plan() -> None:
+    """Đóng kế hoạch: bỏ kết quả và dòng đang vẽ; tuyến đang có trên bản đồ vẫn giữ."""
+    st.session_state.pop(_PLAN_KEY, None)
+    st.session_state.pop(_APPLIED_KEY, None)

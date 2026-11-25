@@ -388,7 +388,9 @@ def _status_notice(result) -> None:
 
 
 def _render_body(area, provider: str, model: str) -> None:
-    result = get_forecast_with_fallback(area, provider, model)
+    # Lần tải đầu (chưa có bộ đệm) có thể mất vài giây: hiện chữ "đang tải" thay vì để trang trống.
+    with st.spinner("Đang tải dự báo thời tiết..."):
+        result = get_forecast_with_fallback(area, provider, model)
     f = result.forecast
     if f is None:
         _status_notice(result)
@@ -399,6 +401,13 @@ def _render_body(area, provider: str, model: str) -> None:
             "Bộ tìm đường vẫn chạy bình thường với mức mưa bạn chọn ở trang Bản đồ.</div></div>",
             unsafe_allow_html=True,
         )
+        # Nút thử lại luôn có ở đây (trước chỉ hiện khi số liệu cũ / ngoại tuyến), kể cả khi nguồn lỗi hẳn.
+        if result.status not in ("stale", "offline") and st.button(
+            "Thử lại", icon=":material/refresh:", key="btn_wx_retry_empty"
+        ):
+            reset_offline_mode()
+            clear_cache()
+            st.rerun()
         return
     _status_notice(result)
 

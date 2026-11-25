@@ -60,7 +60,13 @@ from src.ui.liquid_glass_theme import (
     render_route_results_cards,
 )
 from src.ui.map_page import infer_turn_step_icon
-from src.ui.trip_plan_panel import render_trip_plan_form, render_trip_plan_results
+from src.ui.trip_plan_panel import (
+    PLAN_SHOW_FORM_KEY,
+    close_trip_plan,
+    has_trip_plan,
+    render_trip_plan_form,
+    render_trip_plan_results,
+)
 from src.ui.maps import (
     render_2d_route_map,
     render_3d_map,
@@ -312,7 +318,33 @@ def _render_page_map(
     trace = st.session_state.get("last_trace")
     is_full = st.session_state.get("map_fullscreen", False)
 
-    if is_full:
+    # Đang có kế hoạch theo dự báo: thu gọn bảng tìm đường và đặt kết quả kế hoạch CẠNH bản đồ, để người dùng
+    # so sánh các mốc giờ mà không phải cuộn lên xuống giữa bảng và bản đồ. Bảng tìm đường vẫn được vẽ (ẩn bằng
+    # CSS) để giữ nguyên giá trị các ô; bấm "Sửa điểm đi, điểm đến" thì hiện lại.
+    plan_slot = None
+    if has_trip_plan() and not is_full:
+        col_left, col_main = st.columns([1.4, 2.0], gap="medium")
+        show_form = bool(st.session_state.get(PLAN_SHOW_FORM_KEY, False))
+        with col_left:
+            bar_edit, bar_close = st.columns(2, gap="small")
+            with bar_edit:
+                if st.button(
+                    "Ẩn bảng tìm đường" if show_form else "Sửa điểm đi, điểm đến",
+                    icon=":material/expand_less:" if show_form else ":material/edit_location_alt:",
+                    width="stretch", key="btn_plan_toggle_form",
+                ):
+                    st.session_state[PLAN_SHOW_FORM_KEY] = not show_form
+                    st.rerun()
+            with bar_close:
+                if st.button("Đóng kế hoạch", icon=":material/close:", width="stretch", key="btn_plan_close"):
+                    close_trip_plan()
+                    st.session_state[PLAN_SHOW_FORM_KEY] = False
+                    st.rerun()
+            col_sidebar = st.container(key="plan_form_box")
+            plan_slot = st.container(key="plan_results_box")
+        if not show_form:
+            st.markdown("<style>.st-key-plan_form_box{display:none !important;}</style>", unsafe_allow_html=True)
+    elif is_full:
         col_sidebar, col_main = st.columns([0.85, 2.85], gap="medium")
     else:
         col_sidebar, col_main = st.columns([1.0, 2.35], gap="medium")
@@ -632,12 +664,19 @@ def _render_page_map(
             if trace is not None and getattr(trace, "rain_context", None):
                 rain_info = trace.rain_context
                 if rain_info.get("source") == "Open-Meteo":
+                    # Chỉ giữ giờ:phút (trước đây in nguyên chuỗi ISO "2026-11-25T14:15+07:00" và mã "(none)");
+                    # tọa độ và đường dẫn nguồn để trong dấu (?) cho gọn.
+                    def _hhmm(stamp: object) -> str:
+                        text = str(stamp or "")
+                        return text[11:16] if len(text) >= 16 and text[10] in "T " else text
+
                     st.caption(
-                        f"🌧️ {rain_info['label']}: {rain_info['mm_per_hour']:.1f} mm/giờ "
-                        f"({rain_info['rain_level']}); hiệu lực {rain_info['valid_at']}; "
-                        f"truy xuất {rain_info['fetched_at']}; "
-                        f"tọa độ {rain_info['latitude']:.3f}, {rain_info['longitude']:.3f}. "
-                        f"Nguồn: {rain_info['source_url']}"
+                        f"🌧️ {rain_info['label']}: {rain_info['mm_per_hour']:.1f} mm/giờ · "
+                        f"hiệu lực {_hhmm(rain_info.get('valid_at'))} · lấy lúc {_hhmm(rain_info.get('fetched_at'))}",
+                        help=(
+                            f"Tọa độ {rain_info['latitude']:.3f}, {rain_info['longitude']:.3f} · "
+                            f"{rain_info['source_url']}"
+                        ),
                     )
                 else:
                     st.caption("🌧️ " + rain_info.get("label", "Mức mưa mặc định của mô hình"))
@@ -657,10 +696,17 @@ def _render_page_map(
                 )
                 st.session_state["selected_route_highlight"] = hl_choice
 
+    if plan_slot is not None:
+        with plan_slot:
+            render_trip_plan_results(
+                orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"]
+            )
+
     with col_main:
-        render_trip_plan_results(
-            orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"]
-        )
+        if plan_slot is None:
+            render_trip_plan_results(
+                orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"]
+            )
         with st.container(border=True, key="map_panel"):
             # Thanh điều khiển bản đồ: chế độ (sổ xuống) · lớp hiển thị (sổ xuống) · toàn màn hình
             ctrl_left, ctrl_mid, ctrl_right = st.columns([1.35, 1.0, 0.75], vertical_alignment="bottom")

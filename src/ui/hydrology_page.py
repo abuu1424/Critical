@@ -1,6 +1,7 @@
 """Tab 3 (`PAGE_HYDROLOGY`): Chỉ số thủy văn γ / C_v, biểu đồ triều Phú An, mặt cắt ORS & DEM 3D."""
 
 import html
+from datetime import datetime
 from typing import Any, Optional
 
 import streamlit as st
@@ -15,7 +16,8 @@ from src.ui.charts import (
 from src.ui.liquid_glass_theme import render_flood_risk_legend_card
 from src.ui.route_depth import path_max_water_depth_cm
 from src.ui.theme_mode import themed_plotly_chart
-from src.ui.vn_time import tide_now
+from src.ui.flood_data_explainer import flood_data_summary
+from src.ui.vn_time import now_vn, tide_now
 
 _RAIN_GAMMA_MAP = {
     RainLevel.NONE: ("0.0", "Trời khô ráo, không phạt mưa"),
@@ -23,6 +25,21 @@ _RAIN_GAMMA_MAP = {
     RainLevel.MEDIUM: ("1.0", "Mưa vừa, mức chuẩn"),
     RainLevel.HEAVY: ("2.0", "Mưa rất to, nhân đôi phạt ngập"),
 }
+
+
+def _tide_missing_text(now: Optional[datetime] = None) -> str:
+    """Chữ dưới ô triều khi bảng không có số cho giờ này: nói rõ bảng có số liệu đến khi nào.
+
+    Không lấy số của ngày khác để lấp ô (cố ý, tránh hiện mực nước sai); chỉ giải thích vì sao ô trống.
+    """
+    try:
+        end_raw = flood_data_summary().get("tide_end")
+        end = datetime.strptime(str(end_raw)[:19], "%Y-%m-%d %H:%M:%S") if end_raw else None
+    except (TypeError, ValueError):
+        end = None
+    if end is not None and (now or now_vn()) > end:
+        return f"Bảng triều chỉ có số liệu đến {end:%H:%M} ngày {end:%d/%m/%Y}"
+    return "Bảng triều chưa có số liệu cho giờ này"
 
 
 def _render_hydrology_kpis(
@@ -47,7 +64,7 @@ def _render_hydrology_kpis(
                 geoid = float(t_row.get("muc_nuoc_egm2008", tide_val - 0.18))
                 tide_warn_str = f"Cấp: {t_row.get('canh_bao_muc', 'Bình thường')} (Geoid: {geoid:.2f}m)"
             else:
-                tide_warn_str = "Bảng triều chưa có số liệu cho giờ này"
+                tide_warn_str = _tide_missing_text()
         else:
             tide_warn_str = f"Mực triều đã dùng để tìm đường ({tide_val:.2f}m Hòn Dấu)"
         tide_value_html = (
