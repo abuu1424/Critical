@@ -213,7 +213,7 @@ def render_route_results_cards(
         st.markdown(
             """
             <div class="empty-state-box">
-                Nhập điểm đi, điểm đến rồi bấm <b>Tìm đường an toàn</b>.
+                Nhập điểm đi, điểm đến rồi bấm <b>Tìm đường an toàn</b>, hoặc lên kế hoạch theo thời tiết.
             </div>
             """,
             unsafe_allow_html=True,
