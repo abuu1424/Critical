@@ -1,11 +1,13 @@
 """Exercise the chat entry point across questions, weather, evidence and follow-ups."""
 
 from collections import Counter
+from collections.abc import Iterator
 from contextlib import nullcontext
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, create_autospec
 
 import pytest
 import requests
@@ -14,6 +16,8 @@ from src.ai.area_status import AREA_REFERENCES
 from src.ai.conversation_context import ChatContext
 from src.ai.question_bank import get_question_categories
 from src.database.db_manager import DatabaseManager
+from src.database.open_meteo_rain import OpenMeteoRainService
+from src.deterministic.pathfinder import FloodAwarePathfinder
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.schemas.pipeline_schemas import RainLevel, VehicleType
 from src.ui.chat_assistant import ChatMessage
@@ -28,15 +32,18 @@ BANK_CASES = [
 ]
 ROUTE_ANSWERS = frozenset({"COMPUTE", "WARN"})
 WEATHER_WORDINGS = (
-    "Thời tiết hiện tại ở {area} thế nào?",
-    "Nhiệt độ, độ ẩm, gió và lượng mưa ở {area} hiện giờ ra sao?",
-    "Cho mình xem thời tiết {area} lúc này, có đang mưa không?",
-    "Hôm nay {area} có mưa không?",
+    ("current-weather", "Thời tiết hiện tại ở {area} thế nào?", True),
+    ("all-conditions", "Nhiệt độ, độ ẩm, gió và lượng mưa ở {area} hiện giờ ra sao?", True),
+    ("weather-and-rain", "Cho mình xem thời tiết {area} lúc này, có đang mưa không?", True),
+    ("rain-only", "Hôm nay {area} có mưa không?", False),
 )
 WEATHER_CASES = [
-    pytest.param(key, template.format(area=reference.area), index < 4, id=f"{key}-{index}")
+    pytest.param(
+        key, template.format(area=reference.area), has_conditions,
+        id=f"{key.replace(' ', '-')}-{wording}",
+    )
     for key, reference in AREA_REFERENCES.items()
-    for index, template in enumerate(WEATHER_WORDINGS, start=1)
+    for wording, template, has_conditions in WEATHER_WORDINGS
 ]
 INTENTS = (
     ("Từ Cầu Kênh Tẻ đến RMIT bằng xe tay ga", ROUTE_ANSWERS, False),
@@ -60,10 +67,41 @@ INTENTS = (
 )
 
 
+@pytest.fixture(scope="module")
+def pathfinder_template() -> FloodAwarePathfinder:
+    """Build the default corridor graph once, before any test can mutate it."""
+    return FloodAwarePathfinder()
+
+
 @pytest.fixture
-def orchestrator() -> FloodPipelineOrchestrator:
-    """Use the real pipeline with a fresh temporary DB per scenario."""
-    return FloodPipelineOrchestrator()
+def orchestrator(
+    pathfinder_template: FloodAwarePathfinder, monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[FloodPipelineOrchestrator]:
+    """Give each real pipeline a private graph and its own temporary database."""
+    build_pathfinder = Mock(return_value=deepcopy(pathfinder_template))
+    with monkeypatch.context() as setup:
+        setup.setattr(
+            "src.orchestrator.pipeline_orchestrator.FloodAwarePathfinder",
+            build_pathfinder,
+        )
+        pipeline = FloodPipelineOrchestrator()
+    try:
+        build_pathfinder.assert_called_once_with(
+            graph_path="data/processed/road_graph_q7.graphml", enable_edge_splitting=True,
+        )
+        yield pipeline
+    finally:
+        pipeline.db_manager.close()
+
+
+@pytest.fixture
+def weather_orchestrator() -> Iterator[FloodPipelineOrchestrator]:
+    """Provide the real rain client and catch unexpected route computation."""
+    pipeline = create_autospec(FloodPipelineOrchestrator, instance=True)
+    pipeline.rain_service = OpenMeteoRainService()
+    pipeline.run.side_effect = AssertionError("An area weather question must not compute a route")
+    yield pipeline
+    pipeline.run.assert_not_called()
 
 
 def _session() -> SimpleNamespace:
@@ -205,7 +243,7 @@ def _model_answer(**fields: object) -> SimpleNamespace:
 @pytest.mark.parametrize(("area_key", "query", "has_conditions"), WEATHER_CASES)
 def test_weather_chat_uses_only_available_current_evidence(
     mode: str, area_key: str, query: str, has_conditions: bool,
-    orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+    weather_orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Use the real weather parser with a stubbed HTTP reply and check the visible result."""
     reference = AREA_REFERENCES[area_key]
@@ -233,7 +271,7 @@ def test_weather_chat_uses_only_available_current_evidence(
     http = Mock(return_value=response, side_effect=requests.Timeout if mode == "timeout" else None)
     monkeypatch.setattr("src.database.open_meteo_rain.requests.get", http)
 
-    reply = _send(_session(), orchestrator, query, offline=(mode == "offline"))
+    reply = _send(_session(), weather_orchestrator, query, offline=(mode == "offline"))
     assert reply.branch_code == "AREA_STATUS", reply.content
     assert reference.area in reply.content
     assert any(reference.area in prompt for prompt in _assert_chips(reply))
