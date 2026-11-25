@@ -248,6 +248,32 @@ def picked_row(values: List[bool], applied: Optional[int]) -> Optional[int]:
     return None
 
 
+def _num(value: float, digits: int) -> str:
+    """Số thập phân theo ngôn ngữ đang chọn (tiếng Việt dùng dấu phẩy)."""
+    text = f"{value:.{digits}f}"
+    return text.replace(".", ",") if current_lang() == "vi" else text
+
+
+def applied_route_summary(slot: SlotPlan, computation: Any) -> Optional[str]:
+    """Một dòng tóm tắt tuyến đang vẽ trên bản đồ cho mốc giờ được chọn.
+
+    Ở bố cục kế hoạch, thẻ so sánh hai tuyến bị thu gọn cùng bảng tìm đường, nên người dùng cần thấy ngay
+    quãng đường, phần đi vòng và nước sâu nhất của tuyến đang xem. None nếu chưa có tuyến.
+    """
+    safe = getattr(computation, "flood_aware_path", None)
+    short = getattr(computation, "shortest_path", None)
+    if safe is None or short is None:
+        return None
+    safe_m = float(getattr(safe, "total_length_m", 0.0) or 0.0)
+    short_m = float(getattr(short, "total_length_m", 0.0) or 0.0)
+    detour_m = max(0.0, safe_m - short_m)
+    parts = [f"{tr('Tuyến đang xem')} {slot.start:%H:%M}", f"{_num(safe_m / 1000.0, 2)} km"]
+    parts.append(f"{tr('đi vòng')} +{detour_m:.0f} m" if detour_m >= 1 else tr("trùng tuyến ngắn nhất"))
+    if slot.safe_depth_cm is not None:
+        parts.append(f"{tr('nước sâu nhất')} ~{slot.safe_depth_cm:.0f} cm")
+    return " · ".join(parts)
+
+
 def _render_slot_table(orchestrator: Any, plan: dict, result: PlanResult, today: datetime) -> None:
     """Bảng các mốc giờ, cột đầu "Xem đường đi" là ô đánh dấu: đánh dấu dòng nào thì vẽ tuyến giờ đó.
 
@@ -285,6 +311,11 @@ def _render_slot_table(orchestrator: Any, plan: dict, result: PlanResult, today:
         key=f"ui_plan_table_{plan.get('token', 0)}_{applied}_{nonce}",
     )
     values = list(edited[view_col])
+    if applied is not None and applied < len(result.slots):
+        computation = getattr(st.session_state.get("last_trace"), "computation", None)
+        line = applied_route_summary(result.slots[applied], computation)
+        if line:
+            st.markdown(f"<div class='plan-current' role='status'>{html.escape(line)}</div>", unsafe_allow_html=True)
     row = picked_row(values, applied)
     if row is not None and row < len(result.slots):
         _apply_slot(orchestrator, plan, result.slots[row])
