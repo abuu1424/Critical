@@ -727,6 +727,24 @@ def render_chat_history(
             "</div>"
         )
 
+    # Mới chỉ có lời chào: gợi ý vài câu hỏi mẫu để khung chat không trống trơn.
+    only_greeting = (
+        tall_mode
+        and len(messages) == 1
+        and messages[0].role == "assistant"
+        and not getattr(messages[0], "details", None)
+        and not (getattr(messages[0], "flood_records", None) or [])
+    )
+    if only_greeting:
+        bubbles_html.append(
+            '<div class="chat-empty-hint">'
+            '<div class="chat-empty-hint-title">Bạn có thể hỏi, ví dụ:</div>'
+            '<div class="chat-empty-hint-item">Mình đi từ Cầu Kênh Tẻ đến RMIT, đường nào ít ngập?</div>'
+            '<div class="chat-empty-hint-item">Quận 7 hiện có mưa không?</div>'
+            '<div class="chat-empty-hint-item">Đường nào ngập?</div>'
+            '</div>'
+        )
+
     vp_cls = "chat-viewport-tall" if tall_mode else "chat-viewport"
     st.markdown(
         f'<div class="{vp_cls}">{"".join(bubbles_html)}</div>',

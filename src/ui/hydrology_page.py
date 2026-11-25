@@ -73,7 +73,7 @@ def _render_hydrology_kpis(
             f"""
             <div class="stat-card stagger-2">
                 <div class="stat-card-label">
-                    🌧️ Hệ số Vũ lượng Mưa (γ)
+                    🌧️ Hệ số mưa (γ)
                     <span class="info-tooltip-icon" title="Hệ số γ (Gamma) đo mức độ mưa khuếch đại ngập: γ=0 (Không mưa), γ=1 (Mưa vừa), γ=2 (Mưa rất to làm nước dâng nhanh gấp đôi).">i</span>
                 </div>
                 <div class="stat-card-value" style="color:#A84F18;">

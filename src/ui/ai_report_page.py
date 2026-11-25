@@ -322,8 +322,8 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
         <div class="saas-section-title">
             <span>📡 {html.escape(tr("Báo ngập Cộng đồng (Crowdsourcing)"))}</span>
         </div>
-        <div class="saas-section-subtitle">
-            Mô hình <b>EWMA (α = 0.35)</b> kết hợp chốt chặn <b>Đồng thuận ≥ 3 báo cáo</b> trong 60 phút
+        <div class="saas-section-subtitle" title="Mô hình EWMA (α = 0.35) kết hợp chốt chặn Đồng thuận ≥ 3 báo cáo trong 60 phút">
+            Một đoạn đường chỉ được xác nhận ngập khi có từ 3 báo cáo trong 60 phút; báo cáo mới được tính nặng hơn báo cáo cũ.
         </div>
         """,
         unsafe_allow_html=True,

@@ -4,6 +4,8 @@ Chuyển đổi giao diện Sáng / Tối cho FloodAware.
 
 - Trạng thái lưu ở `st.session_state["ui_dark_mode"]` và đồng bộ vào query param `?theme=dark`
   để giữ lựa chọn khi tải lại trang hoặc chia sẻ link.
+- Lần đầu mở trang (chưa có `?theme=`) mà máy đang để giao diện tối thì tự chuyển sang tối; người dùng tắt
+  công tắc thì URL ghi `?theme=light` để không tự bật lại.
 - CSS giao diện tối nằm ở `assets/theme_dark.css` (bảng màu tham khảo GitHub Primer Dark + Tailwind Teal).
 - `apply_plotly_theme()` đổi màu nền / chữ / lưới của biểu đồ Plotly theo giao diện hiện tại.
 """
@@ -12,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import streamlit as st
+
+from src.ui.embed import embed_hidden_script
 
 DARK_MODE_KEY = "ui_dark_mode"
 THEME_QUERY_PARAM = "theme"
@@ -36,15 +40,63 @@ def is_dark_mode() -> bool:
     return bool(st.session_state.get(DARK_MODE_KEY, False))
 
 
+USER_CHOICE_KEY = "ui_theme_user_set"
+
+# Lần đầu mở trang (URL chưa có ?theme=): nếu máy đang để giao diện tối thì bấm hộ công tắc "Chế độ tối".
+# (Khung iframe của Streamlit không được phép điều hướng trang cha, nên không đổi URL trực tiếp được.)
+# sessionStorage đảm bảo chỉ bấm một lần mỗi tab; người dùng tắt công tắc thì URL ghi ?theme=light.
+_AUTO_DARK_SCRIPT = """
+<script>
+(function() {
+    try {
+        const w = window.parent;
+        if (new URL(w.location.href).searchParams.has('theme')) return;
+        if (!(w.matchMedia && w.matchMedia('(prefers-color-scheme: dark)').matches)) return;
+        if (w.sessionStorage.getItem('fa_auto_theme_done')) return;
+        let tries = 0;
+        const timer = setInterval(function() {
+            tries += 1;
+            const box = w.document.querySelector('.st-key-ui_dark_mode input[type="checkbox"]');
+            if (box || tries > 40) clearInterval(timer);
+            if (box && !box.checked) {
+                w.sessionStorage.setItem('fa_auto_theme_done', '1');
+                box.click();
+            }
+        }, 150);
+    } catch (e) {}
+})();
+</script>
+"""
+
+
+def _mark_user_theme_choice() -> None:
+    """Người dùng tự bấm công tắc: từ đó luôn ghi lựa chọn vào URL (kể cả ?theme=light)."""
+    st.session_state[USER_CHOICE_KEY] = True
+
+
 def render_theme_toggle() -> None:
     """Vẽ công tắc Sáng/Tối và đồng bộ query param."""
-    st.toggle("🌙 Chế độ tối", key=DARK_MODE_KEY, help="Chuyển giao diện sáng / tối")
+    st.toggle(
+        "🌙 Chế độ tối",
+        key=DARK_MODE_KEY,
+        help="Chuyển giao diện sáng / tối",
+        on_change=_mark_user_theme_choice,
+    )
     dark = is_dark_mode()
     current = st.query_params.get(THEME_QUERY_PARAM)
+    user_chose = bool(st.session_state.get(USER_CHOICE_KEY, False))
     if dark and current != "dark":
         st.query_params[THEME_QUERY_PARAM] = "dark"
-    elif not dark and current is not None:
+    elif not dark and user_chose and current != "light":
+        st.query_params[THEME_QUERY_PARAM] = "light"
+    elif not dark and not user_chose and current not in (None, "light"):
         del st.query_params[THEME_QUERY_PARAM]
+
+    if not dark and current is None and not user_chose:
+        try:
+            embed_hidden_script(_AUTO_DARK_SCRIPT, key="fa_hidden_js_theme")
+        except Exception:  # noqa: BLE001 - không có JS thì chỉ mất tính năng tự theo máy
+            pass
 
 
 def load_dark_css_text() -> str:
