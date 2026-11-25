@@ -167,6 +167,7 @@ def render_page_hydrology_and_terrain(
             )
             themed_plotly_chart(
                 build_flood_hub_forecast_chart(current_rain_enum),
+                alt="Biểu đồ đường: mực nước thủy triều trạm Phú An, mô phỏng quá khứ và dự báo, so với ba mức báo động.",
                 width="stretch",
                 config={"displayModeBar": False},
             )
@@ -191,6 +192,7 @@ def render_page_hydrology_and_terrain(
             )
             themed_plotly_chart(
                 build_ors_elevation_chart(c, vehicle_type=current_vehicle_enum),
+                alt="Biểu đồ mặt cắt: cao độ mặt đường và độ sâu ngập ước tính dọc tuyến đã chọn.",
                 width="stretch",
                 config={"displayModeBar": False},
             )
@@ -217,6 +219,7 @@ def render_page_hydrology_and_terrain(
             )
             themed_plotly_chart(
                 fig3d,
+                alt="Mô hình địa hình 3D dọc tuyến đường đã chọn.",
                 width="stretch",
                 config={"displayModeBar": False},
                 key=f"dem3d_chart_{st.session_state.get('camera_reset_counter', 0)}",

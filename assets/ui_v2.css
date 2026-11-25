@@ -865,6 +865,45 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     background: #FAF9F6 !important;
 }
 
+/* Chữ dành riêng cho trình đọc màn hình (mô tả biểu đồ / bản đồ). Khối chứa được đưa ra khỏi luồng
+   để không để lại khoảng trống giữa các phần tử của Streamlit. */
+.sr-only {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+}
+
+[data-testid="stElementContainer"]:has(> [data-testid="stMarkdown"] .sr-only) {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+}
+
+/* Lời nhắc rủi ro cố định cuối trang */
+.stApp .fa-disclaimer {
+    margin: 20px 0 8px;
+    padding: 10px 14px;
+    border: 1px solid var(--border-color, #D6D2C8);
+    border-left: 3px solid var(--v2-primary, #1F5F99);
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--body-text, #3A4350);
+    background: var(--surface, #FFFFFF);
+}
+
+.stApp .fa-disclaimer b {
+    color: var(--heading, #1B2430);
+}
+
 /* khung chat mới chỉ có lời chào: vài câu hỏi mẫu lấp khoảng trống */
 .stApp .chat-empty-hint {
     margin: 18px 4px 4px;

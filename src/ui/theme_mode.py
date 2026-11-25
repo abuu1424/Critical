@@ -10,6 +10,7 @@ Chuyển đổi giao diện Sáng / Tối cho FloodAware.
 - `apply_plotly_theme()` đổi màu nền / chữ / lưới của biểu đồ Plotly theo giao diện hiện tại.
 """
 
+import html
 from pathlib import Path
 from typing import Any
 
@@ -158,6 +159,16 @@ def apply_plotly_theme(fig: Any) -> Any:
     return fig
 
 
-def themed_plotly_chart(fig: Any, **kwargs: Any) -> None:
-    """`st.plotly_chart` có áp màu theo giao diện Sáng/Tối hiện tại."""
+def screen_reader_text(text: str) -> None:
+    """Một dòng chữ chỉ dành cho trình đọc màn hình (CSS `.sr-only` ẩn khỏi mắt nhìn)."""
+    st.markdown(f'<p class="sr-only">{html.escape(text)}</p>', unsafe_allow_html=True)
+
+
+def themed_plotly_chart(fig: Any, alt: str = "", **kwargs: Any) -> None:
+    """`st.plotly_chart` có áp màu theo giao diện Sáng/Tối hiện tại.
+
+    `alt`: mô tả ngắn biểu đồ cho trình đọc màn hình (Plotly vẽ SVG nên không tự có mô tả).
+    """
+    if alt:
+        screen_reader_text(alt)
     st.plotly_chart(apply_plotly_theme(fig), **kwargs)
