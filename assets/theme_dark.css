@@ -794,3 +794,6 @@ div[data-baseweb="tooltip"] > div {
 .stApp [style*="color: var(--muted-text-on-page)"]:not([style*="background"]) { color: var(--muted-text) !important; }
 
 .stApp .info-tooltip-icon { background: #313A43 !important; color: var(--heading) !important; }
+
+/* Bảng dữ liệu (st.dataframe) vẽ bằng canvas nên không đọc được biến CSS: đảo sáng/tối nhưng giữ nguyên tông màu. */
+.stApp [data-testid="stDataFrame"] { filter: invert(0.9) hue-rotate(180deg); }

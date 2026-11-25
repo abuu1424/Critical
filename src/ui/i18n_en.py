@@ -256,6 +256,13 @@ EN: Dict[str, str] = {
 }
 
 
+# Đơn vị trong trang dự báo thời tiết (số được thay vào {0})
+EN.update({
+    "{0} mm/giờ": "{0} mm/h",
+    "{0} giờ": "{0}h",
+})
+
+
 # Câu viết ở dạng thật (có số thật, VD "Quận 7"); i18n.py tự đổi số về {i} khi gộp. Gồm kho câu hỏi gợi ý,
 # câu hỏi tiếp theo của trợ lý và các lời cảnh báo không dấu của bộ định tuyến.
 EN_REAL: Dict[str, str] = {
@@ -379,6 +386,137 @@ EN_REAL: Dict[str, str] = {
     "Ngôn ngữ": "Language",
     "Cách báo ngập thế nào?": "How do I report flooding?",
 }
+
+EN_REAL.update({
+    # ---- Lên kế hoạch lộ trình theo dự báo (src/ui/trip_plan_panel.py, src/planning/trip_planner.py)
+    "Lên kế hoạch theo dự báo": "Plan by forecast",
+    "So sánh các giờ đi theo dự báo mưa và triều để chọn giờ ít ngập nhất.": "Compare departure hours using the rain and tide forecast to pick the least flooded one.",
+    "Từ giờ": "From hour",
+    "Đến giờ": "To hour",
+    "Chọn cùng một giờ ở hai ô nếu chỉ muốn xem một giờ cụ thể.": "Pick the same hour in both boxes to look at one specific hour.",
+    "Tính cả triều cường": "Include high tide",
+    "Triều Phú An ảnh hưởng mạnh ở khu vực ven sông, kênh. Tắt để chỉ tính theo mưa.": "The Phú An tide strongly affects areas along rivers and canals. Turn off to plan by rain only.",
+    "Giờ kết thúc phải sau hoặc bằng giờ bắt đầu.": "The end hour must be the same as or after the start hour.",
+    "Lên kế hoạch": "Plan",
+    "Đang lấy dự báo và tính từng giờ...": "Fetching the forecast and calculating each hour...",
+    "Kế hoạch lộ trình theo dự báo": "Forecast-based route plan",
+    "Nên xuất phát lúc": "Best to leave at",
+    "hôm nay": "today",
+    "ngày mai": "tomorrow",
+    "nước sâu nhất": "deepest water",
+    "triều": "tide",
+    "theo bản tin": "per bulletin",
+    "ước tính": "estimated",
+    "độ tin cậy": "confidence",
+    "Cao": "High",
+    "Vừa": "Medium",
+    "Thấp": "Low",
+    "Không có giờ nào an toàn trong khung giờ đã chọn": "No safe hour in the selected time window",
+    "Hãy thử khung giờ khác, loại xe có gầm cao hơn hoặc chờ nước rút.": "Try another time window, a vehicle with higher clearance, or wait for the water to recede.",
+    "Nên tránh": "Avoid",
+    "triều cao": "high tide",
+    "mưa lớn": "heavy rain",
+    "nước vượt ngưỡng xe": "water above vehicle limit",
+    "tuyến chưa đạt kiểm chứng": "route not verified",
+    "không tìm được tuyến": "no route found",
+    "Giờ": "Hour",
+    "Mưa": "Rain",
+    "Triều": "Tide",
+    "Nước sâu nhất": "Deepest water",
+    "Đi vòng": "Detour",
+    "Trạng thái": "Status",
+    "Tin cậy": "Confidence",
+    "Đi được": "Passable",
+    "Không an toàn": "Not safe",
+    "Kế hoạch này tính cho điểm đi, điểm đến hoặc loại xe khác. Bấm Lên kế hoạch để cập nhật.": "This plan was made for a different start, destination or vehicle. Press Plan to update it.",
+    "Chưa lên được kế hoạch.": "Could not make a plan.",
+    "Dấu ~ là triều ước tính theo quy luật (chưa có bản tin cho giờ đó), chỉ để tham khảo.": "A ~ mark means the tide is estimated from the usual pattern (no bulletin for that hour); for reference only.",
+    "Các giờ cách hơn 24 giờ có độ tin cậy thấp vì dự báo mưa xa kém chính xác.": "Hours more than 24 hours ahead have low confidence because long-range rain forecasts are less accurate.",
+    "Mức mưa đã cộng thêm nước còn tích từ 3 giờ trước, nên có thể cao hơn số mm ghi trong ngoặc.": "The rain level includes water still standing from the previous 3 hours, so it can be higher than the mm shown in brackets.",
+    "Kế hoạch này chưa tính triều cường.": "This plan does not include high tide.",
+    "Không định vị được điểm đi hoặc điểm đến.": "Could not locate the start or destination.",
+    "Khung giờ đã chọn không có dự báo.": "There is no forecast for the selected time window.",
+    "Chưa có dự báo mưa.": "No rain forecast available yet.",
+    "Dự báo mưa theo khu vực": "Rain forecast for area",
+    "Bấm một dòng trong bảng để vẽ tuyến của giờ đó.": "Click a row in the table to draw that hour's route.",
+})
+
+EN_REAL.update({
+    # ---- Trang Dự báo thời tiết
+    "Thứ Hai": "Monday", "Thứ Ba": "Tuesday", "Thứ Tư": "Wednesday", "Thứ Năm": "Thursday",
+    "Thứ Sáu": "Friday", "Thứ Bảy": "Saturday", "Chủ Nhật": "Sunday",
+    "Hôm nay": "Today", "Ngày mai": "Tomorrow", "Bây giờ": "Now",
+    "Bắc": "North", "Đông Bắc": "Northeast", "Đông": "East", "Đông Nam": "Southeast",
+    "Nam": "South", "Tây Nam": "Southwest", "Tây": "West", "Tây Bắc": "Northwest",
+    "Từ hướng Bắc": "From the north", "Từ hướng Đông Bắc": "From the northeast", "Từ hướng Đông": "From the east",
+    "Từ hướng Đông Nam": "From the southeast", "Từ hướng Nam": "From the south", "Từ hướng Tây Nam": "From the southwest",
+    "Từ hướng Tây": "From the west", "Từ hướng Tây Bắc": "From the northwest",
+    "Trung bình": "Moderate", "Rất cao": "Very high", "Cực cao": "Extreme",
+    "mm/giờ": "mm/h", "mm mỗi giờ": "mm per hour",
+    "Cảm giác như": "Feels like", "Mưa hiện tại": "Current rain", "Cường độ trong giờ": "Intensity this hour",
+    "Độ ẩm": "Humidity", "Gió": "Wind", "Gió giật": "Gusts", "Mây che phủ": "Cloud cover",
+    "UV cao nhất hôm nay": "Peak UV today", "Mặt trời mọc": "Sunrise", "Mặt trời lặn": "Sunset",
+    "Nhiệt độ 48 giờ": "48-hour temperature", "Lượng mưa 48 giờ": "48-hour rainfall",
+    "Dự báo 24 giờ tới": "Next 24 hours", "24 giờ tới": "Next 24 hours", "7 ngày tới": "Next 7 days",
+    "Kéo ngang để xem thêm · % là khả năng mưa": "Scroll sideways for more · % is the chance of rain",
+    "Thấp nhất – cao nhất trong ngày": "Daily low – high",
+    "Cảm giác như 34° · Cao 33° · Thấp 26°": "Feels like 34° · High 33° · Low 26°",
+    "Hiện không mưa (0,0 mm/giờ). Đường thấp vẫn có thể ngập lúc triều cường.": "No rain right now (0,0 mm/h). Low-lying roads can still flood at high tide.",
+    "Cường độ mưa 3,0 mm/giờ tương ứng mức Mưa vừa trong mô hình tìm đường (ngưỡng 2,5 và 7,5 mm/giờ).": "A rain rate of 3,0 mm/h corresponds to the Moderate rain level in the routing model (thresholds 2,5 and 7,5 mm/h).",
+    "Nguồn này chưa có cường độ mưa hiện tại.": "This source has no current rain rate.",
+    "Số liệu lúc 08:00 ngày 25/11 (giờ Việt Nam)": "Data as of 08:00 on 25/11 (Vietnam time)",
+    "Dữ liệu thời tiết: Open-Meteo.com (CC BY 4.0). Biểu tượng: Meteocons (Bas Milius, MIT).": "Weather data: Open-Meteo.com (CC BY 4.0). Icons: Meteocons (Bas Milius, MIT).",
+    "Dữ liệu thời tiết: Open-Meteo.com (CC BY 4.0)": "Weather data: Open-Meteo.com (CC BY 4.0)",
+    "Dữ liệu thời tiết: MET Norway / yr.no (CC BY 4.0)": "Weather data: MET Norway / yr.no (CC BY 4.0)",
+    "Mô hình cập nhật mỗi giờ; số “hiện tại” theo bước 15 phút. Ứng dụng tải lại sau mỗi 10 phút.": "The model updates hourly; the “current” figures use 15-minute steps. The app reloads every 10 minutes.",
+    "Khu vực cũ, điểm giữa khu dân cư chính": "Former district; midpoint of the main residential area",
+    "Tự chọn mô hình phù hợp nhất": "Best-match model",
+    "Quận 7": "District 7", "Quận 8": "District 8", "Quận 7 (cũ)": "District 7 (old)", "Quận 8 (cũ)": "District 8 (old)", "Nhà Bè (cũ)": "Nhà Bè (old)",
+    "Toàn khu": "Whole area",
+    "Đã tự chuyển nguồn dự báo": "Forecast source switched automatically",
+    "Đang hiển thị số liệu cũ": "Showing older data",
+    "Số liệu cũ, không cập nhật được.": "Old data; could not be updated.",
+    "Thiếu dữ liệu hiện tại": "Current data is missing",
+    "Ứng dụng đang chạy ngoại tuyến nên không tải dự báo": "The app is offline, so the forecast was not loaded",
+    # mô tả thời tiết (mã WMO / MET Norway)
+    "Trời quang": "Clear sky", "Ít mây": "Mostly clear", "Mây rải rác": "Partly cloudy", "Nhiều mây, u ám": "Overcast",
+    "Sương mù": "Fog", "Sương mù đóng băng": "Freezing fog", "Mưa phùn nhẹ": "Light drizzle", "Mưa phùn": "Drizzle",
+    "Mưa phùn dày": "Heavy drizzle", "Mưa phùn băng nhẹ": "Light freezing drizzle", "Mưa phùn băng dày": "Heavy freezing drizzle",
+    "Mưa to": "Heavy rain", "Mưa băng nhẹ": "Light freezing rain", "Mưa băng to": "Heavy freezing rain",
+    "Tuyết nhẹ": "Light snow", "Tuyết": "Snow", "Tuyết dày": "Heavy snow", "Hạt tuyết": "Snow grains",
+    "Mưa rào nhẹ": "Light showers", "Mưa rào": "Showers", "Mưa rào rất to": "Very heavy showers", "Mưa rào to": "Heavy showers",
+    "Tuyết rào nhẹ": "Light snow showers", "Tuyết rào dày": "Heavy snow showers",
+    "Dông": "Thunderstorm", "Dông kèm mưa đá nhỏ": "Thunderstorm with light hail", "Dông mạnh": "Severe thunderstorm",
+    "Dông kèm mưa đá lớn": "Thunderstorm with heavy hail", "Dông kèm mưa": "Thunderstorm with rain", "Mưa tuyết": "Sleet",
+    "Không rõ": "Unknown",
+})
+
+EN_REAL.update({
+    "Tìm đường với mức khô ráo →": "Find a route at the dry level →",
+    "Tìm đường với mức mưa nhỏ →": "Find a route at the light rain level →",
+    "Tìm đường với mức mưa vừa →": "Find a route at the moderate rain level →",
+    "Tìm đường với mức mưa lớn →": "Find a route at the heavy rain level →",
+    "Tìm đường với mức không mưa →": "Find a route at the no-rain level →",
+})
+
+EN_REAL.update({
+    "Thời tiết hiện tại": "Current weather",
+    "Nguồn:": "Source:",
+    "Nguồn: Open-Meteo · mô hình Tự chọn mô hình phù hợp nhất · tải lúc 08:09:23": "Source: Open-Meteo · model Best-match model · loaded at 08:09:23",
+    "Điểm lấy số liệu 10.738, 106.722 · độ cao ô lưới 2 m. Mô hình cập nhật mỗi giờ; số “hiện tại” theo bước 15 phút. Ứng dụng tải lại sau mỗi 10 phút.": "Data point 10.738, 106.722 · grid cell elevation 2 m. The model updates hourly; the “current” figures use 15-minute steps. The app reloads every 10 minutes.",
+})
+
+# Dòng nguồn dự báo: "· mô hình <tên> · tải lúc HH:MM:SS" (đoạn nằm sau thẻ liên kết) cho từng mô hình
+_MODELS_EN = {
+    "Tự chọn mô hình phù hợp nhất": "Best-match model",
+    "ECMWF IFS (Trung tâm Dự báo Thời tiết Hạn vừa châu Âu)": "ECMWF IFS (European Centre for Medium-Range Weather Forecasts)",
+    "NOAA GFS (Cơ quan Khí quyển và Đại dương Hoa Kỳ)": "NOAA GFS (US National Oceanic and Atmospheric Administration)",
+    "DWD ICON (Cơ quan Khí tượng Đức)": "DWD ICON (German Weather Service)",
+    "JMA (Cơ quan Khí tượng Nhật Bản)": "JMA (Japan Meteorological Agency)",
+}
+for _vi_m, _en_m in _MODELS_EN.items():
+    EN_REAL[f"· mô hình {_vi_m} · tải lúc 08:09:59"] = f"· model {_en_m} · loaded at 08:09:59"
+    EN_REAL[_vi_m] = _en_m
 
 # Câu tìm đường tự sinh: "Tìm đường: Lotte Mart Quận 7 ➔ ĐH Tôn Đức Thắng (<xe>, <mưa>)" — 3 xe × 5 mức mưa
 _VEH = {"xe tay ga": "scooter", "xe số": "motorbike", "ô tô": "car"}

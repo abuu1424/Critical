@@ -55,6 +55,21 @@ def convert_hon_dau_to_egm2008(h_hon_dau: float, offset: float = HON_DAU_TO_EGM2
     return round(h_hon_dau + offset, 2)
 
 
+def synthetic_tide_height(moment: datetime) -> float:
+    """Mực triều Phú An mô phỏng (m, mốc Hòn Dấu) theo quy luật bán nhật triều không đều.
+
+    Đây là công thức sinh bảng mô phỏng (`generate_synthetic_phuan_tide_records`) tách ra để nơi khác
+    (VD: lập kế hoạch lộ trình) ước tính cho giờ chưa có trong bảng. Không phải dự báo của cơ quan khí tượng.
+    """
+    day_fraction = moment.day + moment.hour / 24.0
+    spring_tide_mod = 0.22 * math.cos(2.0 * math.pi * (day_fraction - 29.0) / 14.76)
+    hour = moment.hour
+    semi_diurnal_1 = 0.42 * math.cos(2.0 * math.pi * (hour - 17.5) / 12.42)
+    diurnal_asym = 0.16 * math.sin(2.0 * math.pi * (hour - 11.0) / 24.0)
+    base_h = 1.15 + spring_tide_mod + semi_diurnal_1 + diurnal_asym
+    return round(max(0.15, min(1.78, base_h)), 2)
+
+
 @dataclass
 class TideRecord:
     """Bieu dien mot diem do/du bao thuy trieu tai tram Phu An."""
@@ -138,15 +153,7 @@ class TideScheduleManager:
             current_dt = start_dt + timedelta(hours=h)
             dt_str = current_dt.strftime("%Y-%m-%d %H:%M:%S")
 
-            day_fraction = current_dt.day + current_dt.hour / 24.0
-            spring_tide_mod = 0.22 * math.cos(2.0 * math.pi * (day_fraction - 29.0) / 14.76)
-
-            hour = current_dt.hour
-            semi_diurnal_1 = 0.42 * math.cos(2.0 * math.pi * (hour - 17.5) / 12.42)
-            diurnal_asym = 0.16 * math.sin(2.0 * math.pi * (hour - 11.0) / 24.0)
-
-            base_h = 1.15 + spring_tide_mod + semi_diurnal_1 + diurnal_asym
-            h_hon_dau = round(max(0.15, min(1.78, base_h)), 2)
+            h_hon_dau = synthetic_tide_height(current_dt)
             z_egm2008 = convert_hon_dau_to_egm2008(h_hon_dau)
             warning_level = classify_warning_level(h_hon_dau)
 
