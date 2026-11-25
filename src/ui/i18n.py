@@ -548,7 +548,7 @@ def _wrap_text(fn: Callable, has_self: bool = False) -> Callable:
     return wrapper
 
 
-def _keep_choice_after_language_change(kwargs: Dict[str, Any], args: tuple, lang: str) -> None:
+def _keep_choice_after_language_change(kwargs: Dict[str, Any], args: tuple, lang: str, fn_name: str = "radio") -> None:
     """Nút chọn dạng radio nhớ lựa chọn theo chữ hiển thị; khi đổi ngôn ngữ chữ đổi nên trình duyệt bỏ chọn
     (thanh tab không còn tab nào sáng). Xóa trạng thái cũ và chọn lại đúng mục để radio vẽ lại theo ngôn ngữ mới."""
     key = kwargs.get("key")
@@ -561,7 +561,16 @@ def _keep_choice_after_language_change(kwargs: Dict[str, Any], args: tuple, lang
         marker = f"_i18n_lang_of_{key}"
         previous = ss.get(marker)
         ss[marker] = lang
-        if previous is None or previous == lang or key not in ss:
+        if previous is None or previous == lang:
+            return
+        if key not in ss:
+            # Ô chọn chưa được người dùng đụng tới thì Streamlit chưa lưu giá trị vào session_state: gán giá trị
+            # mặc định (mục đang được chọn theo `index`) để trình duyệt vẽ lại chữ theo ngôn ngữ mới.
+            options = kwargs.get("options", args[1] if len(args) > 1 else None)
+            index = kwargs.get("index", args[2] if len(args) > 2 else 0)
+            if fn_name in ("selectbox", "radio") and isinstance(options, (list, tuple)) and isinstance(index, int) and 0 <= index < len(options):
+                ss[key] = options[index]
+                kwargs.pop("index", None)
             return
         saved = ss[key]
         del ss[key]
@@ -572,13 +581,14 @@ def _keep_choice_after_language_change(kwargs: Dict[str, Any], args: tuple, lang
 
 
 def _wrap_label(fn: Callable, has_self: bool = False) -> Callable:
-    is_radio = getattr(fn, "__name__", "") == "radio"
+    # Mọi ô chọn (sổ xuống, radio, pills...) nhớ chữ đang hiển thị: đổi ngôn ngữ phải ép vẽ lại chữ của mục đã chọn.
+    is_radio = getattr(fn, "__name__", "") in _CHOICE_FUNCS
 
     @functools.wraps(fn)
     def wrapper(*all_args: Any, **kwargs: Any) -> Any:
         lang = current_lang()
-        if is_radio:
-            _keep_choice_after_language_change(kwargs, _split_self(all_args, has_self)[1], lang)
+        if is_radio and kwargs.get("key") not in _NO_TRANSLATE_KEYS:
+            _keep_choice_after_language_change(kwargs, _split_self(all_args, has_self)[1], lang, getattr(fn, "__name__", "radio"))
         if lang == DEFAULT_LANG or kwargs.get("key") in _NO_TRANSLATE_KEYS:
             return fn(*all_args, **kwargs)
         self_arg, args = _split_self(all_args, has_self)

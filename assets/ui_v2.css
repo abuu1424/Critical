@@ -505,17 +505,16 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     grid-template-columns: minmax(280px, 1.05fr) 1.4fr;
     gap: 20px;
     padding: 22px 24px;
-    border-radius: 8px;
+    border-radius: 20px;
     color: #FFFFFF;
-    /* nền màu đặc; mỗi kiểu thời tiết (.wx-scene-*) đổi tông bên dưới */
-    --wx-bg: #2B6497;
-    background: var(--wx-bg);
-    box-shadow: none;
+    /* nền loang xanh lá → xanh dương; mỗi kiểu thời tiết (.wx-scene-*) đổi tông bên dưới */
+    background: linear-gradient(135deg, #059669 0%, #0D9488 38%, #0284C7 72%, #2563EB 100%);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 10px 30px rgba(2, 132, 199, 0.22);
     margin: 4px 0 6px;
     position: relative;
     overflow: hidden;
     isolation: isolate;
-    text-shadow: 0 1px 2px rgba(27, 36, 48, 0.25);
+    text-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
 }
 
 .wx-now > .wx-now-main,
@@ -523,62 +522,66 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 
 /* ---- tông màu theo thời tiết (tham khảo app Thời tiết của iPhone) ---- */
 .wx-scene-clear {
-    --wx-bg: #2B6FA8;
-    background: var(--wx-bg);
+    background:
+        radial-gradient(120% 90% at 88% -10%, rgba(253, 224, 71, 0.55) 0%, rgba(253, 224, 71, 0) 45%),
+        linear-gradient(135deg, #10B981 0%, #0EA5A4 35%, #0EA5E9 70%, #2563EB 100%);
 }
 .wx-scene-partly {
-    --wx-bg: #3A6B95;
-    background: var(--wx-bg);
+    background:
+        radial-gradient(90% 70% at 85% -5%, rgba(253, 224, 71, 0.32) 0%, rgba(253, 224, 71, 0) 45%),
+        linear-gradient(135deg, #059669 0%, #0D9488 40%, #0284C7 75%, #1D4ED8 100%);
 }
 .wx-scene-cloudy {
-    --wx-bg: #566A7E;
-    background: var(--wx-bg);
+    background: linear-gradient(135deg, #3F7F72 0%, #3E7C8C 45%, #4A6FA0 80%, #475B8C 100%);
 }
 .wx-scene-rain {
-    --wx-bg: #34506D;
-    background: var(--wx-bg);
+    background: linear-gradient(160deg, #115E59 0%, #155E75 40%, #1E40AF 85%, #1E3A8A 100%);
 }
 .wx-scene-storm {
-    --wx-bg: #2B3648;
-    background: var(--wx-bg);
+    background: linear-gradient(160deg, #134E4A 0%, #1E3A5F 45%, #312E81 85%, #1E1B4B 100%);
 }
 .wx-scene-clear-night,
 .wx-scene-partly-night {
-    --wx-bg: #1E2D42;
-    background: var(--wx-bg);
+    background: linear-gradient(160deg, #064E3B 0%, #0B3B4A 40%, #0F2A5C 75%, #0B1B3F 100%);
 }
 
 /* ---- lớp hiệu ứng ---- */
-.wx-fx { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; border-radius: inherit; container-type: inline-size; }
+.wx-fx { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; border-radius: inherit; }
 
 .wx-fx-sun {
-    position: absolute; top: -36px; right: -28px; width: 132px; height: 132px; border-radius: 50%;
-    background: rgba(242, 201, 76, .9);
+    position: absolute; top: -70px; right: -50px; width: 260px; height: 260px; border-radius: 50%;
+    background: radial-gradient(circle, #FEF9C3 0%, #FDE047 24%, rgba(253, 224, 71, .45) 42%, rgba(253, 224, 71, 0) 70%);
     animation: wxSunPulse 6s ease-in-out infinite;
 }
-.wx-fx-sun-sm { width: 96px; height: 96px; top: -30px; right: 8%; opacity: .85; }
-.wx-fx-rays { display: none; }
-.wx-fx-sun, .wx-fx-moon { display: none; }
+.wx-fx-sun-sm { width: 190px; height: 190px; top: -60px; right: 6%; opacity: .85; }
+.wx-fx-rays {
+    position: absolute; inset: -60%; border-radius: 50%;
+    background: repeating-conic-gradient(from 0deg, rgba(255, 255, 255, .16) 0deg 5deg, rgba(255, 255, 255, 0) 5deg 18deg);
+    -webkit-mask: radial-gradient(circle, #000 18%, transparent 62%);
+            mask: radial-gradient(circle, #000 18%, transparent 62%);
+    animation: wxSpin 60s linear infinite;
+}
 
 .wx-fx-cloud {
     position: absolute; left: -220px; width: 180px; height: 56px; border-radius: 56px;
     background: rgba(255, 255, 255, .78);
-    will-change: transform;
+    filter: blur(1px);
+    transform: scale(var(--s, 1));
     animation-name: wxDrift; animation-timing-function: linear; animation-iteration-count: infinite;
-    opacity: .22;
+    opacity: .55;
 }
 .wx-fx-cloud::before, .wx-fx-cloud::after {
     content: ""; position: absolute; background: inherit; border-radius: 50%;
 }
 .wx-fx-cloud::before { width: 80px; height: 80px; left: 26px; top: -40px; }
 .wx-fx-cloud::after { width: 104px; height: 104px; left: 66px; top: -56px; }
-.wx-scene-cloudy .wx-fx-cloud { opacity: .2; }
-.wx-scene-rain .wx-fx-cloud, .wx-scene-storm .wx-fx-cloud { background: rgba(207, 202, 192, .55); opacity: .2; }
-.wx-scene-partly-night .wx-fx-cloud { opacity: .14; }
+.wx-scene-cloudy .wx-fx-cloud { opacity: .42; }
+.wx-scene-rain .wx-fx-cloud, .wx-scene-storm .wx-fx-cloud { background: rgba(203, 213, 225, .55); opacity: .5; }
+.wx-scene-partly-night .wx-fx-cloud { opacity: .25; }
 
 .wx-fx-drop {
     position: absolute; top: -28px; width: 2px; height: 24px; border-radius: 2px;
-    background: rgba(225, 236, 246, .7);
+    background: linear-gradient(to bottom, rgba(255, 255, 255, 0), rgba(224, 242, 254, .95));
     animation: wxRain linear infinite;
 }
 
@@ -589,8 +592,8 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 
 .wx-fx-moon {
     position: absolute; top: 18px; right: 7%; width: 64px; height: 64px; border-radius: 50%;
-    background: #EDE8D8;
-    box-shadow: none;
+    background: radial-gradient(circle at 35% 35%, #FEFCE8, #E2E8F0 70%);
+    box-shadow: 0 0 40px rgba(254, 252, 232, .45);
 }
 .wx-fx-star {
     position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #FFFFFF;
@@ -599,10 +602,7 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 
 @keyframes wxSpin { to { transform: rotate(360deg); } }
 @keyframes wxSunPulse { 0%, 100% { transform: scale(1); opacity: .95; } 50% { transform: scale(1.06); opacity: 1; } }
-@keyframes wxDrift {
-    from { transform: translate3d(0, 0, 0) scale(var(--s, 1)); }
-    to { transform: translate3d(calc(100cqw + 460px), 0, 0) scale(var(--s, 1)); }
-}
+@keyframes wxDrift { from { left: -240px; } to { left: 105%; } }
 @keyframes wxRain { from { transform: translate3d(0, 0, 0) rotate(12deg); } to { transform: translate3d(-60px, 420px, 0) rotate(12deg); } }
 @keyframes wxFlash { 0%, 88%, 100% { opacity: 0; } 89% { opacity: .9; } 90% { opacity: .1; } 91.5% { opacity: .7; } 93% { opacity: 0; } }
 @keyframes wxTwinkle { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
@@ -636,10 +636,11 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     gap: 8px;
     align-items: flex-start;
     padding: 12px;
-    border-radius: 8px;
-    /* nền đặc, tối hơn nền thẻ một chút: chữ rõ và mây/mưa không lộ qua ô */
-    background: color-mix(in srgb, var(--wx-bg, #2B6497) 84%, #000);
-    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 14px;
+    background: rgba(15, 23, 42, .16);   /* kính mờ nhẹ để chữ rõ trên nền loang */
+    border: 1px solid rgba(255, 255, 255, .22);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     min-width: 0;
 }
 
@@ -1075,8 +1076,7 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 }
 
 /* ---------- Kế hoạch lộ trình theo dự báo: thẻ đề xuất giờ đi ---------- */
-.plan-card { border: 1px solid var(--border, #E2DFD6); border-left-width: 4px; border-radius: 8px; padding: .65rem .85rem; margin: .25rem 0 .6rem; background: var(--surface, #fff); }
-.plan-card.plan-ok { border-left-color: var(--safe, #2A7F52); background: var(--safe-bg, #EDF5EF); }
-.plan-card.plan-bad { border-left-color: var(--danger, #C8382E); background: var(--danger-bg, #FBEFED); }
+.plan-card { border: 1px solid var(--border, #E2DFD6); border-radius: 8px; padding: .6rem .85rem; margin: .25rem 0 .6rem; background: var(--surface, #fff); }
+.plan-card.plan-bad .plan-head { color: var(--danger, #C8382E); }
 .plan-head { font-weight: 650; font-size: 1.02rem; color: var(--heading, #1B2430); }
 .plan-line { font-size: .9rem; color: var(--body-text, #3A4350); margin-top: .15rem; }
