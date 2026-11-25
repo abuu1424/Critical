@@ -225,10 +225,15 @@ def render_flood_data_explainer(
     summary = flood_data_summary(db_path)
     when = departure_datetime(departure_time)
     warning = tide_coverage_warning(summary.get("tide_end"), when)
-    with st.expander("Số liệu ngập này từ đâu?", icon=":material/info:", expanded=bool(warning)):
+    # Cảnh báo (nếu có) hiện thành một dòng ngắn bên ngoài; phần giải thích dài luôn thu gọn.
+    # Trước đây khung tự mở khi có cảnh báo, mà bảng triều hết hạn thì lúc nào cũng có cảnh báo, nên cột trái
+    # luôn dài thêm cả trang chữ dưới thẻ kết quả.
+    if warning:
+        st.caption(f"⚠️ {warning}")
+    with st.expander("Số liệu ngập này từ đâu?", icon=":material/info:", expanded=False):
         st.markdown(
             build_explainer_html(
-                summary, rain_key, tide_level, clearance_cm, short_water_cm, safe_water_cm, warning
+                summary, rain_key, tide_level, clearance_cm, short_water_cm, safe_water_cm, None
             ),
             unsafe_allow_html=True,
         )

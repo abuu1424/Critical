@@ -115,6 +115,8 @@ def map_view(monkeypatch: pytest.MonkeyPatch) -> AppTest:
     for name in ("_render_map_viewport", "_render_route_comparison_and_rain_caption", "_render_turn_by_turn_timeline"):
         monkeypatch.setattr(map_page, name, lambda *_args, **_kwargs: None)
     monkeypatch.setattr(map_page, "tide_now", lambda _db: None)
+    # AppTest không đọc được ô gợi ý (component streamlit-searchbox) nên kiểm tra nhánh ô nhập thường.
+    monkeypatch.setattr(map_page, "HAS_SEARCHBOX", False)
 
     def record_route_search(*, origin_text: str, dest_text: str, **_kwargs: object) -> None:
         st.session_state["last_trace"] = (origin_text, dest_text)

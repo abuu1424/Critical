@@ -85,7 +85,7 @@ def test_directory_count_is_computed_not_hardcoded(tmp_path):
     assert len(svc.directory_labels()) == svc.street_count() + len(svc._landmark_catalog)
     assert svc.street_count() > 300  # danh bạ liệt kê đủ, không cắt còn 300 mục
 
-    app_src = (root / "app.py").read_text(encoding="utf-8")
+    app_src = "\n".join((root / f).read_text(encoding="utf-8") for f in ("app.py", "src/ui/map_page.py"))
     assert "2.256" not in app_src
     assert "_street_catalog[:300]" not in app_src
 
@@ -121,11 +121,14 @@ def test_directory_pick_updates_input_boxes(monkeypatch):
 
 
 def test_route_inputs_no_longer_reset_by_popping_widget_keys():
+    import re
     from pathlib import Path
 
-    src = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+    root = Path(__file__).resolve().parents[1]
+    # tab Bản đồ nằm ở src/ui/map_page.py từ khi gộp hai bản (app.py chỉ gọi lại)
+    src = "\n".join((root / f).read_text(encoding="utf-8") for f in ("app.py", "src/ui/map_page.py"))
     assert 'pop("ui_origin_field"' not in src and 'pop("ui_dest_field"' not in src
-    assert src.index("_apply_route_field_sync()\n            with st.container(key=\"route_inputs\")") > 0
+    assert re.search(r'_apply_route_field_sync\(\)\s*\n\s*with st\.container\(key="route_inputs"\)', src)
 
 
 def test_header_has_flood_count_chip():

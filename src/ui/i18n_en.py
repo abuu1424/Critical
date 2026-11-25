@@ -151,6 +151,9 @@ EN: Dict[str, str] = {
     "Sửa điểm đi, điểm đến": "Edit start and destination",
     "Ẩn bảng tìm đường": "Hide route form",
     "Đóng kế hoạch": "Close plan",
+    "Tuyến đang xem": "Route shown",
+    "đi vòng": "detour",
+    "trùng tuyến ngắn nhất": "same as the shortest route",
     # ---- lời nhắc rủi ro + mô tả cho trình đọc màn hình
     "Lưu ý:": "Note:",
     "Kết quả chỉ là ước lượng rủi ro ngập từ địa hình, mưa và triều, không đảm bảo {0}% không ngập. Luôn quan sát thực tế trước khi di chuyển.": "Results are only an estimate of flood risk from terrain, rain and tide, and do not guarantee {0}% flood-free travel. Always check conditions on the road before you go.",

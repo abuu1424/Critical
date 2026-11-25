@@ -1,8 +1,13 @@
-"""Tab 1 (`PAGE_MAP`): Form tìm đường tránh ngập, bản đồ 2D/3D/ORS/DEM3D và timeline từng chặng."""
+"""Tab 1 (`PAGE_MAP`): Form tìm đường tránh ngập, bản đồ 2D/3D/ORS/DEM3D và timeline từng chặng.
+
+Đây là nơi DUY NHẤT vẽ tab Bản đồ; `app.py` chỉ gọi `render_page_map` (trước đây `app.py` có một bản riêng
+dài ~530 dòng và hai bản lệch nhau dần). Các hàm con được tách ra để kiểm thử có thể thay thế từng phần.
+"""
 
 import html
+import inspect
 import urllib.parse
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 import streamlit as st
 
@@ -13,19 +18,23 @@ from src.database.demo_scenarios import (
 )
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.schemas.pipeline_schemas import RainLevel, VehicleType
-from src.ui.address_autocomplete import get_autocomplete_service
+from src.ui.address_autocomplete import AddressSuggestion, get_autocomplete_service
+from src.ui.address_searchbox import HAS_SEARCHBOX, render_address_searchbox, reset_searchbox
 from src.ui.charts import build_ors_elevation_chart
+from src.ui.flood_data_explainer import render_flood_data_explainer
 from src.ui.liquid_glass_theme import render_route_results_cards
 from src.ui.maps import render_2d_route_map, render_3d_map, render_default_support_map
 from src.ui.route_depth import path_max_water_depth_cm
-from src.ui.trip_plan_panel import render_trip_plan_form, render_trip_plan_results
-from src.ui.session_actions import (
-    handle_user_chat_submit,
-    render_address_autocomplete_suggestions,
-    run_route_search_from_form,
+from src.ui.route_warnings import snap_gap_warnings
+from src.ui.session_actions import handle_user_chat_submit, run_route_search_from_form
+from src.ui.theme_mode import is_dark_mode, themed_plotly_chart
+from src.ui.trip_plan_panel import (
+    PLAN_SHOW_FORM_KEY,
+    close_trip_plan,
+    has_trip_plan,
+    render_trip_plan_form,
+    render_trip_plan_results,
 )
-from src.ui.theme_mode import themed_plotly_chart
-from src.ui.translate_service import tr, translate_bulk
 from src.ui.vn_time import now_vn, tide_now
 
 MAP_LAYERS = {
@@ -34,13 +43,57 @@ MAP_LAYERS = {
     "routes": ("Tuyến đường gợi ý", "Tuyến an toàn và tuyến ngắn nhất"),
 }
 
+# (nhãn nút, mức mưa, kịch bản)
 _DEMO_SCENARIOS = [
     ("☀️ Khô ráo", "none", SCENARIO_1_DRY_WEATHER),
     ("🌧️ Mưa lớn", "heavy", SCENARIO_2_HEAVY_RAIN),
     ("🌊 Mưa+Triều", "heavy", SCENARIO_3_HEAVY_RAIN_HIGH_TIDE),
 ]
 
+ROUTE_FIELD_STATE = {
+    "ui_origin_field": "origin_input",
+    "ui_dest_field": "dest_input",
+    "ui_veh_segmented": "vehicle_select",
+    "ui_rain_segmented": "rain_select",
+}
 
+
+# ----------------------------------------------------------------------------- đồng bộ ô nhập
+def _sync_route_field(widget_key: str, state: Optional[Any] = None) -> None:
+    """Hẹn cập nhật ô Điểm đi/Điểm đến ở lượt chạy sau (ô đã vẽ thì không gán trực tiếp được).
+
+    Trước đây code xóa khóa của ô rồi st.rerun(); nhưng trình duyệt gửi lại giá trị cũ của ô nên
+    ô vẫn trống/cũ dù đã bấm "Đặt Điểm đến" trong danh bạ. Giờ đặt cờ, rồi
+    `_apply_route_field_sync` ghi giá trị mới vào ô TRƯỚC khi ô được vẽ.
+    `state`: kho trạng thái cần ghi (mặc định `st.session_state`; `app.py` truyền kho của chính nó).
+    """
+    state = st.session_state if state is None else state
+    pending: set[str] = set(state.get("_route_field_sync", ()))
+    pending.add(widget_key)
+    state["_route_field_sync"] = sorted(pending)
+
+
+def _apply_route_field_sync(state: Optional[Any] = None) -> None:
+    """Gọi trước khi vẽ hai ô nhập: chép origin_input/dest_input vào ô đang được hẹn cập nhật."""
+    state = st.session_state if state is None else state
+    for widget_key in state.pop("_route_field_sync", []) or []:
+        state_key = ROUTE_FIELD_STATE.get(widget_key)
+        if state_key:
+            state[widget_key] = state.get(state_key, "")
+            reset_searchbox(widget_key)  # ô gợi ý (nếu dùng) cũng hiện giá trị mới
+    for widget_key, state_key in ROUTE_FIELD_STATE.items():
+        if widget_key not in state:
+            state[widget_key] = state.get(state_key, "")
+
+
+def _run_route_search(**kwargs: Any) -> None:
+    """Gọi hàm tìm đường, tự truyền st_module nếu hàm đó nhận (bản thay thế trong test thì không)."""
+    if "st_module" in inspect.signature(run_route_search_from_form).parameters:
+        kwargs.setdefault("st_module", st)
+    run_route_search_from_form(**kwargs)
+
+
+# ----------------------------------------------------------------------------- tiện ích nhỏ
 def infer_turn_step_icon(step_text: str, idx: int, total: int) -> str:
     """Chọn icon điều hướng trực quan cho từng bước trong Timeline lộ trình."""
     low = step_text.lower()
@@ -53,6 +106,40 @@ def infer_turn_step_icon(step_text: str, idx: int, total: int) -> str:
     if "rẽ phải" in low or "quẹo phải" in low:
         return "↱"
     return "↑"
+
+
+def render_address_autocomplete_suggestions(
+    current_val: str,
+    state_key: str,
+    widget_key: str,
+    prefix_id: str,
+) -> None:
+    """Gợi ý địa chỉ kiểu Google Maps ngay dưới ô nhập (VD: '15 trần xuân' -> '15 Đường Trần Xuân Soạn, Quận 7').
+
+    Khi có ô gợi ý (searchbox) thì gợi ý đã hiện ngay trong ô, không vẽ thêm.
+    """
+    if HAS_SEARCHBOX:
+        return
+    query_txt = (current_val or "").strip()
+    if len(query_txt) < 2:
+        return
+    suggestions: List[AddressSuggestion] = get_autocomplete_service().suggest(query_txt, limit=4)
+    if not suggestions or any(query_txt.lower() == s.display_text.lower() for s in suggestions):
+        return
+    st.markdown(
+        '<div class="ac-header-caption">✨ Gợi ý địa chỉ thông minh (nhấn để điền nhanh):</div>',
+        unsafe_allow_html=True,
+    )
+    for idx, sug in enumerate(suggestions[:3]):
+        if st.button(
+            f"{sug.category_icon} {sug.display_text}",
+            key=f"ac_btn_{prefix_id}_{idx}_{sug.display_text}",
+            help=f"{sug.primary_label} — {sug.secondary_label} (GPS: {sug.lat:.5f}, {sug.lon:.5f})",
+            width="stretch",
+        ):
+            st.session_state[state_key] = sug.display_text
+            _sync_route_field(widget_key)
+            st.rerun()
 
 
 def render_map_layer_picker(map_mode: str) -> tuple:
@@ -82,14 +169,22 @@ def render_map_ai_fab(
     *,
     handle_chat_submit_fn: Callable[..., None] = handle_user_chat_submit,
 ) -> None:
-    """Nút "Hỏi AI" nổi ở góc phải dưới bản đồ."""
+    """Nút "Hỏi AI" nổi ở góc phải dưới bản đồ.
+
+    Khung mở ra là một cột dọc hẹp (~344px, CSS `.fab-marker` trong assets/ui_v2.css) để không che bản đồ:
+    câu hỏi/câu trả lời gần nhất ở trên, ô soạn ở dưới, hai nút xếp dọc.
+    - "Hỏi ngay": trả lời ngay trong khung nhỏ (cùng bộ xử lý với tab Trợ lý AI, cùng lịch sử chat).
+    - "Mở trong Trợ lý AI": chuyển sang tab Trợ lý AI và gửi câu đang soạn ở đó.
+    """
     if st.session_state.pop("map_ai_clear", False):
         st.session_state["map_ai_draft"] = ""
+    force_offline = bool(st.session_state.get("force_offline_mode", False))
     with st.container(key="map_ai_fab"):
-        with st.popover(tr("Hỏi trợ lý"), icon=":material/chat_bubble:"):
+        with st.popover("Hỏi trợ lý", icon=":material/chat_bubble:"):
             st.markdown(
                 '<div class="fab-marker"></div>'
-                '<div class="popover-title">Hỏi trợ lý</div>',
+                '<div class="popover-title">Hỏi trợ lý FloodAware</div>'
+                '<div class="popover-sub">Hỏi đường tránh ngập, mưa hiện tại hoặc cách báo ngập.</div>',
                 unsafe_allow_html=True,
             )
             # Khung trả lời nằm trên ô soạn (như một cuộc chat); điền sau khi xử lý nút bấm bên dưới.
@@ -101,19 +196,10 @@ def render_map_ai_fab(
                 height=76,
                 label_visibility="collapsed",
             )
-            ask_now = st.button(
-                "Hỏi ngay",
-                key="btn_map_ai_ask",
-                type="primary",
-                width="stretch",
-                disabled=len(draft.strip()) < 2,
-            )
-            open_tab = st.button(
-                "Mở trong Trợ lý AI",
-                key="btn_map_ai_open",
-                width="stretch",
-                icon=":material/open_in_new:",
-            )
+            ask_now = st.button("Hỏi ngay", key="btn_map_ai_ask", type="primary", width="stretch",
+                                disabled=len(draft.strip()) < 2)
+            open_tab = st.button("Mở trong Trợ lý AI", key="btn_map_ai_open", width="stretch",
+                                 icon=":material/open_in_new:")
             if open_tab:
                 if len(draft.strip()) >= 2:
                     st.session_state["chat_pending_prompt"] = draft.strip()
@@ -123,11 +209,7 @@ def render_map_ai_fab(
             if ask_now:
                 before = st.session_state.get("last_trace")
                 st.session_state["chat_ui_surface"] = "map_fab"
-                handle_chat_submit_fn(
-                    user_text=draft,
-                    orchestrator=orchestrator,
-                    force_offline=False,
-                )
+                handle_chat_submit_fn(user_text=draft, orchestrator=orchestrator, force_offline=force_offline)
                 st.session_state["map_ai_clear"] = True
                 if st.session_state.get("last_trace") is not before:
                     st.rerun()  # có tuyến mới → vẽ lại bản đồ; câu trả lời vẫn nằm trong khung này
@@ -135,68 +217,76 @@ def render_map_ai_fab(
             messages = st.session_state.get("chat_messages", [])
             last_answer = next((m for m in reversed(messages) if m.role == "assistant"), None)
             last_question = next((m for m in reversed(messages) if m.role == "user"), None)
-            if last_answer is not None:
-                with answer_slot:
-                    if last_question is not None:
-                        st.markdown(
-                            f'<div class="fab-question">{html.escape(last_question.content)}</div>',
-                            unsafe_allow_html=True,
-                        )
-                    text = html.escape(last_answer.content).replace("\n", "<br>").replace("**", "")
+            if last_answer is None:
+                return
+            with answer_slot:
+                if last_question is not None:
                     st.markdown(
-                        '<div class="fab-answer" tabindex="0" role="region" aria-label="Câu trả lời gần nhất">'
-                        f'<div class="fab-answer-meta">Trả lời gần nhất · {last_answer.timestamp}</div>'
-                        f"{text}</div>",
+                        f'<div class="fab-question">{html.escape(last_question.content)}</div>',
                         unsafe_allow_html=True,
                     )
-                    fab_followups = (getattr(last_answer, "follow_up_prompts", None) or [])[:2]
-                    if fab_followups:
-                        st.caption("Gợi ý hỏi tiếp:")
-                        for f_idx, f_prompt in enumerate(fab_followups):
-                            if st.button(f"💡 {f_prompt}", key=f"btn_fab_followup_{f_idx}", width="stretch"):
-                                st.session_state["chat_ui_surface"] = "map_fab"
-                                handle_chat_submit_fn(
-                                    user_text=f_prompt,
-                                    orchestrator=orchestrator,
-                                    force_offline=False,
-                                )
-                                st.rerun()
+                text = html.escape(last_answer.content).replace("\n", "<br>").replace("**", "")
+                st.markdown(
+                    '<div class="fab-answer" tabindex="0" role="region" aria-label="Câu trả lời gần nhất">'
+                    f'<div class="fab-answer-meta">Trả lời gần nhất · {last_answer.timestamp}</div>'
+                    f"{text}</div>",
+                    unsafe_allow_html=True,
+                )
+                fab_followups = (getattr(last_answer, "follow_up_prompts", None) or [])[:2]
+                if fab_followups:
+                    st.caption("Gợi ý hỏi tiếp:")
+                    for f_idx, f_prompt in enumerate(fab_followups):
+                        if st.button(f"💡 {f_prompt}", key=f"btn_fab_followup_{f_idx}", width="stretch"):
+                            st.session_state["chat_ui_surface"] = "map_fab"
+                            handle_chat_submit_fn(
+                                user_text=f_prompt, orchestrator=orchestrator, force_offline=force_offline
+                            )
+                            st.rerun()
 
 
+# ----------------------------------------------------------------------------- cột trái: các khối của form
 def _render_route_inputs() -> None:
-    """Khối nhập Điểm xuất phát / Điểm đến kèm nút đổi chiều, xóa nhanh và Autocomplete."""
-    # Trước đây khung mở/đóng bằng hai st.markdown riêng nên Streamlit vẽ một thanh rỗng phía trên.
+    """Khối nhập Điểm xuất phát / Điểm đến kèm nút đổi chiều, xóa nhanh và gợi ý địa chỉ."""
+    # Khung có key (CSS .st-key-route_inputs vẽ đường nối dọc). Trước đây khung mở/đóng bằng hai st.markdown
+    # riêng nên Streamlit vẽ một thanh rỗng phía trên.
+    _apply_route_field_sync()
     with st.container(key="route_inputs"):
-        orig_col, orig_clr_col = st.columns([5.6, 1.0], vertical_alignment="bottom")
+        align = "top" if HAS_SEARCHBOX else "bottom"
+        if HAS_SEARCHBOX:
+            st.markdown('<div class="route-field-label">Điểm xuất phát</div>', unsafe_allow_html=True)
+        orig_col, orig_clr_col = st.columns([5.6, 1.0], vertical_alignment=align)
         with orig_col:
-            origin_val = st.text_input(
-                tr("Điểm xuất phát"),
-                value=st.session_state["origin_input"],
-                placeholder="Số nhà, tên đường hoặc địa điểm",
-                key="ui_origin_field",
-            )
+            if HAS_SEARCHBOX:
+                origin_val = render_address_searchbox(
+                    "Điểm xuất phát", "Số nhà, tên đường hoặc địa điểm", "ui_origin_field",
+                    st.session_state.get("origin_input", ""), "origin_input", dark=is_dark_mode(),
+                )
+            else:
+                origin_val = st.text_input(
+                    "Điểm xuất phát", placeholder="Số nhà, tên đường hoặc địa điểm", key="ui_origin_field",
+                )
             st.session_state["origin_input"] = origin_val
         with orig_clr_col:
             if st.button("✕", key="btn_clear_orig", help="Xóa điểm đi", width="stretch"):
                 st.session_state["origin_input"] = ""
-                st.session_state.pop("ui_origin_field", None)
+                _sync_route_field("ui_origin_field")
                 st.rerun()
 
         render_address_autocomplete_suggestions(
-            current_val=st.session_state["origin_input"],
-            state_key="origin_input",
-            widget_key="ui_origin_field",
-            prefix_id="orig",
+            st.session_state["origin_input"], "origin_input", "ui_origin_field", "orig"
         )
 
-        dest_col, swap_col, dest_clr_col = st.columns([4.5, 1.05, 1.05], vertical_alignment="bottom")
+        if HAS_SEARCHBOX:
+            st.markdown('<div class="route-field-label">Điểm đến</div>', unsafe_allow_html=True)
+        dest_col, swap_col, dest_clr_col = st.columns([4.5, 1.05, 1.05], vertical_alignment=align)
         with dest_col:
-            dest_val = st.text_input(
-                tr("Điểm đến"),
-                value=st.session_state["dest_input"],
-                placeholder="VD: ĐH Tôn Đức Thắng",
-                key="ui_dest_field",
-            )
+            if HAS_SEARCHBOX:
+                dest_val = render_address_searchbox(
+                    "Điểm đến", "VD: ĐH Tôn Đức Thắng", "ui_dest_field",
+                    st.session_state.get("dest_input", ""), "dest_input", dark=is_dark_mode(),
+                )
+            else:
+                dest_val = st.text_input("Điểm đến", placeholder="VD: ĐH Tôn Đức Thắng", key="ui_dest_field")
             st.session_state["dest_input"] = dest_val
         with swap_col:
             if st.button("⇅", key="btn_swap_route", help="Đổi chiều Điểm đi và Điểm đến", width="stretch"):
@@ -204,31 +294,37 @@ def _render_route_inputs() -> None:
                     st.session_state["dest_input"],
                     st.session_state["origin_input"],
                 )
-                st.session_state.pop("ui_origin_field", None)
-                st.session_state.pop("ui_dest_field", None)
+                _sync_route_field("ui_origin_field")
+                _sync_route_field("ui_dest_field")
                 st.rerun()
         with dest_clr_col:
             if st.button("✕", key="btn_clear_dest", help="Xóa điểm đến", width="stretch"):
                 st.session_state["dest_input"] = ""
-                st.session_state.pop("ui_dest_field", None)
+                _sync_route_field("ui_dest_field")
                 st.rerun()
 
-        render_address_autocomplete_suggestions(
-            current_val=st.session_state["dest_input"],
-            state_key="dest_input",
-            widget_key="ui_dest_field",
-            prefix_id="dest",
-        )
+        render_address_autocomplete_suggestions(st.session_state["dest_input"], "dest_input", "ui_dest_field", "dest")
 
 
 def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str], Optional[VehicleType]]:
-    """Expander Tuyến mẫu, kịch bản demo và danh bạ 2.256 đường."""
+    """Mục thu gọn "Tuyến mẫu & danh bạ": tuyến mẫu, kịch bản demo và danh bạ đường.
+
+    Trả về (cần tìm đường, mực triều kịch bản, giờ đi kịch bản, loại xe kịch bản).
+    Đặt điểm từ danh bạ mà điểm còn lại đã có thì tự tính lại tuyến ở lượt sau.
+    """
     preset_triggered = bool(st.session_state.pop("dir_route_refresh_pending", False))
     preset_tide_level: Optional[float] = None
     preset_dep_time: Optional[str] = None
-    override_vehicle_enum: Optional[VehicleType] = None
+    override_vehicle: Optional[VehicleType] = None
 
-    with st.expander(tr("Tuyến mẫu & danh bạ 2.256 đường"), icon=":material/bolt:", expanded=False):
+    ac_svc = get_autocomplete_service()
+    dir_just_used = bool(st.session_state.pop("ui_directory_just_used", False))
+    dir_notice = st.session_state.pop("ui_directory_notice", None)
+    if dir_notice:
+        st.toast(dir_notice, icon=":material/check_circle:")
+    with st.expander(
+        f"Tuyến mẫu & danh bạ {ac_svc.street_count_label()} đường", icon=":material/bolt:", expanded=dir_just_used,
+    ):
         p_col1, p_col2 = st.columns(2)
         with p_col1:
             if st.button("Lotte Q7 ➔ ĐH TĐT", width="stretch"):
@@ -241,8 +337,7 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
                 st.session_state["dest_input"] = "ĐH RMIT"
                 preset_triggered = True
 
-        sc_cols = st.columns(3)
-        for col, (label, rain_key, scenario) in zip(sc_cols, _DEMO_SCENARIOS):
+        for col, (label, rain_key, scenario) in zip(st.columns(3), _DEMO_SCENARIOS):
             with col:
                 if st.button(label, help=scenario.description, width="stretch"):
                     st.session_state["origin_input"] = scenario.origin
@@ -250,40 +345,58 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
                     st.session_state["rain_select"] = rain_key
                     st.session_state["rain_preset_pending"] = rain_key
                     st.session_state["vehicle_select"] = "scooter"
-                    override_vehicle_enum = scenario.vehicle_type
+                    _sync_route_field("ui_veh_segmented")
+                    _sync_route_field("ui_rain_segmented")
+                    override_vehicle = scenario.vehicle_type
                     preset_tide_level = scenario.tide_hon_dau_m
                     preset_dep_time = scenario.departure_time
                     preset_triggered = True
 
-        ac_svc = get_autocomplete_service()
-        all_catalog_labels = [
-            f"{name} ({sub})" for name, sub, _, _, _, _ in ac_svc._landmark_catalog
-        ] + [
-            f"{rd} — {dist}" for rd, dist, _, _, _, _ in ac_svc._street_catalog[:300]
-        ]
         picked_entry = st.selectbox(
             "Tra cứu danh bạ đường:",
-            options=all_catalog_labels,
+            options=ac_svc.directory_labels(),
             key="ui_directory_picker",
+            help="Gõ để lọc trong toàn bộ danh bạ rồi bấm Đặt Điểm đi / Điểm đến.",
         )
         clean_picked = picked_entry.split(" (")[0].split(" — ")[0].strip()
         d_col1, d_col2 = st.columns(2)
-        with d_col1:
-            if st.button("🟢 Đặt Điểm đi", width="stretch", key="btn_dir_set_orig"):
-                st.session_state["origin_input"] = clean_picked
-                st.session_state.pop("ui_origin_field", None)
-                if st.session_state.get("dest_input", "").strip():
-                    st.session_state["dir_route_refresh_pending"] = True
-                st.rerun()
-        with d_col2:
-            if st.button("🔴 Đặt Điểm đến", width="stretch", key="btn_dir_set_dest"):
-                st.session_state["dest_input"] = clean_picked
-                st.session_state.pop("ui_dest_field", None)
-                if st.session_state.get("origin_input", "").strip():
-                    st.session_state["dir_route_refresh_pending"] = True
-                st.rerun()
+        for col, (btn_label, btn_key, state_key, widget_key, other_key, notice) in zip(
+            (d_col1, d_col2),
+            (
+                ("🟢 Đặt Điểm đi", "btn_dir_set_orig", "origin_input", "ui_origin_field", "dest_input",
+                 "Đã đặt Điểm đi"),
+                ("🔴 Đặt Điểm đến", "btn_dir_set_dest", "dest_input", "ui_dest_field", "origin_input",
+                 "Đã đặt Điểm đến"),
+            ),
+        ):
+            with col:
+                if st.button(btn_label, width="stretch", key=btn_key):
+                    st.session_state[state_key] = clean_picked
+                    _sync_route_field(widget_key)
+                    st.session_state["ui_directory_just_used"] = True
+                    st.session_state["ui_directory_notice"] = f"{notice}: {clean_picked}"
+                    if st.session_state.get(other_key, "").strip():
+                        st.session_state["dir_route_refresh_pending"] = True  # đủ hai điểm: tính lại tuyến
+                    st.rerun()
 
-    return preset_triggered, preset_tide_level, preset_dep_time, override_vehicle_enum
+    return preset_triggered, preset_tide_level, preset_dep_time, override_vehicle
+
+
+def _rain_caption(rain_info: dict) -> None:
+    """Một dòng nguồn mưa: giờ:phút thay cho chuỗi ISO; tọa độ và đường dẫn nguồn để trong dấu (?)."""
+    if rain_info.get("source") != "Open-Meteo":
+        st.caption("🌧️ " + rain_info.get("label", "Mức mưa mặc định của mô hình"))
+        return
+
+    def _hhmm(stamp: object) -> str:
+        text = str(stamp or "")
+        return text[11:16] if len(text) >= 16 and text[10] in "T " else text
+
+    st.caption(
+        f"🌧️ {rain_info['label']}: {rain_info['mm_per_hour']:.1f} mm/giờ · "
+        f"hiệu lực {_hhmm(rain_info.get('valid_at'))} · lấy lúc {_hhmm(rain_info.get('fetched_at'))}",
+        help=f"Tọa độ {rain_info['latitude']:.3f}, {rain_info['longitude']:.3f} · {rain_info['source_url']}",
+    )
 
 
 def _render_route_comparison_and_rain_caption(
@@ -292,7 +405,7 @@ def _render_route_comparison_and_rain_caption(
     current_vehicle_enum: VehicleType,
     max_detour_val: int,
 ) -> None:
-    """Hiển thị thẻ so sánh tuyến ngắn nhất vs an toàn, nguồn mưa và chọn tuyến tô sáng."""
+    """Thẻ so sánh tuyến ngắn nhất vs an toàn, cảnh báo, giải thích số liệu, nguồn mưa và chọn tuyến tô sáng."""
     active_computation = trace.computation if trace else None
     short_water_cm = safe_water_cm = None
     if active_computation is not None and trace is not None:
@@ -313,22 +426,31 @@ def _render_route_comparison_and_rain_caption(
         short_water_cm=short_water_cm,
         safe_water_cm=safe_water_cm,
     )
+    if active_computation is not None and trace is not None:
+        for gap_msg in snap_gap_warnings(
+            active_computation,
+            getattr(trace.decision, "resolved_origin_coords", None),
+            getattr(trace.decision, "resolved_dest_coords", None),
+            origin_name=getattr(trace.intent, "origin", None) or "Điểm đi",
+            dest_name=getattr(trace.intent, "destination", None) or "Điểm đến",
+        ):
+            st.warning(gap_msg, icon=":material/wrong_location:")
+        intent_for_info = getattr(trace, "intent", None)
+        rain_for_info = getattr(intent_for_info, "rain_level", None)
+        render_flood_data_explainer(
+            rain_key=getattr(rain_for_info, "value", None) or "medium",
+            tide_level=getattr(intent_for_info, "tide_level", None),
+            clearance_cm=current_vehicle_enum.safe_clearance_m * 100.0,
+            short_water_cm=short_water_cm,
+            safe_water_cm=safe_water_cm,
+            departure_time=getattr(intent_for_info, "departure_time", None),
+        )
     if trace is not None and active_computation is None and getattr(trace, "final_response", None):
         msg_txt = getattr(trace.final_response, "natural_language_answer", "")
         if msg_txt:
             st.warning(f"ℹ️ {msg_txt}")
     if trace is not None and getattr(trace, "rain_context", None):
-        rain_info = trace.rain_context
-        if rain_info.get("source") == "Open-Meteo":
-            st.caption(
-                f"🌧️ {rain_info['label']}: {rain_info['mm_per_hour']:.1f} mm/giờ "
-                f"({rain_info['rain_level']}); hiệu lực {rain_info['valid_at']}; "
-                f"truy xuất {rain_info['fetched_at']}; "
-                f"tọa độ {rain_info['latitude']:.3f}, {rain_info['longitude']:.3f}. "
-                f"Nguồn: {rain_info['source_url']}"
-            )
-        else:
-            st.caption("🌧️ " + rain_info.get("label", "Mức mưa mặc định của mô hình"))
+        _rain_caption(trace.rain_context)
 
     if active_computation is not None:
         hl_options = ["both", "safe", "shortest"]
@@ -346,6 +468,7 @@ def _render_route_comparison_and_rain_caption(
         st.session_state["selected_route_highlight"] = hl_choice
 
 
+# ----------------------------------------------------------------------------- cột phải: bản đồ + chỉ đường
 def _render_map_viewport(
     orchestrator: FloodPipelineOrchestrator,
     trace: Any,
@@ -375,9 +498,8 @@ def _render_map_viewport(
         with ctrl_mid:
             show_water, show_buildings, show_routes = render_map_layer_picker(map_mode)
         with ctrl_right:
-            fs_label = "Thu gọn" if is_full else "Toàn màn hình"
             if st.button(
-                fs_label,
+                "Thu gọn" if is_full else "Toàn màn hình",
                 key="btn_toggle_map_fs",
                 width="stretch",
                 icon=":material/close_fullscreen:" if is_full else ":material/open_in_full:",
@@ -396,28 +518,16 @@ def _render_map_viewport(
 
             if map_mode == "3D":
                 render_3d_map(
-                    computation=c,
-                    orig_coords=orig_coords,
-                    dest_coords=dest_coords,
-                    origin_name=orig_name,
-                    dest_name=dest_name,
-                    show_water=show_water,
-                    show_buildings=show_buildings,
-                    show_routes=show_routes,
-                    selected_route=hl_mode,
-                    terrain_mode=False,
-                    map_height=target_map_h,
+                    computation=c, orig_coords=orig_coords, dest_coords=dest_coords,
+                    origin_name=orig_name, dest_name=dest_name,
+                    show_water=show_water, show_buildings=show_buildings, show_routes=show_routes,
+                    selected_route=hl_mode, terrain_mode=False, map_height=target_map_h,
                 )
             elif map_mode == "2D":
                 render_2d_route_map(
-                    computation=c,
-                    orig_coords=orig_coords,
-                    dest_coords=dest_coords,
-                    origin_name=orig_name,
-                    dest_name=dest_name,
-                    show_routes=show_routes,
-                    selected_route=hl_mode,
-                    map_height=target_map_h,
+                    computation=c, orig_coords=orig_coords, dest_coords=dest_coords,
+                    origin_name=orig_name, dest_name=dest_name,
+                    show_routes=show_routes, selected_route=hl_mode, map_height=target_map_h,
                 )
             elif map_mode == "ORS":
                 st.markdown(
@@ -432,13 +542,8 @@ def _render_map_viewport(
                 )
             else:
                 render_3d_map(
-                    computation=c,
-                    orig_coords=orig_coords,
-                    dest_coords=dest_coords,
-                    origin_name=orig_name,
-                    dest_name=dest_name,
-                    terrain_mode=True,
-                    map_height=target_map_h,
+                    computation=c, orig_coords=orig_coords, dest_coords=dest_coords,
+                    origin_name=orig_name, dest_name=dest_name, terrain_mode=True, map_height=target_map_h,
                 )
         else:
             render_default_support_map(map_height=target_map_h)
@@ -461,36 +566,61 @@ def _render_turn_by_turn_timeline(trace: Any) -> None:
             st.markdown(
                 f"""
                 <div class="saas-section-title" style="margin:0;">
-                    <span>{html.escape(tr("Chỉ đường từng chặng"))}</span>
+                    <span>Chỉ đường từng chặng</span>
                     <span class="chat-badge-pill">{sum(trace.final_response.execution_time_ms.values()):.1f} ms</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
         with head_r1:
-            st.link_button(tr("Mở trong Google Maps"), url=gmaps_url, icon=":material/open_in_new:", width="stretch")
+            st.link_button("Mở trong Google Maps", url=gmaps_url, icon=":material/open_in_new:", width="stretch")
         with head_r2:
-            if st.button(tr("Sao chép link"), key="btn_copy_gmaps_link", icon=":material/link:", width="stretch"):
+            if st.button("Sao chép link", key="btn_copy_gmaps_link", icon=":material/link:", width="stretch"):
                 st.toast(f"Đã tạo link lộ trình: {gmaps_url}", icon="🔗")
                 st.code(gmaps_url, language=None)
 
         steps = c.flood_aware_path.turn_by_turn_steps or [trace.final_response.natural_language_answer]
-        active_lang = st.session_state.get("ui_lang", "vi")
-        if active_lang != "vi" and steps:
-            steps = translate_bulk(list(steps), dest_lang=active_lang)
-        timeline_items = []
-        for idx, s_txt in enumerate(steps):
-            icon_str = infer_turn_step_icon(s_txt, idx, len(steps))
-            timeline_items.append(
-                f'<div class="turn-step-item">'
-                f'<span class="turn-step-icon">{icon_str}</span>'
-                f"<div>{html.escape(s_txt)}</div>"
-                f"</div>"
-            )
-        st.markdown(
-            f'<div class="turn-timeline">{"".join(timeline_items)}</div>',
-            unsafe_allow_html=True,
-        )
+        timeline_items = [
+            f'<div class="turn-step-item"><span class="turn-step-icon">{infer_turn_step_icon(s, i, len(steps))}</span>'
+            f"<div>{html.escape(s)}</div></div>"
+            for i, s in enumerate(steps)
+        ]
+        st.markdown(f'<div class="turn-timeline">{"".join(timeline_items)}</div>', unsafe_allow_html=True)
+
+
+# ----------------------------------------------------------------------------- bố cục trang
+def _layout_columns(is_full: bool) -> Tuple[Any, Any, Any]:
+    """Chọn bố cục: (khung form bên trái, cột bản đồ, khung kết quả kế hoạch hoặc None).
+
+    Đang có kế hoạch theo dự báo: thu gọn bảng tìm đường và đặt kết quả kế hoạch CẠNH bản đồ, để người dùng
+    so sánh các mốc giờ mà không phải cuộn lên xuống giữa bảng và bản đồ. Bảng tìm đường vẫn được vẽ (ẩn bằng
+    CSS) để giữ nguyên giá trị các ô; bấm "Sửa điểm đi, điểm đến" thì hiện lại.
+    """
+    if has_trip_plan() and not is_full:
+        col_left, col_main = st.columns([1.4, 2.0], gap="medium")
+        show_form = bool(st.session_state.get(PLAN_SHOW_FORM_KEY, False))
+        with col_left:
+            bar_edit, bar_close = st.columns(2, gap="small")
+            with bar_edit:
+                if st.button(
+                    "Ẩn bảng tìm đường" if show_form else "Sửa điểm đi, điểm đến",
+                    icon=":material/expand_less:" if show_form else ":material/edit_location_alt:",
+                    width="stretch", key="btn_plan_toggle_form",
+                ):
+                    st.session_state[PLAN_SHOW_FORM_KEY] = not show_form
+                    st.rerun()
+            with bar_close:
+                if st.button("Đóng kế hoạch", icon=":material/close:", width="stretch", key="btn_plan_close"):
+                    close_trip_plan()
+                    st.session_state[PLAN_SHOW_FORM_KEY] = False
+                    st.rerun()
+            form_box = st.container(key="plan_form_box")
+            plan_box = st.container(key="plan_results_box")
+        if not show_form:
+            st.markdown("<style>.st-key-plan_form_box{display:none !important;}</style>", unsafe_allow_html=True)
+        return form_box, col_main, plan_box
+    col_sidebar, col_main = st.columns([0.85, 2.85] if is_full else [1.0, 2.35], gap="medium")
+    return col_sidebar, col_main, None
 
 
 def render_page_map(
@@ -503,43 +633,31 @@ def render_page_map(
     handle_chat_submit_fn: Callable[..., None] = handle_user_chat_submit,
 ) -> None:
     """Render Tab 1: Cột trái tìm đường + bản đồ 2D/3D/ORS/DEM3D + timeline chặng."""
-    del current_rain_enum  # Cập nhật theo lựa chọn widget bên dưới.
+    del current_rain_enum  # mức mưa lấy theo ô "Thời tiết" bên dưới
     trace = st.session_state.get("last_trace")
     is_full = st.session_state.get("map_fullscreen", False)
-
-    col_sidebar, col_main = st.columns([0.85, 2.85] if is_full else [1.0, 2.35], gap="medium")
+    col_sidebar, col_main, plan_slot = _layout_columns(is_full)
 
     with col_sidebar:
         with st.container(border=True):
             st.markdown(
-                f"""
-                <div class="saas-section-title">
-                    <span>{html.escape(tr("Tìm đường tránh ngập"))}</span>
-                </div>
-                """,
-                unsafe_allow_html=True,
+                '<div class="saas-section-title"><span>Tìm đường tránh ngập</span></div>', unsafe_allow_html=True
             )
             _render_route_inputs()
 
+            # Phương tiện + Thời tiết dạng danh sách sổ xuống
             veh_keys = list(vehicle_options.keys())
             rain_keys = list(rain_options.keys())
             with st.container(key="route_selects"):
                 sel_veh_col, sel_rain_col = st.columns(2, gap="small")
                 with sel_veh_col:
                     selected_veh_key = st.selectbox(
-                        tr("Phương tiện"),
-                        options=veh_keys,
-                        index=veh_keys.index(st.session_state["vehicle_select"]),
-                        format_func=lambda k: tr(vehicle_options[k][0]),
-                        key="ui_veh_segmented",
-                        help="Số trong ngoặc là mực nước tối đa xe đi qua an toàn.",
+                        "Phương tiện", options=veh_keys, format_func=lambda k: vehicle_options[k][0],
+                        key="ui_veh_segmented", help="Số trong ngoặc là mực nước tối đa xe đi qua an toàn.",
                     )
                 with sel_rain_col:
                     selected_rain_key = st.selectbox(
-                        tr("Thời tiết"),
-                        options=rain_keys,
-                        index=rain_keys.index(st.session_state["rain_select"]),
-                        format_func=lambda k: tr(rain_options[k][0]),
+                        "Thời tiết", options=rain_keys, format_func=lambda k: rain_options[k][0],
                         key="ui_rain_segmented",
                         help="“Tự động” lấy mưa hiện tại từ Open-Meteo. Xem chi tiết ở trang Dự báo thời tiết.",
                     )
@@ -548,7 +666,7 @@ def render_page_map(
             st.session_state["rain_select"] = selected_rain_key
 
             max_detour_val = st.slider(
-                tr("Chấp nhận đi vòng tối đa (%)"),
+                "Chấp nhận đi vòng tối đa (%)",
                 min_value=10,
                 max_value=100,
                 value=int(st.session_state.get("max_detour_pct", 50)),
@@ -558,25 +676,28 @@ def render_page_map(
             )
             st.session_state["max_detour_pct"] = max_detour_val
 
+            # Nút chính "Tìm đường an toàn"
             is_invalid_input = not (st.session_state["origin_input"].strip() and st.session_state["dest_input"].strip())
             cta_status_slot = st.empty()
             search_clicked = cta_status_slot.button(
-                tr("Tìm đường an toàn"),
+                "Tìm đường an toàn",
                 icon=":material/alt_route:",
                 type="primary",
                 width="stretch",
                 disabled=is_invalid_input,
                 key="btn_main_route_cta",
             )
+            if is_invalid_input:
+                st.caption("Nhập đủ Điểm xuất phát và Điểm đến để bật nút tìm đường.")
 
-            preset_triggered, preset_tide_level, preset_dep_time, override_veh = _render_presets_and_directory()
-            if override_veh is not None:
-                current_vehicle_enum = override_veh
+            preset_triggered, preset_tide_level, preset_dep_time, override_vehicle = _render_presets_and_directory()
+            if override_vehicle is not None:
+                current_vehicle_enum = override_vehicle
 
             if search_clicked or preset_triggered:
                 if preset_triggered:
-                    st.session_state.pop("ui_origin_field", None)
-                    st.session_state.pop("ui_dest_field", None)
+                    _sync_route_field("ui_origin_field")
+                    _sync_route_field("ui_dest_field")
                 cta_status_slot.markdown(
                     """
                     <div class="btn-primary" style="width:100%; min-height:40px; opacity:0.92;">
@@ -588,31 +709,37 @@ def render_page_map(
                 )
                 if preset_tide_level is None and not preset_dep_time:
                     # Tìm đường thường (không phải kịch bản mẫu): tính mực triều lúc này (giờ Việt Nam).
+                    # Trước đây truyền None nên pipeline bỏ qua triều, kể cả lúc triều cường.
                     tide_row = tide_now(orchestrator.db_manager)
                     if tide_row is not None:
                         preset_tide_level = float(tide_row["muc_nuoc_hon_dau"])
                         preset_dep_time = now_vn().strftime("%Y-%m-%d %H:%M")
-                run_route_search_from_form(
+                _run_route_search(
                     orchestrator=orchestrator,
                     origin_text=st.session_state["origin_input"],
                     dest_text=st.session_state["dest_input"],
                     rain_level=rain_options[st.session_state["rain_select"]][1],
                     vehicle_type=current_vehicle_enum,
-                    force_offline=False,
+                    force_offline=st.session_state.get("force_offline_mode", False),
                     tide_level=preset_tide_level,
                     departure_time=preset_dep_time,
                 )
                 st.rerun()
 
+            # Lên kế hoạch theo dự báo mưa/triều (khối thu gọn; kết quả hiện cạnh hoặc phía trên bản đồ)
             render_trip_plan_form(
                 orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"]
             )
 
             _render_route_comparison_and_rain_caption(orchestrator, trace, current_vehicle_enum, max_detour_val)
 
+    plan_args = (orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"])
+    if plan_slot is not None:
+        with plan_slot:
+            render_trip_plan_results(*plan_args)
+
     with col_main:
-        render_trip_plan_results(
-            orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"]
-        )
+        if plan_slot is None:
+            render_trip_plan_results(*plan_args)
         _render_map_viewport(orchestrator, trace, current_vehicle_enum, is_full, handle_chat_submit_fn)
         _render_turn_by_turn_timeline(trace)

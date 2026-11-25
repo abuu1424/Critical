@@ -34,7 +34,9 @@ def test_reset_searchbox_clears_state(monkeypatch):
 
 
 def test_app_falls_back_to_text_input_and_syncs_searchbox():
-    src = inspect.getsource(_app_module)
+    from src.ui import map_page  # tab Bản đồ (ô Điểm đi/đến) nằm ở map_page.py từ khi gộp với app.py
+
+    src = inspect.getsource(_app_module) + inspect.getsource(map_page)
     assert "if HAS_SEARCHBOX:" in src and 'key="ui_origin_field"' in src and 'key="ui_dest_field"' in src
     assert "reset_searchbox(widget_key)" in src
 

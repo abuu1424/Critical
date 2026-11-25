@@ -1178,3 +1178,14 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 .plan-card.plan-bad .plan-head { color: var(--danger, #C8382E); }
 .plan-head { font-weight: 650; font-size: 1.02rem; color: var(--heading, #1B2430); }
 .plan-line { font-size: .9rem; color: var(--body-text, #3A4350); margin-top: .15rem; }
+/* dòng tóm tắt tuyến đang vẽ trên bản đồ (dưới bảng mốc giờ) */
+.plan-current {
+    font-size: .88rem;
+    font-weight: 600;
+    color: var(--heading, #1B2430);
+    padding: 6px 10px;
+    border-left: 3px solid var(--v2-primary, #1F5F99);
+    background: var(--surface, #fff);
+    border-radius: 6px;
+    margin: 4px 0 2px;
+}
