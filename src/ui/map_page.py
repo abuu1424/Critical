@@ -426,6 +426,7 @@ def _render_map_viewport(
                 )
                 themed_plotly_chart(
                     build_ors_elevation_chart(c, vehicle_type=current_vehicle_enum),
+                    alt="Biểu đồ mặt cắt: cao độ mặt đường và độ sâu ngập ước tính dọc tuyến đã chọn.",
                     width="stretch",
                     config={"displayModeBar": False},
                 )

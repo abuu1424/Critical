@@ -137,6 +137,16 @@ EN: Dict[str, str] = {
     "Nhập đủ Điểm xuất phát và Điểm đến để bật nút tìm đường.": "Enter both a starting point and a destination to enable route search.",
     "Hệ số mưa (γ)": "Rain factor (γ)",
     "Bạn có thể hỏi, ví dụ:": "You can ask, for example:",
+    # ---- lời nhắc rủi ro + mô tả cho trình đọc màn hình
+    "Lưu ý:": "Note:",
+    "Kết quả chỉ là ước lượng rủi ro ngập từ địa hình, mưa và triều, không đảm bảo {0}% không ngập. Luôn quan sát thực tế trước khi di chuyển.": "Results are only an estimate of flood risk from terrain, rain and tide, and do not guarantee {0}% flood-free travel. Always check conditions on the road before you go.",
+    "Biểu đồ mặt cắt: cao độ mặt đường và độ sâu ngập ước tính dọc tuyến đã chọn.": "Profile chart: road elevation and estimated flood depth along the chosen route.",
+    "Biểu đồ đường: mực nước thủy triều trạm Phú An, mô phỏng quá khứ và dự báo, so với ba mức báo động.": "Line chart: Phú An station tide level, simulated past and forecast, against the three alert levels.",
+    "Mô hình địa hình {0}D dọc tuyến đường đã chọn.": "{0}D terrain model along the chosen route.",
+    "Biểu đồ đường: nhiệt độ theo giờ trong {0} giờ tới.": "Line chart: hourly temperature over the next {0} hours.",
+    "Biểu đồ cột: lượng mưa theo giờ trong {0} giờ tới.": "Bar chart: hourly rainfall over the next {0} hours.",
+    "Bản đồ tương tác: tuyến đường, điểm ngập và độ sâu ngập ước tính khu vực Quận {0}, Quận {1}, Nhà Bè.": "Interactive map: routes, flood spots and estimated flood depth for District {0}, District {1} and Nha Be.",
+    "Bản đồ đô thị {0}D: tuyến ngắn nhất và tuyến tránh ngập, màu theo độ sâu ngập ước tính.": "{0}D city map: shortest route and flood-avoiding route, coloured by estimated flood depth.",
     "Số đoạn đường có ghi nhận ngập trong dữ liệu": "Number of road segments with recorded flooding in the data",
 
     # ---- bản đồ / mặt cắt

@@ -19,10 +19,14 @@ _HIDDEN_CSS = (
 )
 
 
-def embed_html(html_text: str, height: int, scrolling: bool = False) -> None:
-    """Nhúng một trang HTML trong khung iframe cao `height` px."""
+def embed_html(html_text: str, height: int, scrolling: bool = False, alt: str = "") -> None:
+    """Nhúng một trang HTML trong khung iframe cao `height` px.
+
+    `alt` là mô tả ngắn cho trình đọc màn hình (Streamlit gắn vào khung); bỏ trống thì không truyền.
+    """
     if hasattr(st, "iframe"):
-        st.iframe(html_text, height=max(1, int(height)))
+        extra = {"alt": alt} if alt else {}
+        st.iframe(html_text, height=max(1, int(height)), **extra)
     elif _components is not None:
         _components.html(html_text, height=int(height), scrolling=scrolling)
 

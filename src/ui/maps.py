@@ -21,7 +21,7 @@ except ImportError:
 from src.schemas.pipeline_schemas import ComputationResult
 from src.ui.charts import _build_3d_terrain_surface_figure
 from src.ui.embed import embed_html
-from src.ui.theme_mode import themed_plotly_chart
+from src.ui.theme_mode import screen_reader_text, themed_plotly_chart
 
 
 def _render_folium_component(m: folium.Map, height: int = 580, map_key: str = "folium_map") -> None:
@@ -45,7 +45,11 @@ def _render_folium_component(m: folium.Map, height: int = 580, map_key: str = "f
             ".folium-map { border-radius: 10px !important; overflow: hidden !important; filter: saturate(0.92) contrast(0.98); }"
             "</style>"
         )
-        embed_html(clean_iframe_css + raw_html, height)
+        embed_html(
+            clean_iframe_css + raw_html,
+            height,
+            alt="Bản đồ tương tác: tuyến đường, điểm ngập và độ sâu ngập ước tính khu vực Quận 7, Quận 8, Nhà Bè.",
+        )
     elif st_folium is not None:
         st_folium(m, use_container_width=True, height=height, returned_objects=[], key=map_key)
     else:
@@ -315,6 +319,7 @@ def render_3d_map(
     if terrain_mode:
         themed_plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
+            alt="Mô hình địa hình 3D dọc tuyến đường đã chọn.",
             width="stretch",
             config={"displayModeBar": False},
         )
@@ -326,6 +331,7 @@ def render_3d_map(
     except ImportError:
         themed_plotly_chart(
             _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
+            alt="Mô hình địa hình 3D dọc tuyến đường đã chọn.",
             width="stretch",
             config={"displayModeBar": False},
         )
@@ -520,5 +526,6 @@ def render_3d_map(
         map_style="https://basemaps.cartocdn.com/gl/dark-matter-nolabels-gl-style/style.json",
         tooltip={"text": "{name}\n{label}"},
     )
+    screen_reader_text("Bản đồ đô thị 3D: tuyến ngắn nhất và tuyến tránh ngập, màu theo độ sâu ngập ước tính.")
     st.pydeck_chart(deck, width="stretch", height=map_height)
     render_flood_depth_scale_bar()

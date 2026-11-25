@@ -728,6 +728,7 @@ def _render_page_map(
                     st.markdown('<div class="chart-card-title">⛰️ Mặt cắt Địa hình & Độ sâu Ngập dọc Tuyến (Mốc Hòn Dấu)</div>', unsafe_allow_html=True)
                     themed_plotly_chart(
                         build_ors_elevation_chart(c, vehicle_type=current_vehicle_enum),
+                        alt="Biểu đồ mặt cắt: cao độ mặt đường và độ sâu ngập ước tính dọc tuyến đã chọn.",
                         width="stretch",
                         config={"displayModeBar": False},
                     )
@@ -1127,6 +1128,14 @@ def main() -> None:
     elif selected_page == "PAGE_WEATHER":
         render_weather_page()
     st.markdown("</div>", unsafe_allow_html=True)
+    # Lời nhắc rủi ro cố định ở mọi tab (Agent.md: không bao giờ khẳng định "đảm bảo 100% không ngập")
+    st.markdown(
+        '<div class="fa-disclaimer" role="note">'
+        "<b>Lưu ý:</b> Kết quả chỉ là ước lượng rủi ro ngập từ địa hình, mưa và triều, "
+        "không đảm bảo 100% không ngập. Luôn quan sát thực tế trước khi di chuyển."
+        "</div>",
+        unsafe_allow_html=True,
+    )
     _finish_i18n_run(st)
 
 

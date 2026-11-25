@@ -430,12 +430,14 @@ def _render_body(area, provider: str, model: str) -> None:
         with g1:
             with st.container(border=True, key="wx_chart_temp"):
                 _section_title("Nhiệt độ 48 giờ", "°C")
-                themed_plotly_chart(build_temperature_chart(hours), width="stretch",
+                themed_plotly_chart(build_temperature_chart(hours),
+                                alt="Biểu đồ đường: nhiệt độ theo giờ trong 48 giờ tới.", width="stretch",
                                 config={"displayModeBar": False}, key="wx_temp_chart")
         with g2:
             with st.container(border=True, key="wx_chart_rain"):
                 _section_title("Lượng mưa 48 giờ", "mm mỗi giờ")
-                themed_plotly_chart(build_precipitation_chart(hours), width="stretch",
+                themed_plotly_chart(build_precipitation_chart(hours),
+                                alt="Biểu đồ cột: lượng mưa theo giờ trong 48 giờ tới.", width="stretch",
                                 config={"displayModeBar": False}, key="wx_rain_chart")
 
     if f.daily:
