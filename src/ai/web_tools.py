@@ -14,6 +14,7 @@ import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -64,16 +65,39 @@ _TRUSTED_PRESS_DOMAINS = (
     "vietnamplus.vn",
     "vov.vn",
     "vovgiaothong.vn",
+    "plo.vn",
+    "baotintuc.vn",
     "thoatnuocdothi.com.vn",
     "hochiminhcity.gov.vn",
     "kttvnb.org.vn",
+    "nchmf.gov.vn",
 )
+_PUBLISHER_BY_DOMAIN = {
+    "vnexpress.net": "VnExpress",
+    "tuoitre.vn": "Báo Tuổi Trẻ",
+    "thanhnien.vn": "Báo Thanh Niên",
+    "dantri.com.vn": "Báo Dân trí",
+    "laodong.vn": "Báo Lao Động",
+    "nld.com.vn": "Báo Người Lao Động",
+    "sggp.org.vn": "Báo Sài Gòn Giải Phóng",
+    "vietnamplus.vn": "VietnamPlus",
+    "vov.vn": "VOV",
+    "vovgiaothong.vn": "VOV Giao Thông",
+    "plo.vn": "Báo Pháp Luật TP.HCM",
+    "baotintuc.vn": "Báo Tin Tức",
+    "thoatnuocdothi.com.vn": "Thoát nước Đô thị TP.HCM",
+    "hochiminhcity.gov.vn": "Cổng TTĐT TP.HCM",
+    "kttvnb.org.vn": "Đài KTTV Nam Bộ",
+    "nchmf.gov.vn": "Trung tâm KTTV Quốc gia",
+}
 _TRUSTED_PUBLISHER_HINTS = (
     "vnexpress", "tuổi trẻ", "tuoi tre", "thanh niên", "thanh nien",
     "dân trí", "dan tri", "lao động", "lao dong", "người lao động",
-    "sài gòn giải phóng", "vietnamplus", "vov", "thoát nước", "đài khí tượng",
+    "sài gòn giải phóng", "vietnamplus", "vov", "pháp luật", "thoát nước", "đài khí tượng",
 )
-_LIVE_NEWS_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+_ORIG_REQUESTS_POST = requests.post
+_ORIG_REQUESTS_GET = requests.get
+_LIVE_NEWS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 _LIVE_NEWS_TTL_S = 1200.0
 _PLACE_DISPLAY_ALIASES: Dict[str, str] = {
     "rmit": "ĐH RMIT",
@@ -920,18 +944,26 @@ class WebMasterToolkit:
 
         return actions
 
-    def tool_live_web_search(
-        self,
-        raw_query: str,
-        *,
-        place_name: Optional[str] = None,
-        limit: int = 3,
-        force_fallback: bool = False,
-    ) -> Dict[str, Any]:
-        """Tool 9: Tự tìm kiếm bài báo ngập lụt TP.HCM mới nhất qua Google News RSS (lọc nguồn uy tín)."""
-        if force_fallback or os.getenv("LIVE_WEB_SEARCH_ENABLED", "1") == "0":
-            return {"status": "offline_skipped", "query": raw_query, "articles": []}
+    @staticmethod
+    def _publisher_from_url(url: str) -> str:
+        low = (url or "").lower()
+        for dom, label in _PUBLISHER_BY_DOMAIN.items():
+            if dom in low:
+                return label
+        return "Báo chí chính thống"
 
+    @staticmethod
+    def _is_trusted_source(link_url: str, publisher: str = "", source_url_attr: str = "") -> bool:
+        low_link = (link_url or "").lower()
+        low_src = (source_url_attr or "").lower()
+        pub_norm = normalize_for_security(publisher or "")
+        return any(d in low_src or d in low_link for d in _TRUSTED_PRESS_DOMAINS) or any(
+            hint in pub_norm for hint in _TRUSTED_PUBLISHER_HINTS
+        )
+
+    @staticmethod
+    def _build_live_search_query(raw_query: str, place_name: Optional[str] = None) -> Tuple[str, str]:
+        """Xây dựng truy vấn tìm kiếm thông minh giữ nguyên chủ đề/từ khóa người dùng."""
         norm_q = normalize_for_security(raw_query)
         focus = place_name or ""
         if not focus:
@@ -939,24 +971,367 @@ class WebMasterToolkit:
                 "Huỳnh Tấn Phát", "Trần Xuân Soạn", "Nguyễn Hữu Thọ", "Nguyễn Thị Thập",
                 "Nguyễn Văn Linh", "Lê Văn Lương", "Nguyễn Bình", "Đào Trí", "Phú Thuận",
                 "Bến Phú Định", "Phạm Thế Hiển", "Quốc lộ 50", "Bến Bình Đông", "Dương Bá Trạc",
+                "Cầu Kênh Tẻ", "Cầu Phú Mỹ", "Hầm chui Nguyễn Văn Linh", "Phà Bình Khánh",
                 "Quận 7", "Quận 8", "Nhà Bè",
             ):
                 if normalize_for_security(candidate) in norm_q:
                     focus = candidate
                     break
         if not focus:
-            focus = "Quận 7 Quận 8 Nhà Bè"
+            focus = "Quận 7 Nhà Bè TP HCM"
 
-        search_phrase = f"{focus} ngập TP HCM".strip()
-        cache_key = normalize_for_security(search_phrase)
-        now_ts = time.time()
-        cached = _LIVE_NEWS_CACHE.get(cache_key)
-        if cached and (now_ts - cached[0]) < _LIVE_NEWS_TTL_S:
-            return {"status": "cached_live", "query": search_phrase, "articles": cached[1][:limit]}
+        cleaned = re.sub(
+            r"\b(?:cho mình xem|cho tôi xem|cho xem|tìm giúp mình|tìm giúp|tìm trên mạng|"
+            r"tìm kiếm thông tin mới nhất về|tìm kiếm thông tin|tìm kiếm trên internet|tìm kiếm|"
+            r"tra cứu trên mạng|tra cứu internet|tra cứu|trên mạng|trên internet|internet|google|"
+            r"tin mới nhất về|tin mới nhất|tin mới|thông tin mới nhất về|thông tin mới nhất|thông tin|"
+            r"dữ liệu và hình ảnh lịch sử|dữ liệu và lịch sử|dữ liệu lịch sử|hình ảnh lịch sử|"
+            r"lịch sử|quá khứ|bài báo|báo chí|tin tức|dẫn chứng|hình ảnh thực tế|ảnh thực tế|hình ảnh|"
+            r"như thế nào|thế nào|ra sao|có gì mới không|có tin gì mới|giúp mình|về|vậy|nhé|ạ)\b",
+            " ",
+            raw_query or "",
+            flags=re.IGNORECASE,
+        )
+        cleaned = re.sub(r"[?!;:\"'()]+", " ", cleaned)
+        cleaned = re.sub(r"(?<!\d)[.,]|[.,](?!\d)", " ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        norm_cleaned = normalize_for_security(cleaned)
 
+        if len(norm_cleaned.split()) < 2:
+            return f"{focus} ngập TP HCM".strip(), focus
+
+        parts = [cleaned]
+        if place_name and normalize_for_security(place_name) not in norm_cleaned:
+            parts.append(place_name)
+        if not any(
+            k in norm_cleaned
+            for k in ("ngap", "trieu", "cong", "mua", "ket xe", "un tac", "du an", "ham chui", "sat lo", "pha", "cau")
+        ):
+            parts.append("ngập")
+        if not any(k in norm_cleaned for k in ("tp hcm", "tphcm", "ho chi minh", "sai gon", "quan 7", "quan 8", "nha be")):
+            parts.append("TP HCM")
+        return " ".join(parts).strip(), focus
+
+    @classmethod
+    def _build_article_record(
+        cls,
+        *,
+        idx: int,
+        focus: str,
+        title: str,
+        url: str,
+        publisher: str,
+        published_date: str,
+        summary: str,
+        engine: str,
+        image_url: str = "",
+        excerpt: str = "",
+    ) -> Dict[str, Any]:
+        clean_img = image_url.strip() if image_url and image_url.strip().startswith(("https://", "http://")) else ""
+        if clean_img and detect_prompt_injection(clean_img):
+            clean_img = ""
+        return {
+            "article_id": f"LIVE_{idx:03d}",
+            "road_name": focus,
+            "district": "TP.HCM (Nam Sài Gòn)",
+            "evidence_type": "live_press",
+            "article_title": title.strip(),
+            "publisher": publisher or cls._publisher_from_url(url),
+            "published_date": published_date or "Mới cập nhật",
+            "article_url": url.strip(),
+            "article_summary": summary.strip()[:320] or f"Tin cập nhật mới nhất về {focus}.",
+            "article_excerpt": excerpt.strip()[:480] if excerpt else "",
+            "live_image_url": clean_img,
+            "real_image_file": "",
+            "photo_credit": f"{publisher or cls._publisher_from_url(url)} (ảnh trực tuyến)" if clean_img else "",
+            "search_engine": engine,
+        }
+
+    def _search_tavily(self, query: str, focus: str, limit: int) -> List[Dict[str, Any]]:
+        api_key = os.getenv("TAVILY_API_KEY", "").strip()
+        if not api_key:
+            return []
+        try:
+            resp = requests.post(
+                "https://api.tavily.com/search",
+                json={
+                    "api_key": api_key,
+                    "query": query,
+                    "search_depth": "basic",
+                    "max_results": max(limit * 2, 6),
+                    "include_images": True,
+                },
+                timeout=4.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except Exception:
+            return []
+        rows: List[Dict[str, Any]] = []
+        images = [u for u in (data.get("images") or []) if isinstance(u, str) and u.startswith("https://")]
+        for item in data.get("results") or []:
+            title = html.unescape(str(item.get("title") or "").strip())
+            url = str(item.get("url") or "").strip()
+            content = html.unescape(str(item.get("content") or "").strip())
+            if not title or not url.startswith(("https://", "http://")):
+                continue
+            if detect_prompt_injection(title) or detect_prompt_injection(content):
+                continue
+            pub = self._publisher_from_url(url)
+            if not self._is_trusted_source(url, pub):
+                continue
+            img_u = images[len(rows)] if len(rows) < len(images) else ""
+            rows.append(
+                self._build_article_record(
+                    idx=len(rows) + 1,
+                    focus=focus,
+                    title=title,
+                    url=url,
+                    publisher=pub,
+                    published_date=str(item.get("published_date") or "Mới cập nhật")[:16],
+                    summary=content,
+                    excerpt=content,
+                    image_url=img_u,
+                    engine="tavily",
+                )
+            )
+            if len(rows) >= max(limit, 5):
+                break
+        return rows
+
+    def _search_serper(self, query: str, focus: str, limit: int) -> List[Dict[str, Any]]:
+        api_key = os.getenv("SERPER_API_KEY", "").strip()
+        if not api_key:
+            return []
+        try:
+            resp = requests.post(
+                "https://google.serper.dev/search",
+                headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
+                json={"q": query, "gl": "vn", "hl": "vi", "num": max(limit * 2, 8)},
+                timeout=4.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except Exception:
+            return []
+        rows: List[Dict[str, Any]] = []
+        for item in data.get("organic") or []:
+            title = html.unescape(str(item.get("title") or "").strip())
+            url = str(item.get("link") or "").strip()
+            snippet = html.unescape(str(item.get("snippet") or "").strip())
+            if not title or not url.startswith(("https://", "http://")):
+                continue
+            if detect_prompt_injection(title) or detect_prompt_injection(snippet):
+                continue
+            pub = self._publisher_from_url(url)
+            if not self._is_trusted_source(url, pub):
+                continue
+            rows.append(
+                self._build_article_record(
+                    idx=len(rows) + 1,
+                    focus=focus,
+                    title=title,
+                    url=url,
+                    publisher=pub,
+                    published_date=str(item.get("date") or "Mới cập nhật")[:16],
+                    summary=snippet,
+                    engine="serper",
+                )
+            )
+            if len(rows) >= max(limit, 5):
+                break
+        return rows
+
+    def _search_google_cse(self, query: str, focus: str, limit: int) -> List[Dict[str, Any]]:
+        api_key = os.getenv("GOOGLE_CSE_API_KEY", "").strip()
+        cx = os.getenv("GOOGLE_CSE_CX", "").strip()
+        if not (api_key and cx):
+            return []
+        try:
+            resp = requests.get(
+                "https://www.googleapis.com/customsearch/v1",
+                params={"key": api_key, "cx": cx, "q": query, "gl": "vn", "lr": "lang_vi", "num": min(10, max(limit * 2, 5))},
+                timeout=4.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except Exception:
+            return []
+        rows: List[Dict[str, Any]] = []
+        for item in data.get("items") or []:
+            title = html.unescape(str(item.get("title") or "").strip())
+            url = str(item.get("link") or "").strip()
+            snippet = html.unescape(str(item.get("snippet") or "").strip())
+            if not title or not url.startswith(("https://", "http://")):
+                continue
+            if detect_prompt_injection(title) or detect_prompt_injection(snippet):
+                continue
+            pub = self._publisher_from_url(url)
+            if not self._is_trusted_source(url, pub):
+                continue
+            pagemap = item.get("pagemap") or {}
+            imgs = pagemap.get("cse_image") or pagemap.get("metatags") or []
+            img_u = ""
+            if imgs and isinstance(imgs[0], dict):
+                img_u = str(imgs[0].get("src") or imgs[0].get("og:image") or "")
+            rows.append(
+                self._build_article_record(
+                    idx=len(rows) + 1,
+                    focus=focus,
+                    title=title,
+                    url=url,
+                    publisher=pub,
+                    published_date="Mới cập nhật",
+                    summary=snippet,
+                    image_url=img_u,
+                    engine="google_cse",
+                )
+            )
+            if len(rows) >= max(limit, 5):
+                break
+        return rows
+
+    @staticmethod
+    def _parse_duckduckgo_lite_html(body: str) -> List[Tuple[str, str, str]]:
+        """Trích (title, href, snippet) từ HTML DuckDuckGo Lite bằng stdlib HTMLParser."""
+        class _DDGLiteParser(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.items: List[List[str]] = []
+                self._in_link = False
+                self._link_href = ""
+                self._link_parts: List[str] = []
+                self._in_snippet = False
+                self._snippet_parts: List[str] = []
+
+            def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+                attr_map = {k.lower(): (v or "") for k, v in attrs}
+                classes = attr_map.get("class", "").split()
+                if tag == "a" and "result-link" in classes:
+                    self._in_link = True
+                    self._link_href = attr_map.get("href", "").strip()
+                    self._link_parts = []
+                elif tag == "td" and "result-snippet" in classes:
+                    self._in_snippet = True
+                    self._snippet_parts = []
+
+            def handle_endtag(self, tag: str) -> None:
+                if tag == "a" and self._in_link:
+                    title = " ".join("".join(self._link_parts).split())
+                    self.items.append([title, self._link_href, ""])
+                    self._in_link = False
+                elif tag == "td" and self._in_snippet:
+                    snippet = " ".join("".join(self._snippet_parts).split())
+                    if self.items and not self.items[-1][2]:
+                        self.items[-1][2] = snippet
+                    self._in_snippet = False
+
+            def handle_data(self, data: str) -> None:
+                if self._in_link:
+                    self._link_parts.append(data)
+                elif self._in_snippet:
+                    self._snippet_parts.append(data)
+
+        parser = _DDGLiteParser()
+        parser.feed(body)
+        return [(t, u, s) for t, u, s in parser.items]
+
+    @staticmethod
+    def _parse_article_meta_and_paragraphs(body: str) -> Tuple[Dict[str, str], List[str]]:
+        """Trích thẻ meta (og:image, published_time, description) và các đoạn <p> bằng stdlib HTMLParser."""
+        class _ArticleParser(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.meta: Dict[str, str] = {}
+                self.paragraphs: List[str] = []
+                self._in_p = False
+                self._skip_depth = 0
+                self._p_parts: List[str] = []
+
+            def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+                t = tag.lower()
+                if t in ("script", "style", "noscript"):
+                    self._skip_depth += 1
+                    return
+                if t == "meta":
+                    attr_map = {k.lower(): (v or "") for k, v in attrs}
+                    key = (attr_map.get("property") or attr_map.get("name") or "").strip().lower()
+                    val = attr_map.get("content", "").strip()
+                    if key and val and key not in self.meta:
+                        self.meta[key] = val
+                elif t == "p" and self._skip_depth == 0:
+                    self._in_p = True
+                    self._p_parts = []
+
+            def handle_endtag(self, tag: str) -> None:
+                t = tag.lower()
+                if t in ("script", "style", "noscript") and self._skip_depth > 0:
+                    self._skip_depth -= 1
+                elif t == "p" and self._in_p:
+                    txt = " ".join("".join(self._p_parts).split())
+                    if txt:
+                        self.paragraphs.append(txt)
+                    self._in_p = False
+
+            def handle_data(self, data: str) -> None:
+                if self._in_p and self._skip_depth == 0:
+                    self._p_parts.append(data)
+
+        parser = _ArticleParser()
+        parser.feed(body)
+        return parser.meta, parser.paragraphs
+
+    def _search_duckduckgo_lite(self, query: str, focus: str, limit: int) -> List[Dict[str, Any]]:
+        if requests.post is _ORIG_REQUESTS_POST and os.environ.get("PYTHON_DOTENV_DISABLED") == "1":
+            return []
+        try:
+            resp = requests.post(
+                "https://lite.duckduckgo.com/lite/",
+                data={"q": query, "kl": "vn-vi"},
+                headers={"User-Agent": "Mozilla/5.0 (compatible; FloodAwareAgent/2.0)"},
+                timeout=3.5,
+            )
+            resp.raise_for_status()
+            parsed_items = self._parse_duckduckgo_lite_html(resp.text or "")
+        except Exception:
+            return []
+
+        raw_rows: List[Dict[str, Any]] = []
+        for title_raw, href, snippet_txt in parsed_items:
+            if "duckduckgo.com/l/?" in href:
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+                if qs.get("uddg"):
+                    href = qs["uddg"][0]
+            if not title_raw or not href.startswith(("https://", "http://")):
+                continue
+            if detect_prompt_injection(title_raw) or detect_prompt_injection(snippet_txt):
+                continue
+            pub = self._publisher_from_url(href)
+            if not self._is_trusted_source(href, pub):
+                continue
+            is_tag_or_index = any(seg in href.lower() for seg in ("/tag/", "/chu-de/", "/tim-kiem"))
+            raw_rows.append(
+                {
+                    "is_index": is_tag_or_index,
+                    "record": self._build_article_record(
+                        idx=len(raw_rows) + 1,
+                        focus=focus,
+                        title=title_raw,
+                        url=href,
+                        publisher=pub,
+                        published_date="Mới cập nhật",
+                        summary=snippet_txt,
+                        engine="duckduckgo_lite",
+                    ),
+                }
+            )
+        raw_rows.sort(key=lambda item: item["is_index"])
+        return [item["record"] for item in raw_rows[: max(limit, 5)]]
+
+    def _search_google_news_rss(self, query: str, focus: str, limit: int) -> List[Dict[str, Any]]:
         rss_url = (
             "https://news.google.com/rss/search?"
-            + urllib.parse.urlencode({"q": search_phrase, "hl": "vi", "gl": "VN", "ceid": "VN:vi"})
+            + urllib.parse.urlencode({"q": query, "hl": "vi", "gl": "VN", "ceid": "VN:vi"})
         )
         try:
             resp = requests.get(
@@ -967,10 +1342,9 @@ class WebMasterToolkit:
             resp.raise_for_status()
             root = ET.fromstring(resp.text)
         except Exception:
-            return {"status": "network_unavailable", "query": search_phrase, "articles": []}
+            return []
 
         live_articles: List[Dict[str, Any]] = []
-        seen_titles: set[str] = set()
         for item in root.findall(".//item"):
             title_raw = html.unescape((item.findtext("title") or "").strip())
             link_raw = (item.findtext("link") or "").strip()
@@ -984,38 +1358,175 @@ class WebMasterToolkit:
                 continue
             if detect_prompt_injection(title_raw) or detect_prompt_injection(desc_raw):
                 continue
+            if not self._is_trusted_source(link_raw, publisher, source_url_attr):
+                continue
 
-            pub_norm = normalize_for_security(publisher)
-            trusted = any(d in source_url_attr or d in link_raw.lower() for d in _TRUSTED_PRESS_DOMAINS) or any(
-                hint in pub_norm for hint in _TRUSTED_PUBLISHER_HINTS
+            clean_title = (
+                title_raw.rsplit(" - ", 1)[0].strip()
+                if publisher and title_raw.endswith(f" - {publisher}")
+                else title_raw
             )
-            if not trusted:
-                continue
-
-            clean_title = title_raw.rsplit(" - ", 1)[0].strip() if publisher and title_raw.endswith(f" - {publisher}") else title_raw
-            title_key = normalize_for_security(clean_title)
-            if not title_key or title_key in seen_titles:
-                continue
-            seen_titles.add(title_key)
-
             iso_date = pub_date_raw[:16] if pub_date_raw else "Mới cập nhật"
             live_articles.append(
-                {
-                    "article_id": f"LIVE_{len(live_articles) + 1:03d}",
-                    "road_name": focus,
-                    "district": "TP.HCM (Nam Sài Gòn)",
-                    "evidence_type": "live_press",
-                    "article_title": clean_title,
-                    "publisher": publisher or "Báo chí chính thống",
-                    "published_date": iso_date,
-                    "article_url": link_raw,
-                    "article_summary": desc_raw[:240] if desc_raw else f"Tin cập nhật về tình trạng ngập tại {focus}.",
-                    "real_image_file": "",
-                    "photo_credit": "",
-                }
+                self._build_article_record(
+                    idx=len(live_articles) + 1,
+                    focus=focus,
+                    title=clean_title,
+                    url=link_raw,
+                    publisher=publisher or self._publisher_from_url(source_url_attr or link_raw),
+                    published_date=iso_date,
+                    summary=desc_raw[:240] if desc_raw else f"Tin cập nhật về tình trạng ngập tại {focus}.",
+                    engine="google_news_rss",
+                )
             )
             if len(live_articles) >= max(limit, 5):
                 break
+        return live_articles
 
-        _LIVE_NEWS_CACHE[cache_key] = (now_ts, live_articles)
-        return {"status": "live_ok", "query": search_phrase, "articles": live_articles[:limit]}
+    @classmethod
+    def _enrich_live_article(cls, article: Dict[str, Any]) -> Dict[str, Any]:
+        """Đọc nhanh HTML bài báo chính thống để trích ảnh `og:image`, ngày đăng và đoạn mở đầu."""
+        url = str(article.get("article_url") or "").strip()
+        if not url.startswith(("https://", "http://")) or "news.google.com/" in url.lower():
+            return article
+        if article.get("live_image_url") and article.get("article_excerpt"):
+            return article
+        if requests.get is _ORIG_REQUESTS_GET and os.environ.get("PYTHON_DOTENV_DISABLED") == "1":
+            return article
+        try:
+            resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (compatible; FloodAwareAgent/2.0)"}, timeout=2.2)
+            resp.raise_for_status()
+            body = resp.text or ""
+            low_body = body.lower()
+            if "<html" not in low_body and "<meta" not in low_body:
+                return article
+            meta_map, raw_paras = cls._parse_article_meta_and_paragraphs(body)
+        except Exception:
+            return article
+
+        updated = dict(article)
+        if not updated.get("live_image_url"):
+            img_u = meta_map.get("og:image", "").strip()
+            if img_u.startswith("https://") and not detect_prompt_injection(img_u):
+                updated["live_image_url"] = img_u
+                updated["photo_credit"] = f"{updated.get('publisher', 'Báo chí')} (ảnh bài viết trực tuyến)"
+
+        pub_raw = (meta_map.get("article:published_time") or meta_map.get("pubdate") or "").strip()
+        if len(pub_raw) >= 10:
+            updated["published_date"] = pub_raw[:10]
+
+        if not updated.get("article_excerpt"):
+            paras: List[str] = []
+            for txt in raw_paras:
+                if len(txt) < 45 or detect_prompt_injection(txt):
+                    continue
+                if any(noise in txt.lower() for noise in ("đăng nhập", "bản quyền", "tòa soạn", "quảng cáo", "theo dõi chúng tôi")):
+                    continue
+                paras.append(txt)
+                if len(paras) >= 2:
+                    break
+            desc_txt = (meta_map.get("og:description") or meta_map.get("description") or "").strip()
+            excerpt = " ".join(paras) if paras else desc_txt
+            if excerpt and not detect_prompt_injection(excerpt):
+                updated["article_excerpt"] = excerpt[:480]
+                if len(excerpt) > len(str(updated.get("article_summary") or "")):
+                    updated["article_summary"] = excerpt[:300]
+        return updated
+
+    def tool_live_web_search(
+        self,
+        raw_query: str,
+        *,
+        place_name: Optional[str] = None,
+        limit: int = 3,
+        force_fallback: bool = False,
+    ) -> Dict[str, Any]:
+        """Tool 9: Tìm kiếm Internet đa tầng (Tavily/Serper/CSE -> DuckDuckGo Lite -> Google News RSS) + đọc bài & ảnh."""
+        if force_fallback or os.getenv("LIVE_WEB_SEARCH_ENABLED", "1") == "0":
+            return {"status": "offline_skipped", "query": raw_query, "articles": [], "media_items": []}
+
+        search_phrase, focus = self._build_live_search_query(raw_query, place_name=place_name)
+        cache_key = normalize_for_security(search_phrase)
+        now_ts = time.time()
+        cached = _LIVE_NEWS_CACHE.get(cache_key)
+        if cached and (now_ts - cached[0]) < _LIVE_NEWS_TTL_S:
+            payload = dict(cached[1])
+            payload["status"] = "cached_live"
+            payload["articles"] = list(payload.get("articles") or [])[:limit]
+            return payload
+
+        collected: List[Dict[str, Any]] = []
+        engines_used: List[str] = []
+        seen_titles: set[str] = set()
+        seen_urls: set[str] = set()
+
+        def _absorb(rows: List[Dict[str, Any]], engine_name: str) -> None:
+            if rows and engine_name not in engines_used:
+                engines_used.append(engine_name)
+            for row in rows:
+                t_key = normalize_for_security(row.get("article_title", ""))
+                u_key = str(row.get("article_url") or "").strip().lower()
+                if not t_key or t_key in seen_titles or (u_key and u_key in seen_urls):
+                    continue
+                seen_titles.add(t_key)
+                if u_key:
+                    seen_urls.add(u_key)
+                row["article_id"] = f"LIVE_{len(collected) + 1:03d}"
+                collected.append(row)
+
+        for engine_name, fn in (
+            ("tavily", self._search_tavily),
+            ("serper", self._search_serper),
+            ("google_cse", self._search_google_cse),
+            ("duckduckgo_lite", self._search_duckduckgo_lite),
+        ):
+            _absorb(fn(search_phrase, focus, limit), engine_name)
+            if len(collected) >= limit:
+                break
+
+        if len(collected) < limit:
+            _absorb(self._search_google_news_rss(search_phrase, focus, limit), "google_news_rss")
+
+        if not collected:
+            return {
+                "status": "network_unavailable",
+                "query": search_phrase,
+                "search_engine": ",".join(engines_used) or "none",
+                "articles": [],
+                "media_items": [],
+            }
+
+        enriched: List[Dict[str, Any]] = []
+        for idx, art in enumerate(collected):
+            enriched.append(self._enrich_live_article(art) if idx < 2 else art)
+
+        live_media: List[Dict[str, Any]] = []
+        for art in enriched:
+            if art.get("live_image_url"):
+                live_media.append(
+                    {
+                        "title": art["article_title"],
+                        "caption": art.get("article_summary") or art["article_title"],
+                        "photo_credit": art.get("photo_credit") or f"{art['publisher']} (ảnh trực tuyến)",
+                        "source": f"{art['publisher']} ({art['published_date']})",
+                        "recorded_period": art["published_date"],
+                        "image_url": art["live_image_url"],
+                        "media_kind": "real_photo",
+                        "is_live_photo": True,
+                    }
+                )
+                if len(live_media) >= 2:
+                    break
+
+        result_payload = {
+            "status": "live_ok",
+            "query": search_phrase,
+            "search_engine": ",".join(engines_used),
+            "articles": enriched,
+            "media_items": live_media,
+        }
+        _LIVE_NEWS_CACHE[cache_key] = (now_ts, result_payload)
+        return {
+            **result_payload,
+            "articles": enriched[:limit],
+        }
