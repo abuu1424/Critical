@@ -614,12 +614,25 @@ def render_chat_history(
                 real_cards: List[str] = []
                 diagram_cards: List[str] = []
                 for item in media_items:
-                    data_uri = str(item.get("data_uri", ""))
-                    if not data_uri.startswith("data:image/"):
+                    data_uri = str(item.get("data_uri") or "").strip()
+                    image_url = str(item.get("image_url") or "").strip()
+                    img_src = (
+                        data_uri
+                        if data_uri.startswith("data:image/")
+                        else image_url
+                        if image_url.startswith(("https://", "http://"))
+                        else ""
+                    )
+                    if not img_src:
                         continue
                     is_real_photo = item.get("media_kind") == "real_photo"
+                    is_live_photo = bool(item.get("is_live_photo"))
                     kind_badge = (
-                        '<span style="display:inline-block; background:#C8382E; color:#FFF; '
+                        '<span style="display:inline-block; background:#1F6FEB; color:#FFF; '
+                        'font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:999px; margin-bottom:4px;">'
+                        '🌐 Ảnh báo chí trực tuyến mới nhất</span>'
+                        if is_live_photo
+                        else '<span style="display:inline-block; background:#C8382E; color:#FFF; '
                         'font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:999px; margin-bottom:4px;">'
                         '📸 Ảnh thực tế hiện trường / báo chí</span>'
                         if is_real_photo
@@ -634,7 +647,7 @@ def render_chat_history(
                     card_markup = (
                         '<div style="margin-top:8px; border:1px solid rgba(108,166,219,0.35); '
                         'border-radius:10px; overflow:hidden; background:#1B2430;">'
-                        f'<img src="{html.escape(data_uri, quote=True)}" alt="{title_lbl}" '
+                        f'<img src="{html.escape(img_src, quote=True)}" alt="{title_lbl}" '
                         'style="width:100%; height:auto; max-height:360px; object-fit:cover; display:block;" />'
                         f'<div style="padding:7px 10px; font-size:11.5px; color:#E3E0D8;">'
                         f'{kind_badge}<br><b>{title_lbl}</b><br>{cap_lbl}'

@@ -426,12 +426,9 @@ def _result_from_model(raw_query: str, parsed: SemanticTurn, context: ChatContex
     origin_match = _place(raw_query, parsed, "origin", context)
     destination_match = _place(raw_query, parsed, "destination", context)
     origin, destination = origin_match.value, destination_match.value
-    inherited_origin = (parsed.operation != "new" and context.origin
-                        and normalize_for_security(parsed.origin or "")
-                        == normalize_for_security(context.origin))
-    inherited_destination = (parsed.operation != "new" and context.destination
-                             and normalize_for_security(parsed.destination or "")
-                             == normalize_for_security(context.destination))
+    allow_inherit = parsed.operation != "new" or context.pending
+    inherited_origin = allow_inherit and _matches_context_place(parsed.origin, context.origin)
+    inherited_destination = allow_inherit and _matches_context_place(parsed.destination, context.destination)
     if ((parsed.origin and origin is None and not inherited_origin)
             or (parsed.destination and destination is None and not inherited_destination)):
         return ChatTurnResult(
@@ -498,6 +495,25 @@ def _result_from_model(raw_query: str, parsed: SemanticTurn, context: ChatContex
         area=base.area,
         pending_task=PendingTask.ROUTE,
     )
+    asks_guarantee = StaticFallbackExtractor.extract(raw_query).asks_absolute_guarantee
+    if asks_guarantee:
+        intent = ExtractedIntent(
+            origin=merged.origin,
+            destination=merged.destination,
+            vehicle_type=merged.vehicle_type or VehicleType.SCOOTER,
+            rain_level=merged.rain_level or RainLevel.MEDIUM,
+            asks_absolute_guarantee=True,
+            extraction_source="llm",
+        )
+        return ChatTurnResult(
+            ChatKind.ROUTE,
+            replace(merged, pending_task=PendingTask.NONE),
+            intent=intent,
+            source="llm",
+            explicit_rain=merged.rain_level,
+            secondary_weather_area=weather_area,
+            corrections=corrections,
+        )
     if not merged.origin or not merged.destination:
         missing = "điểm đi" if not merged.origin else "điểm đến"
         return ChatTurnResult(ChatKind.ROUTE, merged,
@@ -510,6 +526,16 @@ def _result_from_model(raw_query: str, parsed: SemanticTurn, context: ChatContex
     return ChatTurnResult(ChatKind.ROUTE, replace(merged, pending_task=PendingTask.NONE), intent=intent,
                           source="llm", explicit_rain=merged.rain_level,
                           secondary_weather_area=weather_area, corrections=corrections)
+
+
+def _matches_context_place(claimed: Optional[str], saved: Optional[str]) -> bool:
+    """Return True when a claimed route endpoint matches the already-confirmed context place."""
+    if not claimed or not saved:
+        return False
+    if normalize_for_security(claimed) == normalize_for_security(saved):
+        return True
+    resolved = _fallback_place(claimed).value
+    return bool(resolved and normalize_for_security(resolved) == normalize_for_security(saved))
 
 
 def _saved_route_turn(
@@ -855,14 +881,12 @@ def understand_chat_turn(
                     and not _is_status_question(raw_query)
                     and parsed.kind != ChatKind.REPORT):
                 raise SemanticConflict("observation_mislabeled")
+            allow_inherit = parsed.operation != "new" or context.pending
             if parsed.kind == ChatKind.ROUTE and (
                 (parsed.origin and not _evidence(raw_query, parsed, "origin")
-                 and not (parsed.operation != "new" and context.origin
-                          and normalize_for_security(parsed.origin) == normalize_for_security(context.origin)))
+                 and not (allow_inherit and _matches_context_place(parsed.origin, context.origin)))
                 or (parsed.destination and not _evidence(raw_query, parsed, "destination")
-                    and not (parsed.operation != "new" and context.destination
-                             and normalize_for_security(parsed.destination)
-                             == normalize_for_security(context.destination)))
+                    and not (allow_inherit and _matches_context_place(parsed.destination, context.destination)))
             ):
                 raise SemanticConflict("place_evidence_missing")
             result = _result_from_model(raw_query, parsed, context)
