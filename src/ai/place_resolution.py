@@ -19,21 +19,27 @@ class PlaceResolution:
     ambiguous: bool = False
 
 
-def _distance(left: str, right: str) -> int:
-    """Count insertions, deletions, substitutions and adjacent transpositions."""
-    rows = [[0] * (len(right) + 1) for _ in range(len(left) + 1)]
-    for i in range(len(left) + 1):
-        rows[i][0] = i
-    for j in range(len(right) + 1):
-        rows[0][j] = j
+def _distance(left: str, right: str, *, limit: int | None = None) -> int:
+    """Count edits including adjacent swaps, returning limit + 1 above the limit."""
+    budget = max(len(left), len(right)) if limit is None else limit
+    outside = budget + 1
+    if abs(len(left) - len(right)) > budget:
+        return outside
+    previous = [min(j, outside) for j in range(len(right) + 1)]
+    two_rows_back = previous
     for i, a in enumerate(left, 1):
-        for j, b in enumerate(right, 1):
-            cost = 0 if a == b else 1
-            rows[i][j] = min(rows[i - 1][j] + 1, rows[i][j - 1] + 1,
-                             rows[i - 1][j - 1] + cost)
-            if i > 1 and j > 1 and a == right[j - 2] and left[i - 2] == b:
-                rows[i][j] = min(rows[i][j], rows[i - 2][j - 2] + 1)
-    return rows[-1][-1]
+        row = [outside] * (len(right) + 1)
+        row[0] = min(i, outside)
+        # A prefix length difference alone costs at least that many edits.
+        for j in range(max(1, i - budget), min(len(right), i + budget) + 1):
+            row[j] = min(previous[j] + 1, row[j - 1] + 1,
+                         previous[j - 1] + (a != right[j - 1]))
+            if i > 1 and j > 1 and a == right[j - 2] and left[i - 2] == right[j - 1]:
+                row[j] = min(row[j], two_rows_back[j - 2] + 1)
+        if min(row) > budget:
+            return outside
+        two_rows_back, previous = previous, row
+    return min(previous[-1], outside)
 
 
 @lru_cache(maxsize=1)
@@ -93,7 +99,7 @@ def resolve_place(span: str, proposed: str) -> PlaceResolution:
     limit = 1 if len(source) <= 7 else 2
     src_digits = tuple(c for c in source if c.isdigit())
     ranked = [
-        (name, coords, _distance(source, norm))
+        (name, coords, _distance(source, norm, limit=limit))
         for name, norm, coords in candidates
         if abs(len(source) - len(norm)) <= limit
         and (not src_digits or src_digits == tuple(c for c in norm if c.isdigit()))

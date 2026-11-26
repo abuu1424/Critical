@@ -1,13 +1,14 @@
 """Natural chat context must use user evidence and keep route state separate from UI defaults."""
 
 from datetime import datetime, timedelta, timezone
+from itertools import product
 from types import SimpleNamespace
 
 import pytest
 
 from src.ai.conversation_context import ChatContext, ChatKind, PendingTask, understand_chat_turn
 from src.ai.guardrails import normalize_for_security
-from src.ai.place_resolution import resolve_place
+from src.ai.place_resolution import _distance, resolve_place
 from src.schemas.pipeline_schemas import FloodReportStatus, RainLevel, VehicleType
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 
@@ -30,6 +31,67 @@ def _model(monkeypatch: pytest.MonkeyPatch, *responses: dict[str, object]) -> li
 def test_context_has_one_pending_task() -> None:
     context = ChatContext(pending_task=PendingTask.REPORT, area="quan 7")
     assert context.pending_report and not context.pending_weather and not context.pending
+
+
+@pytest.mark.parametrize(("query", "destination"), (
+    ("RMIT ve Cau Phu My duong nao it ngap?", "Cầu Phú Mỹ"),
+    ("RMIT tới FV, trời mưa sao?", "Bệnh viện FV"),
+    ("Từ RMIT đến SECC, không cần cam kết 100%", "SECC"),
+    ("Từ RMIT đến SECC, không cần cam kết 100% không ngập", "SECC"),
+))
+def test_offline_grounded_shorthand_route_preserves_the_named_pair(query: str, destination: str) -> None:
+    """Two grounded places and a direction marker support a route request."""
+    result = understand_chat_turn(query, ChatContext(), force_fallback=True)
+    assert result.kind is ChatKind.ROUTE and result.intent is not None
+    assert result.intent.origin == "RMIT"
+    assert normalize_for_security(result.intent.destination or "") == normalize_for_security(destination)
+    assert not result.intent.asks_absolute_guarantee
+
+
+def test_offline_explicit_guarantee_request_still_reaches_the_pipeline_as_a_guarantee() -> None:
+    result = understand_chat_turn(
+        "Từ RMIT đến SECC, tìm đường chắc chắn không ngập", ChatContext(), force_fallback=True,
+    )
+    assert result.intent is not None and result.intent.asks_absolute_guarantee
+
+
+def test_offline_vehicle_correction_accepts_a_conversational_intro() -> None:
+    result = understand_chat_turn(
+        "Khoan, đổi sang xe Vision",
+        ChatContext(origin="RMIT", destination="SECC", vehicle_type=VehicleType.CAR),
+        force_fallback=True,
+    )
+    assert result.intent is not None
+    assert (result.intent.origin, result.intent.destination) == ("RMIT", "SECC")
+    assert result.intent.vehicle_type is VehicleType.SCOOTER
+
+
+@pytest.mark.parametrize("query", ("Muốn báo ngập ở đâu?", "Mình muốn biết cách báo ngập"))
+def test_offline_report_instructions_are_read_only(query: str) -> None:
+    result = understand_chat_turn(query, ChatContext(), force_fallback=True)
+    assert result.kind is ChatKind.HELP and result.intent is None
+
+
+def test_offline_weather_question_can_omit_the_word_weather() -> None:
+    result = understand_chat_turn("Tôi đang ở Quận 8, trời như thế nào?", ChatContext(), force_fallback=True)
+    assert result.kind is ChatKind.WEATHER and result.area == "quan 8"
+
+
+def test_offline_point_flood_question_without_an_area_asks_where() -> None:
+    result = understand_chat_turn("RMIT có ngập tới gối không?", ChatContext(), force_fallback=True)
+    assert result.kind is ChatKind.WEATHER and result.intent is None
+    assert result.context.pending_weather and result.clarification
+
+
+def test_bounded_place_distance_preserves_all_matches_inside_the_typo_limit() -> None:
+    """Keep the exact edit score inside the band, including adjacent swaps."""
+    words = ["".join(chars) for size in range(5) for chars in product("ab", repeat=size)]
+    words.extend(("rmit", "rmti", "cau ken te", "cau kenh te", "nguyen thi thap", "quan may tim"))
+    assert _distance("rmit", "rmti", limit=1) == 1
+    for left, right in product(words, repeat=2):
+        distance = _distance(left, right)
+        for limit in (1, 2):
+            assert _distance(left, right, limit=limit) == min(distance, limit + 1)
 
 
 def test_previous_streamlit_chat_state_migrates_on_next_turn() -> None:

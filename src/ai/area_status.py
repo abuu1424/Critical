@@ -41,7 +41,8 @@ _AREA_ALIASES = {
     "quan 8": r"\b(?:quan\s*8|q\s*8)\b",
     "nha be": r"\b(?:huyen\s+)?nha\s+be\b",
 }
-_STATUS_WORDS = re.compile(r"\b(?:thoi tiet|tinh hinh|hom nay|hien tai|bay gio|ngap|mua|trieu cuong)\b")
+_SKY_QUESTION = r"troi\s+(?:nhu the nao|the nao|ra sao|sao roi|ntn)"
+_STATUS_WORDS = re.compile(rf"\b(?:thoi tiet|tinh hinh|hom nay|hien tai|bay gio|ngap|mua|trieu cuong|{_SKY_QUESTION})\b")
 _ROUTE_WORDS = re.compile(r"\b(?:tim duong|chi duong|di duong nao|di nga nao|lo trinh|duong di)\b")
 _ROUTE_PAIR = re.compile(r"\btu\b.+\b(?:den|ve|toi|sang)\b")
 _REPORT_PREFIX = re.compile(r"^(?:bao ngap|bao cao|canh bao ngap|cap nhat ngap)\b")
@@ -49,7 +50,7 @@ _NO_VERIFIED_FLOOD = (
     "Chưa có quan trắc ngập mặt đường đã xác minh cho toàn {area} vào thời điểm này. "
     "Báo cáo cộng đồng nếu có là thông tin chưa xác minh; không thể suy ra ngập đường từ lượng mưa."
 )
-_WEATHER_WORDS = re.compile(r"\b(?:thoi tiet|tinh hinh|mua|ngap|trieu cuong)\b")
+_WEATHER_WORDS = re.compile(rf"\b(?:thoi tiet|tinh hinh|mua|ngap|trieu cuong|{_SKY_QUESTION})\b")
 _AI_FOCUS = {
     "rain": "Mình đã kiểm tra ước tính mưa tại điểm tham chiếu bạn hỏi. ",
     "flood": "Về tình trạng ngập, hiện cần phân biệt mưa ước tính với quan trắc mặt đường. ",

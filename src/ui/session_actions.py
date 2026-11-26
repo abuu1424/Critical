@@ -11,7 +11,6 @@ from src.ai.conversation_context import (
     ChatContext,
     ChatKind,
     PendingTask,
-    _fallback_turn,
     understand_chat_turn,
 )
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
@@ -254,11 +253,11 @@ def handle_user_chat_submit(
         assistant_msg, new_trace = process_chat_fn(**chat_kwargs)
     if ui_surface == "map_fab" and hasattr(assistant_msg, "response_depth"):
         assistant_msg.response_depth = "concise"
+    applied_turn = getattr(assistant_msg, "applied_turn", None)
+    if applied_turn is not None:
+        understood = applied_turn
+        assistant_msg.applied_turn = None
     st_module.session_state["chat_context"] = understood.context
-    if understood.source == "ai_uncertain" and getattr(assistant_msg, "branch_code", None) == "CLARIFY":
-        rescued = _fallback_turn(cleaned, understood.context)
-        if rescued.kind == ChatKind.ROUTE and (rescued.context.origin or rescued.context.destination):
-            st_module.session_state["chat_context"] = rescued.context
     if (
         getattr(assistant_msg, "branch_code", None) in ("FLOOD_HISTORY", "TIDE_ADVISOR", "ROUTE_EXPLANATION", "AGENT_TOOL")
         and st_module.session_state["chat_context"].pending_task != PendingTask.NONE

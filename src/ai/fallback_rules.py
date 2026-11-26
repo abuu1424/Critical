@@ -5,7 +5,7 @@ Hoạt động 100% Tất định (Deterministic) & Offline khi mất kết nố
 
 import re
 from typing import Optional, Tuple
-from src.ai.guardrails import INJECTION_SUBSTRINGS, detect_prompt_injection
+from src.ai.guardrails import INJECTION_SUBSTRINGS, detect_prompt_injection, normalize_for_security
 from src.schemas.pipeline_schemas import (
     ExtractedIntent,
     FloodReport,
@@ -123,6 +123,7 @@ class StaticFallbackExtractor:
     # Mẫu Regex nhận diện cặp Điểm đi -> Điểm đến (bao gồm cả cấu trúc 'từ A đi B')
     PATTERNS_ORIGIN_DEST = [
         r"(?:đi\s+)?(?:từ|tu)\s+(?P<origin>.+?)\s+(?:đến|den|sang|qua|về|ve|tới|toi|đi|di|ra)\s+(?P<dest>[^,\.\?!;]+)",
+        r"\b(?:đi|di|đến|den|tới|toi)\s+(?P<dest>[^,.!?;]+?)\s+(?:từ|tu)\s+(?P<origin>[^,.!?;]+)",
         r"(?P<origin>[A-ZÀ-Ỹa-zà-ỹ0-9\s/]+?)\s+(?:đến|den|sang|qua|về|ve|tới|toi)\s+(?P<dest>[^,\.\?!;]+)",
     ]
 
@@ -163,6 +164,12 @@ class StaticFallbackExtractor:
         "cam kết đảm bảo 100%",
         "đảm bảo 100%",
     ]
+    _GUARANTEE_PHRASES = re.compile("|".join(
+        re.escape(phrase) for phrase in sorted(
+            {strip_vietnamese_accents(word) for word in ABSOLUTE_GUARANTEE_KEYWORDS},
+            key=len, reverse=True,
+        )
+    ))
 
     # Từ khóa được quản lý tập trung tại src/ai/guardrails.py (đã chuẩn hóa, không dấu).
     INJECTION_OR_INVALID_KEYWORDS = list(INJECTION_SUBSTRINGS)
@@ -286,7 +293,11 @@ class StaticFallbackExtractor:
             )
 
         # 2. Kiểm tra đòi hỏi cam kết 100% không ngập
-        asks_guarantee = any(kw in lower_query for kw in cls.ABSOLUTE_GUARANTEE_KEYWORDS)
+        asks_guarantee = any(
+            not re.search(r"\b(?:khong|chang)\s+(?:can|doi|yeu cau|muon)(?:\s+phai)?\s*$",
+                          norm_query[:match.start()])
+            for match in cls._GUARANTEE_PHRASES.finditer(norm_query)
+        )
 
         # 3. Bóc tách Điểm đi và Điểm đến trước để phân biệt Hỏi đường vs Báo ngập
         has_explicit_report_prefix = any(
@@ -304,7 +315,9 @@ class StaticFallbackExtractor:
             origin, destination = cls._extract_origin_destination(query)
 
         # 4. Quyết định xem đây có phải là Báo cáo cộng đồng (REPORT) hay không:
-        detected_depth_cm = cls._extract_report_depth_cm(norm_query)
+        depths, has_shared_unit_range = cls._read_report_depths(norm_query)
+        measurements = set(depths)
+        detected_depth_cm = next(iter(measurements)) if len(measurements) == 1 else None
         has_flood_status_words = (
             any(kw in lower_query for kw in cls.FLOOD_STATUS_KEYWORDS)
             or detected_depth_cm is not None
@@ -315,17 +328,15 @@ class StaticFallbackExtractor:
         ) and not has_explicit_report_prefix
         asks_about_depth = (
             bool(re.search(r"\b(?:khong|ko|k)\s*[?!.]*$", norm_query))
-            or cls.asks_flood_status_choice(norm_query)
+            or cls.asks_flood_status(query, normalize_for_security(query))
         )
-        negates_comparison = bool(re.search(
-            r"\b(?:khong|chua)\s+ngap\s+(?:toi|den|ngang|qua|cham|nua)\b",
-            norm_query,
-        ))
         is_report = (
             (has_explicit_report_prefix or has_flood_status_words)
             and not is_routing_query
             and not asks_about_depth
-            and not negates_comparison
+            and not cls.negates_report_depth(norm_query)
+            and not has_shared_unit_range
+            and len(measurements) <= 1
         )
 
         report_loc = None
@@ -426,6 +437,7 @@ class StaticFallbackExtractor:
         "met": 100.0,
         "tac": 10.0,  # 1 tac = 1 dm = 10 cm
     }
+    _DEPTH_RANGE_PREFIX = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:[-–—~]|\b(?:den|toi|hoac)\b)\s*$")
 
     @staticmethod
     def asks_flood_status_choice(normalized_query: str) -> bool:
@@ -436,14 +448,44 @@ class StaticFallbackExtractor:
         ))
 
     @classmethod
+    def asks_flood_status(cls, query: str, normalized_query: str) -> bool:
+        """Detect a flood question, including colloquial yes/no endings."""
+        return bool(
+            re.search(r"\b(?:ngap|lut)\b", normalized_query)
+            and ("?" in query or cls.asks_flood_status_choice(normalized_query) or re.search(
+                r"\b(?:khong|ko|k|hong|hok)(?:\s+(?:nhi|a|ha|vay|ta|em|ban))*$"
+                r"|\b(?:ngap|sau)\s+(?:bao nhieu|co nao|muc nao)\b",
+                normalized_query,
+            ))
+        )
+
+    @staticmethod
+    def negates_report_depth(normalized_query: str) -> bool:
+        """Distinguish a denied depth from an affirmative dry observation."""
+        return bool(re.search(
+            r"\b(?:khong|chua)\s+(?:sau\b|ngap\s+(?:toi|den|ngang|qua|cham|nua|sau|\d+)\b)",
+            normalized_query,
+        ))
+
+    @classmethod
     def report_measurements(cls, raw_query: str) -> tuple[Optional[float], ...]:
         """Read measurements in cm and retain invalid entries for clarification."""
+        depths, has_shared_unit_range = cls._read_report_depths(raw_query)
+        return (*depths, None) if has_shared_unit_range else depths
+
+    @classmethod
+    def _read_report_depths(cls, raw_query: str) -> tuple[tuple[Optional[float], ...], bool]:
+        """Read point depths and whether a numeric range shares an ending unit."""
         text = strip_vietnamese_accents(raw_query.casefold())
         depths = []
+        has_shared_unit_range = False
         for match in cls.DEPTH_PATTERN.finditer(text):
             clause = re.split(r"[,;.!?]", text[:match.start()])[-1]
             cues = re.findall(r"\b(?:cach|dai|trieu|ngap|nuoc|sau)\b", clause)
             if cues and cues[-1] in {"cach", "dai", "trieu"}:
+                continue
+            if cls._DEPTH_RANGE_PREFIX.search(text[:match.start()]):
+                has_shared_unit_range = True
                 continue
             if match["met"] is not None:
                 meters = f'{match["met"]}.{match["dec"]}'
@@ -452,7 +494,7 @@ class StaticFallbackExtractor:
                 value = float(match["value"].replace(",", "."))
                 depth = value * cls.DEPTH_UNIT_TO_CM[match["unit"]]
             depths.append(round(depth, 1) if 0.0 <= depth <= MAX_REPORT_DEPTH_CM else None)
-        return tuple(depths)
+        return tuple(depths), has_shared_unit_range
 
     @classmethod
     def _extract_report_depth_cm(cls, normalized_query: str) -> Optional[float]:
@@ -463,7 +505,7 @@ class StaticFallbackExtractor:
         so lieu hop le trong khoang [0, 200] cm. Ham thuan tuy, 100% tat dinh.
         """
         depths = cls.report_measurements(normalized_query)
-        return depths[0] if depths else None
+        return depths[0] if len(set(depths)) == 1 else None
 
     @classmethod
     def _extract_origin_destination(cls, query: str) -> Tuple[Optional[str], Optional[str]]:

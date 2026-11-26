@@ -8,10 +8,12 @@ from typing import Optional
 
 from shapely import wkt
 
-from src.ai.area_status import AreaReference, render_area_status
+from src.ai.area_status import AREA_REFERENCES, AreaReference, render_area_status
+from src.ai.web_tools import in_south_saigon_bbox
 from src.database.db_manager import DatabaseManager
 from src.database.google_maps_service import GoogleMapsService
-from src.deterministic.spatial_utils import strip_vietnamese_accents
+from src.database.open_meteo_rain import OpenMeteoRainService
+from src.deterministic.spatial_utils import SpatialService, strip_vietnamese_accents
 
 
 def _plain(text: str) -> str:
@@ -26,7 +28,9 @@ class StreetReference:
     verified_house: bool
 
 
-def resolve_street_reference(query: str, db: DatabaseManager) -> Optional[StreetReference]:
+def resolve_street_reference(
+    query: str, db: DatabaseManager, *, verify_house: bool = True,
+) -> Optional[StreetReference]:
     """Find a road named in text; never treat a catalog suggestion as a house coordinate."""
     words = _plain(query)
     conn = db.get_connection()
@@ -58,7 +62,7 @@ def resolve_street_reference(query: str, db: DatabaseManager) -> Optional[Street
     house_match = re.search(rf"\b(\d+[a-z]?)\s+(?:duong\s+)?{re.escape(road_words)}\b", words)
     house_number = house_match.group(1) if house_match else None
     verified = None
-    if house_number and GoogleMapsService.get_api_key():
+    if verify_house and house_number and GoogleMapsService.get_api_key():
         verified = GoogleMapsService.geocode_verified_house_number(f"{house_number} {road_name}")
     if verified:
         latitude, longitude = verified
@@ -79,7 +83,7 @@ def render_street_status(
     offline: bool, model_choice: str, groq_api_key: Optional[str],
 ) -> Optional[tuple[str, str]]:
     """Weather is a point estimate; flood reports remain community observations."""
-    street = resolve_street_reference(query, db)
+    street = resolve_street_reference(query, db, verify_house=not offline)
     if street is None:
         return None
     words = _plain(query)
@@ -124,3 +128,22 @@ def render_street_status(
     if street.house_number and not street.verified_house:
         reply += "\nVị trí số nhà chưa được xác minh; dữ liệu trên là ước tính tại điểm tham chiếu của đường."
     return reply, badge
+
+
+def render_place_weather(
+    place: str, *, offline: bool, rain_service: Optional[OpenMeteoRainService],
+    user_query: str, db_path: Optional[str] = None,
+) -> tuple[str, str]:
+    """Read weather at a saved endpoint using the existing reference data."""
+    reference = AREA_REFERENCES.get(_plain(place))
+    if reference is None:
+        geocode = SpatialService.geocode_offline_with_metadata(place, db_path)
+        if geocode is None or not in_south_saigon_bbox(geocode.coords):
+            return (
+                f"Mình chưa xác định được điểm lấy dữ liệu thời tiết cho {place}.",
+                "AREA_STATUS • Chưa rõ vị trí",
+            )
+        reference = AreaReference(place, "điểm tham chiếu gần đó", *geocode.coords)
+    return render_area_status(
+        reference, offline=offline, rain_service=rain_service, user_query=user_query, compact=True,
+    )
