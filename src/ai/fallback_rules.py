@@ -479,10 +479,18 @@ class StaticFallbackExtractor:
                     norm_raw_origin,
                 ):
                     continue
+                if re.search(
+                    r"\b(?:tin|tin\s+tuc|thong\s+tin|bai\s+bao|bao\s+chi|bao\s+cao|du\s+lieu|"
+                    r"tim\s+kiem|tim|tra\s+cuu|hoi|xem|biet|moi\s+nhat|gan\s+day)\b",
+                    norm_raw_origin,
+                ) and not re.search(r"\b(?:tu|di\s+tu|xuat\s+phat)\b", norm_raw_origin):
+                    continue
 
                 # Dọn dẹp phần đuôi câu hỏi của điểm đến
                 cleaned_dest = re.sub(
                     r"\s+\b(?:thì\s+đi|thì\s+chọn|đi\s+ngả\s+nào|đi\s+đường\s+nào|chọn\s+lộ\s+trình|lộ\s+trình\s+nào|"
+                    r"có\s+đường\s+nào|co\s+duong\s+nao|cam\s+kết|cam\s+ket|đảm\s+bảo|dam\s+bao|"
+                    r"tránh\s+dự\s+án|tránh\s+kẹt\s+xe|tránh\s+ùn\s+tắc|"
                     r"tránh\s+đoạn|tránh\s+ngập|đỡ\s+ngập|không\s+bị\s+chết\s+máy|có\s+ngập\s+không|"
                     r"có\s+an\s+toàn\s+không|trời\s+mưa|mưa\s+nhỏ|mưa\s+vừa|mưa\s+to|mưa\s+lớn|"
                     r"khô\s+ráo|đi\s+(?:ô\s*tô|o\s*to|xe|bộ|wave|vision|[47]\s+chỗ|lead|vespa|air\s*blade|sirius|winner|exciter|future)|bây\s+giờ|giúp\s+mình|giúp\s+tôi|nhé|vậy|ạ)\b.*$",
@@ -541,6 +549,9 @@ class StaticFallbackExtractor:
                 prefix_before = strip_vietnamese_accents(query[: dest_only_match.start()].lower())
                 if not re.search(
                     r"\b(?:\d+\s*(?:h|gio|ngay|phut|tuan|thang|nam)|gio|ngay|tuan|thang|nam|sap)\s+$",
+                    prefix_before,
+                ) and not re.search(
+                    r"\b(?:tin|thong\s+tin|bai\s+bao|bao\s+chi|tim\s+kiem|tra\s+cuu|moi\s+nhat)\b",
                     prefix_before,
                 ):
                     candidate_dest = re.sub(

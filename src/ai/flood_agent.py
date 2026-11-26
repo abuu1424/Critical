@@ -65,7 +65,14 @@ _PLACE_TAIL_SPLIT_RE = re.compile(
 _DOMAIN_KNOWLEDGE_RE = re.compile(
     r"\b(?:xe tay ga|xe ga|xe so|o to|ong po|gam xe|loi nuoc|chet may|"
     r"phan biet|trieu cuong|bao dong|ngap|mua|thoi tiet|duong|lo trinh|tranh ngap|"
-    r"cau |kenh |rach |phu an|open meteo)\b"
+    r"cau |kenh |rach |phu an|open meteo|"
+    r"cong ngan trieu|chong ngap|triet trieu|du an|tram bom|ke song|ket xe|un tac|sat lo)\b"
+)
+_LIVE_WEB_SEARCH_RE = re.compile(
+    r"\b(?:"
+    r"tim tren mang|tim kiem|tra cuu tren mang|tra cuu mang|tim tin|tin moi|tin tuc|bao chi|"
+    r"google|internet|cap nhat moi|moi nhat|cong ngan trieu|du an chong ngap|ket xe|sat lo"
+    r")\b"
 )
 _PRONOUN_REF_RE = re.compile(r"\b(?:o do|cho do|duong do|khu do|noi do|tuyen do)\b")
 
@@ -93,7 +100,8 @@ _DEEP_RESPONSE_RE = re.compile(
     r"tai sao|vi sao|giai thich|chi tiet|cu the|phan tich|nguyen nhan|co che|"
     r"so sanh|khac nhau|khac gi|ewma|dijkstra|gamma|bang|"
     r"bai bao|bao chi|dan chung|hinh anh|anh thuc te|tu lieu|lich su|ho so|"
-    r"thong ke|bao nhieu diem|co may diem|cong thuc|thuat toan|nhung tab nao|co may tab"
+    r"thong ke|bao nhieu diem|co may diem|cong thuc|thuat toan|nhung tab nao|co may tab|"
+    r"tim tren mang|tim kiem|tra cuu|tin moi|tin tuc|cong ngan trieu|du an|cap nhat"
     r")\b"
 )
 
@@ -327,12 +335,16 @@ class FloodAwareWebAgent:
         return False
 
     @staticmethod
-    def is_tide_time_query(raw_query: str) -> bool:
+    def _mentions_out_of_scope_place(norm: str) -> bool:
+        return any(re.search(rf"\b{re.escape(out_key)}\b", norm) for out_key in _OUT_OF_SCOPE_KEYS)
+
+    @classmethod
+    def is_tide_time_query(cls, raw_query: str) -> bool:
         """Nhận diện câu hỏi kiểm tra ngập theo giờ cụ thể hoặc quy luật đỉnh triều Phú An."""
         if not raw_query or detect_prompt_injection(raw_query):
             return False
         norm = normalize_for_security(raw_query)
-        if not norm or _ROUTE_QUERY_RE.search(norm) or _REPORT_CMD_RE.search(norm):
+        if not norm or cls._mentions_out_of_scope_place(norm) or _ROUTE_QUERY_RE.search(norm) or _REPORT_CMD_RE.search(norm):
             return False
         if _REPORT_DEPTH_STMT_RE.search(norm) and not _QUESTION_WORDS_RE.search(norm):
             return False
@@ -360,13 +372,13 @@ class FloodAwareWebAgent:
 
         return bool(_TIDE_FOCUS_RE.search(norm))
 
-    @staticmethod
-    def is_flood_history_query(raw_query: str) -> bool:
+    @classmethod
+    def is_flood_history_query(cls, raw_query: str) -> bool:
         """Nhận diện câu hỏi tra cứu dữ liệu ngập/hình ảnh quá khứ mà không cướp luồng ROUTE/REPORT/AREA_STATUS."""
         if not raw_query or detect_prompt_injection(raw_query):
             return False
         norm = normalize_for_security(raw_query)
-        if not norm:
+        if not norm or cls._mentions_out_of_scope_place(norm):
             return False
 
         if _ROUTE_QUERY_RE.search(norm):
@@ -374,6 +386,25 @@ class FloodAwareWebAgent:
         if _REPORT_CMD_RE.search(norm):
             return False
         if _REPORT_DEPTH_STMT_RE.search(norm) and not _QUESTION_WORDS_RE.search(norm):
+            return False
+
+        # Câu hỏi ghép: vừa hỏi thời tiết/mưa hiện tại vừa hỏi ngập lịch sử tại một điểm -> nhường Web Master Agent
+        asks_compound_live_weather = bool(
+            re.search(
+                r"\b(?:hien tai|bay gio|luc nay|hom nay)\b.*\b(?:mua|thoi tiet)\b|\b(?:co mua khong|mua khong)\b",
+                norm,
+            )
+        )
+        if asks_compound_live_weather and not any(
+            k in norm for k in ("bai bao", "bao chi", "dan chung", "hinh anh", "anh thuc te")
+        ):
+            return False
+
+        # Nếu người dùng chủ động yêu cầu tìm trên mạng / cống ngăn triều / kẹt xe -> nhường cho AGENT_TOOL
+        if re.search(
+            r"\b(?:tim tren mang|tim kiem|tra cuu|internet|google|cong ngan trieu|du an chong ngap|ket xe|un tac|sat lo)\b",
+            norm,
+        ):
             return False
 
         if _EXPLICIT_FLOOD_HISTORY_RE.search(norm):
@@ -676,14 +707,16 @@ class FloodAwareWebAgent:
         place_name: Optional[str] = None,
         force_fallback: bool = False,
         model_choice: str = "auto",
+        live_media_out: Optional[List[Dict[str, Any]]] = None,
     ) -> Tuple[List[Dict[str, Any]], bool]:
-        """Gọi tool_live_web_search khi online để bổ sung tin báo chí uy tín mới nhất."""
+        """Gọi tool_live_web_search khi online để bổ sung tin báo chí uy tín mới nhất & ảnh bài viết."""
         norm_q = normalize_for_security(raw_query)
         wants_live = any(
             k in norm_q
             for k in (
-                "bai bao", "bao chi", "tin tuc", "tim tren mang", "moi nhat",
-                "gan day", "hom nay", "tuan nay", "dan chung", "cap nhat",
+                "bai bao", "bao chi", "tin tuc", "tin moi", "tim tren mang", "tim kiem",
+                "tra cuu", "internet", "google", "moi nhat", "gan day", "hom nay",
+                "tuan nay", "dan chung", "cap nhat", "cong ngan trieu", "du an", "ket xe", "sat lo",
             )
         )
         offline_mode = force_fallback or (model_choice or "").lower() == "offline"
@@ -697,12 +730,16 @@ class FloodAwareWebAgent:
             force_fallback=offline_mode,
         )
         live_rows = live_res.get("articles") or []
+        if live_media_out is not None and live_res.get("media_items"):
+            live_media_out.extend(live_res["media_items"])
         if not live_rows:
             return local_articles, False
 
-        merged = list(local_articles)
-        seen_titles = {normalize_for_security(a.get("article_title", "")) for a in merged}
-        for row in live_rows:
+        # Khi người dùng hỏi tin tức/tìm trên mạng mới nhất, ưu tiên xếp bài báo live lên đầu.
+        ordered = (list(live_rows) + list(local_articles)) if wants_live else (list(local_articles) + list(live_rows))
+        merged: List[Dict[str, Any]] = []
+        seen_titles: set[str] = set()
+        for row in ordered:
             t_key = normalize_for_security(row.get("article_title", ""))
             if t_key and t_key not in seen_titles:
                 seen_titles.add(t_key)
@@ -725,17 +762,19 @@ class FloodAwareWebAgent:
         )
         svg_items = self.flood_service.get_media_for_records(records, max_items=3)
         real_photos = self.flood_service.get_real_photo_media(articles, max_items=2)
-        media_items = svg_items + real_photos
         response_depth = detect_response_depth(raw_query, ui_surface=ui_surface)
 
         article_dicts = [a.to_dict() for a in articles]
+        live_media_items: List[Dict[str, Any]] = []
         article_dicts, used_live_search = self._merge_articles_with_live_search(
             raw_query,
             article_dicts,
             place_name=records[0].road_name if records else None,
             force_fallback=force_fallback,
             model_choice=model_choice,
+            live_media_out=live_media_items,
         )
+        media_items = (live_media_items + real_photos + svg_items)[:4]
 
         by_dist_text = ", ".join(f"{dist}: {cnt} điểm" for dist, cnt in stats["by_district"].items())
         periods_text = ", ".join(stats["recorded_periods"])
@@ -1079,6 +1118,20 @@ class FloodAwareWebAgent:
         return bool(_COMPARE_VEHICLE_HINT_RE.search(norm))
 
     @classmethod
+    def is_live_web_search_query(cls, raw_query: str) -> bool:
+        """Nhận diện câu hỏi cần tìm tin tức/hạ tầng/ngập mới nhất trực tiếp trên Internet."""
+        if not raw_query or detect_prompt_injection(raw_query):
+            return False
+        norm = normalize_for_security(raw_query)
+        if not norm or cls._mentions_out_of_scope_place(norm) or _REPORT_CMD_RE.search(norm) or _HELP_REPORT_HOWTO_RE.search(norm):
+            return False
+        if _REPORT_DEPTH_STMT_RE.search(norm) and not _QUESTION_WORDS_RE.search(norm):
+            return False
+        if _ROUTE_QUERY_RE.search(norm) or _ACTIVE_ROUTE_FIND_RE.search(norm):
+            return False
+        return bool(_LIVE_WEB_SEARCH_RE.search(norm))
+
+    @classmethod
     def is_domain_or_place_question(
         cls,
         raw_query: str,
@@ -1099,6 +1152,7 @@ class FloodAwareWebAgent:
             cls.is_web_knowledge_or_feature_query(raw_query)
             or cls.is_community_reports_query(raw_query)
             or cls.is_vehicle_comparison_query(raw_query)
+            or cls.is_live_web_search_query(raw_query)
             or match_weather_ward_area(raw_query) is not None
         ):
             return True
@@ -1117,7 +1171,7 @@ class FloodAwareWebAgent:
         model_choice: str,
         groq_api_key: Optional[str],
     ) -> List[str]:
-        """Bước Think/Plan của ReAct Web Master Agent: chọn 1..N công cụ trong 8 Web Tools."""
+        """Bước Think/Plan của ReAct Web Master Agent: chọn 1..N công cụ trong 9 Web Tools."""
         tools: List[str] = []
         norm = normalize_for_security(raw_query)
 
@@ -1133,6 +1187,8 @@ class FloodAwareWebAgent:
             _push("tool_community_reports")
         if self.is_vehicle_comparison_query(raw_query):
             _push("tool_compare_vehicles")
+        if self.is_live_web_search_query(raw_query):
+            _push("tool_live_web_search")
         if ward_area is not None and any(k in norm for k in ("thoi tiet", "du bao", "mua", "24h", "48h", "7 ngay", "tuan toi", "ngay mai", "theo gio", "nhiet do", "gio", "do am", "the nao", "ra sao")):
             _push("tool_weather_forecast")
         elif any(k in norm for k in ("mua", "thoi tiet", "du bao", "24h", "7 ngay", "nhiet do", "gio", "do am", "troi", "nang", "u am", "o dau", "ra sao", "the nao", "on khong")):
@@ -1160,6 +1216,7 @@ class FloodAwareWebAgent:
                     "tool_tide_schedule", "tool_flood_history_media",
                     "tool_community_reports", "tool_compare_vehicles",
                     "tool_web_knowledge_and_stats", "tool_route_search",
+                    "tool_live_web_search",
                 }
                 planner_prompt = (
                     f"Ngữ cảnh gần đây:\n{history_snippet or '(trống)'}\n\n"
@@ -1167,7 +1224,7 @@ class FloodAwareWebAgent:
                     "Chọn 1 đến 4 công cụ cần gọi trong danh sách: "
                     "[\"geocode_place\", \"tool_weather_forecast\", \"tool_tide_schedule\", "
                     "\"tool_flood_history_media\", \"tool_community_reports\", "
-                    "\"tool_compare_vehicles\", \"tool_web_knowledge_and_stats\"]. "
+                    "\"tool_compare_vehicles\", \"tool_web_knowledge_and_stats\", \"tool_live_web_search\"]. "
                     "Trả về JSON duy nhất: {\"tools\": [\"...\"]}."
                 )
                 try:
@@ -1414,6 +1471,18 @@ class FloodAwareWebAgent:
                     f"({top_art['publisher']}, {top_art['published_date']}) — {top_art['article_summary']}"
                 )
 
+        # 7. Tin tức & Tìm kiếm Internet trực tuyến
+        if "live_web_search" in observations:
+            lws = observations["live_web_search"]
+            lws_arts = lws.get("articles") or []
+            if lws_arts:
+                parts.append(f"**🌐 Kết quả tìm kiếm trực tuyến mới nhất (`{lws.get('query', '')}`):**")
+                for art in lws_arts[:3]:
+                    summary = art.get("article_excerpt") or art.get("article_summary") or ""
+                    parts.append(
+                        f"• **{art['article_title']}** ({art['publisher']}, {art['published_date']}): {summary}"
+                    )
+
         if not parts:
             return (
                 "Mình đã kiểm tra tri thức và công cụ của FloodAware trong phạm vi Quận 7, Quận 8 và Nhà Bè. "
@@ -1507,16 +1576,22 @@ class FloodAwareWebAgent:
             observations["tools_executed"].append("tool_tide_schedule")
             observations["tide"] = self.toolkit.tool_tide_schedule(raw_query, db_manager=db_mgr)
 
-        # Tool: tool_flood_history_media
+        # Tool: tool_flood_history_media & tool_live_web_search
         matched_records: List[FloodHistoryRecord] = []
         matched_articles: List[Any] = []
         fh_res: Dict[str, Any] = {}
         attach_records_to_ui = False
         attach_articles_to_ui = False
+        live_media_items: List[Dict[str, Any]] = []
+        merged_art_dicts: List[Dict[str, Any]] = []
+        used_live = False
         norm_raw = normalize_for_security(raw_query)
         asks_articles_or_media = any(
             k in norm_raw
-            for k in ("bai bao", "bao chi", "hinh anh", "anh ngap", "anh thuc te", "tu lieu", "tin tuc", "dan chung")
+            for k in (
+                "bai bao", "bao chi", "hinh anh", "anh ngap", "anh thuc te", "tu lieu",
+                "tin tuc", "tin moi", "dan chung", "tim tren mang", "tim kiem", "cong ngan trieu",
+            )
         )
         if "tool_flood_history_media" in planned_tools or "get_flood_history" in planned_tools:
             observations["tools_executed"].append("tool_flood_history_media")
@@ -1533,6 +1608,7 @@ class FloodAwareWebAgent:
                 place_name=place_info[0] if place_info is not None else (matched_records[0].road_name if matched_records else None),
                 force_fallback=force_fallback,
                 model_choice=model_choice,
+                live_media_out=live_media_items,
             )
             fh_res["articles"] = merged_art_dicts
             if used_live:
@@ -1547,8 +1623,22 @@ class FloodAwareWebAgent:
                 place_info is not None or "ngap" in norm_raw or asks_articles_or_media
             )
             attach_articles_to_ui = bool(merged_art_dicts) and (attach_records_to_ui or asks_articles_or_media)
-        else:
-            merged_art_dicts = []
+
+        if "tool_live_web_search" in planned_tools and not used_live:
+            live_res = self.toolkit.tool_live_web_search(
+                raw_query,
+                place_name=place_info[0] if place_info is not None else None,
+                limit=3,
+                force_fallback=force_fallback,
+            )
+            live_arts = live_res.get("articles") or []
+            if live_arts:
+                observations["tools_executed"].append("tool_live_web_search")
+                observations["live_web_search"] = live_res
+                merged_art_dicts = live_arts
+                attach_articles_to_ui = True
+            if live_res.get("media_items"):
+                live_media_items.extend(live_res["media_items"])
 
         # Bước Synthesize: Tổng hợp tự nhiên có căn cứ qua LLM (hoặc định dạng tất định theo response_depth)
         llm_answer = _synthesize_grounded_analysis(
@@ -1565,11 +1655,12 @@ class FloodAwareWebAgent:
             else self._format_offline_web_master_answer(raw_query, observations, response_depth=response_depth)
         )
 
-        media_items = (
-            fh_res.get("media_items")
-            if (attach_records_to_ui or asks_articles_or_media) and fh_res.get("media_items")
-            else None
+        combined_media = live_media_items + (
+            list(fh_res.get("media_items") or [])
+            if (attach_records_to_ui or asks_articles_or_media)
+            else []
         )
+        media_items = combined_media[:4] if combined_media else None
 
         ui_actions = self.toolkit.build_ui_actions(
             raw_query,

@@ -372,8 +372,22 @@ def process_user_chat_turn(
                 raw_query,
                 ui_surface=ui_surface,
                 force_fallback=force_fallback,
+                model_choice=model_choice,
             )
             return _agent_result_to_message(flood_res, timestamp=now_str, branch_code="FLOOD_HISTORY"), None
+
+        if not is_confirmed_route and FloodAwareWebAgent.is_live_web_search_query(raw_query):
+            agent_res = _WEB_AGENT.run_autonomous_agent_turn(
+                raw_query,
+                orchestrator=orchestrator,
+                recent_history=recent_history,
+                prior_trace=prior_trace,
+                force_fallback=force_fallback,
+                model_choice=model_choice,
+                groq_api_key=groq_api_key,
+                ui_surface=ui_surface,
+            )
+            return _agent_result_to_message(agent_res, timestamp=now_str, branch_code="AGENT_TOOL"), None
 
     observation = bool(re.search(
         r"\b(?:dang|bi) ngap\b|\bngap (?:toi|den|ngang|qua|nua|sau|nhe)\b",
