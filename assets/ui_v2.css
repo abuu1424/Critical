@@ -1189,3 +1189,9 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     border-radius: 6px;
     margin: 4px 0 2px;
 }
+
+/* Bảng các mốc giờ của kế hoạch: thanh công cụ nổi của bảng (xem / tải / tìm / phóng to) đè lên dòng cuối
+   của thẻ "Nên xuất phát lúc…" ngay phía trên. Bảng tối đa 48 dòng, cuộn bên trong, nên ẩn thanh này. */
+.st-key-trip_plan_results [data-testid="stElementToolbar"] {
+    display: none !important;
+}

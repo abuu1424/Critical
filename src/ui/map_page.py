@@ -6,6 +6,7 @@ dài ~530 dòng và hai bản lệch nhau dần). Các hàm con được tách r
 
 import html
 import inspect
+import re
 import urllib.parse
 from typing import Any, Callable, List, Optional, Tuple
 
@@ -106,6 +107,18 @@ def infer_turn_step_icon(step_text: str, idx: int, total: int) -> str:
     if "rẽ phải" in low or "quẹo phải" in low:
         return "↱"
     return "↑"
+
+
+_STEP_EMOJI = re.compile(r"^(\d+\.\s*)(?:[^\w\s.,:;()\-–→]\ufe0f?\s*)+")
+
+
+def strip_step_emoji(step_text: str) -> str:
+    """Bỏ emoji ngay sau số thứ tự ("1. 🏁 Chặng 1…" → "1. Chặng 1…").
+
+    Timeline đã có cột biểu tượng riêng (`infer_turn_step_icon`), nên emoji trong chữ làm mỗi bước có hai biểu
+    tượng chồng nhau (🚩 cạnh 🏁). Chỉ sửa phần hiển thị, chuỗi chỉ đường gốc giữ nguyên.
+    """
+    return _STEP_EMOJI.sub(lambda m: m.group(1), step_text, count=1)
 
 
 def render_address_autocomplete_suggestions(
@@ -608,7 +621,7 @@ def _render_turn_by_turn_timeline(trace: Any) -> None:
         steps = c.flood_aware_path.turn_by_turn_steps or [trace.final_response.natural_language_answer]
         timeline_items = [
             f'<div class="turn-step-item"><span class="turn-step-icon">{infer_turn_step_icon(s, i, len(steps))}</span>'
-            f"<div>{html.escape(s)}</div></div>"
+            f"<div>{html.escape(strip_step_emoji(s))}</div></div>"
             for i, s in enumerate(steps)
         ]
         st.markdown(f'<div class="turn-timeline">{"".join(timeline_items)}</div>', unsafe_allow_html=True)
@@ -713,10 +726,21 @@ def render_page_map(
                 disabled=is_invalid_input,
                 key="btn_main_route_cta",
             )
+            quick_demo = False
             if is_invalid_input:
                 st.caption("Nhập đủ Điểm xuất phát và Điểm đến để bật nút tìm đường.")
+                if trace is None:
+                    # Người mới vào (chưa tìm tuyến nào): một nút thử ngay, khỏi phải tìm mục "Tuyến mẫu".
+                    quick_demo = st.button(
+                        "Thử nhanh: Lotte Mart Q7 → ĐH Tôn Đức Thắng",
+                        icon=":material/bolt:", type="tertiary", key="btn_quick_demo",
+                    )
+                    if quick_demo:
+                        st.session_state["origin_input"] = "Lotte Mart Quận 7"
+                        st.session_state["dest_input"] = "ĐH Tôn Đức Thắng"
 
             preset_triggered, preset_tide_level, preset_dep_time, override_vehicle = _render_presets_and_directory()
+            preset_triggered = preset_triggered or quick_demo
             if override_vehicle is not None:
                 current_vehicle_enum = override_vehicle
 

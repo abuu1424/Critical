@@ -267,10 +267,11 @@ def applied_route_summary(slot: SlotPlan, computation: Any) -> Optional[str]:
     safe_m = float(getattr(safe, "total_length_m", 0.0) or 0.0)
     short_m = float(getattr(short, "total_length_m", 0.0) or 0.0)
     detour_m = max(0.0, safe_m - short_m)
-    parts = [f"{tr('Tuyến đang xem')} {slot.start:%H:%M}", f"{_num(safe_m / 1000.0, 2)} km"]
-    parts.append(f"{tr('đi vòng')} +{detour_m:.0f} m" if detour_m >= 1 else tr("trùng tuyến ngắn nhất"))
+    nb = " "  # khoảng trắng không ngắt dòng: số và đơn vị không bị tách sang hai dòng ("~0" / "cm")
+    parts = [f"{tr('Tuyến đang xem')} {slot.start:%H:%M}", f"{_num(safe_m / 1000.0, 2)}{nb}km"]
+    parts.append(f"{tr('đi vòng')} +{detour_m:.0f}{nb}m" if detour_m >= 1 else tr("trùng tuyến ngắn nhất"))
     if slot.safe_depth_cm is not None:
-        parts.append(f"{tr('nước sâu nhất')} ~{slot.safe_depth_cm:.0f} cm")
+        parts.append(f"{tr('nước sâu nhất')} ~{slot.safe_depth_cm:.0f}{nb}cm")
     return " · ".join(parts)
 
 
