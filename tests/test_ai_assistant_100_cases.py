@@ -239,6 +239,203 @@ def _model_answer(**fields: object) -> SimpleNamespace:
     return SimpleNamespace(is_fallback=False, json_data={"confidence": 0.96, **fields})
 
 
+def _grounding_provider(
+    monkeypatch: pytest.MonkeyPatch, replies: dict[str, dict[str, object]],
+) -> None:
+    """Send supplied interpretations through the real validation and chat flow."""
+    monkeypatch.setenv("GROQ_API_KEY", "grounding-test-placeholder")
+
+    def model(*, prompt: str, **_kwargs: object) -> SimpleNamespace:
+        query = prompt.split("TIN NHẮN MỚI: ", 1)[1]
+        return _model_answer(**replies[query])
+
+    monkeypatch.setattr("src.ai.conversation_context.execute_llm_request", model)
+    monkeypatch.setattr("src.ai.llm_provider.call_groq_rest", Mock(side_effect=requests.Timeout))
+
+
+@pytest.mark.parametrize("offline", (False, True), ids=["provider-json", "offline-rules"])
+def test_chat_grounding_flood_question_with_choices_does_not_save(
+    offline: bool, orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A choice between flood levels is a question even without punctuation."""
+    query = "Cầu Kênh Tẻ đang ngập sâu hay ngập nhẹ"
+    _grounding_provider(monkeypatch, {
+        query: {
+            "kind": "report", "operation": "new", "report_location": "Cầu Kênh Tẻ",
+            "report_flood_status": "deep",
+            "evidence": {"report_location": "Cầu Kênh Tẻ", "report_flood_status": "ngập sâu"},
+        },
+    })
+
+    reply = _send(_session(), orchestrator, query, offline=offline)
+
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+    assert reply.branch_code == "AREA_STATUS", reply.content
+    assert "Cầu Kênh Tẻ" in reply.content
+
+
+def test_chat_grounding_ambiguous_flood_lookup_asks_for_the_road(
+    orchestrator: FloodPipelineOrchestrator,
+) -> None:
+    """A short statement can start a lookup without turning later replies into a report."""
+    state = _session()
+
+    first = _send(state, orchestrator, "Tân Thuận ngập")
+    assert first.branch_code == "CLARIFY", first.content
+    assert "kiểm tra" in first.content.casefold() and "báo ngập" in first.content.casefold()
+    assert "Tân Thuận" in first.content
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+
+    second = _send(state, orchestrator, "Kiểm tra")
+    assert second.branch_code == "CLARIFY", second.content
+    assert "đường" in second.content.casefold()
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+
+    final = _send(state, orchestrator, "Đường Nguyễn Thị Thập")
+    assert final.branch_code == "AREA_STATUS", final.content
+    assert "Nguyễn Thị Thập" in final.content
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+
+
+def test_chat_grounding_report_choice_keeps_location_and_can_be_cancelled(
+    orchestrator: FloodPipelineOrchestrator,
+) -> None:
+    """Selecting report retains the place and waits for ground observations."""
+    state = _session()
+    assert _send(state, orchestrator, "RMIT ngập").branch_code == "CLARIFY"
+    assert _send(state, orchestrator, "Báo ngập").branch_code == "CLARIFY"
+    assert state.session_state["chat_context"].report_location == "RMIT"
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+    assert _send(state, orchestrator, "Hủy báo ngập").branch_code == "CHAT"
+    assert state.session_state["chat_context"].report_location is None
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+    assert _send(state, orchestrator, "RMIT ngập").branch_code == "CLARIFY"
+    assert _send(state, orchestrator, "Báo ngập").branch_code == "CLARIFY"
+    assert _send(state, orchestrator, "Khoảng 30 cm").branch_code == "REPORT"
+    row, = orchestrator.db_manager.get_recent_user_feedback()
+    assert (row["location_name"], row["water_depth_cm"]) == ("RMIT", 30)
+
+
+def test_chat_grounding_distance_is_not_a_flood_depth(orchestrator: FloodPipelineOrchestrator) -> None:
+    """A distance to a landmark leaves the water depth unanswered."""
+    reply = _send(_session(), orchestrator, "Báo ngập tại RMIT, cách cổng khoảng 1 m")
+    assert reply.branch_code == "CLARIFY", reply.content
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+
+
+@pytest.mark.parametrize(("observation", "expected_cm"), [("15 cm", 15), ("0,3 m", 30), ("2 tấc", 20)])
+def test_chat_grounding_saves_depth_from_user_units(
+    observation: str, expected_cm: int,
+    orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Persist the measured depth even if the model supplied a different number."""
+    query = f"Báo ngập tại RMIT, nước sâu {observation}"
+    _grounding_provider(monkeypatch, {
+        query: {
+            "kind": "report", "operation": "new", "report_location": "RMIT", "report_depth_cm": 80,
+            "evidence": {"report_location": "RMIT", "report_depth_cm": observation},
+        },
+    })
+
+    reply = _send(_session(), orchestrator, query, offline=False)
+
+    assert reply.branch_code == "REPORT", reply.content
+    row, = orchestrator.db_manager.get_recent_user_feedback()
+    assert row["water_depth_cm"] == expected_cm
+
+
+@pytest.mark.parametrize("offline", (False, True), ids=["provider-json", "offline-rules"])
+def test_chat_grounding_conflicting_measurements_require_clarification(
+    offline: bool, orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A model quoting just one number cannot choose between conflicting observations."""
+    query = "Báo ngập tại RMIT, nước sâu 15 cm hoặc 30 cm"
+    _grounding_provider(monkeypatch, {
+        query: {
+            "kind": "report", "operation": "new", "report_location": "RMIT", "report_depth_cm": 15,
+            "evidence": {"report_location": "RMIT", "report_depth_cm": "15 cm"},
+        },
+    })
+
+    reply = _send(_session(), orchestrator, query, offline=offline)
+
+    assert reply.branch_code == "CLARIFY", reply.content
+    assert "độ sâu" in reply.content.casefold()
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+
+
+@pytest.mark.parametrize("offline", (False, True), ids=["provider-json", "offline-rules"])
+def test_chat_grounding_missing_place_keeps_depth_until_next_turn(
+    offline: bool, orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A location-only reply completes the pending report with its earlier measurement."""
+    query = "Chỗ mình ngập 30 cm"
+    _grounding_provider(monkeypatch, {
+        query: {"kind": "report", "operation": "new", "report_depth_cm": 30,
+                "evidence": {"report_depth_cm": "30 cm"}},
+        "RMIT": {"kind": "report", "operation": "continue", "report_location": "RMIT",
+                 "evidence": {"report_location": "RMIT"}},
+    })
+    state = _session()
+
+    first = _send(state, orchestrator, query, offline=offline)
+    assert first.branch_code == "CLARIFY", first.content
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+    final = _send(state, orchestrator, "RMIT", offline=offline)
+
+    assert final.branch_code == "REPORT", final.content
+    row, = orchestrator.db_manager.get_recent_user_feedback()
+    assert (row["location_name"], row["water_depth_cm"]) == ("RMIT", 30)
+    assert not state.session_state["chat_context"].pending_report
+
+
+def test_chat_grounding_new_unknown_place_cannot_save_report_at_old_place(
+    orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A new unresolved location cannot use the pending report's old location."""
+    first_query = "Mình muốn báo ngập tại RMIT"
+    next_query = "Báo ngập chỗ khác tại Quán Mây Tím, nước ngập 20 cm"
+    _grounding_provider(monkeypatch, {
+        first_query: {
+            "kind": "report", "operation": "new", "report_location": "RMIT",
+            "evidence": {"report_location": "RMIT"},
+        },
+        next_query: {
+            "kind": "report", "operation": "new", "report_location": "Quán Mây Tím",
+            "report_depth_cm": 20,
+            "evidence": {"report_location": "Quán Mây Tím", "report_depth_cm": "20 cm"},
+        },
+    })
+    state = _session()
+    _send(state, orchestrator, first_query, offline=False)
+    assert state.session_state["chat_context"].report_location == "RMIT"
+
+    reply = _send(state, orchestrator, next_query, offline=False)
+
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+    assert reply.branch_code == "CLARIFY", reply.content
+
+
+def test_chat_grounding_respects_explicit_route_direction(
+    orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both places can appear in the evidence while the model has swapped their roles."""
+    query = "Từ RMIT đến SECC"
+    _grounding_provider(monkeypatch, {
+        query: {
+            "kind": "route", "operation": "new", "origin": "SECC", "destination": "RMIT",
+            "evidence": {"origin": "SECC", "destination": "RMIT"},
+        },
+    })
+    state = _session()
+
+    reply = _send(state, orchestrator, query, offline=False)
+
+    assert reply.branch_code in ROUTE_ANSWERS, reply.content
+    trace = state.session_state["last_trace"]
+    assert trace is not None and (trace.intent.origin, trace.intent.destination) == ("RMIT", "SECC")
+
+
 @pytest.mark.parametrize("mode", ("online", "timeout", "offline"))
 @pytest.mark.parametrize(("area_key", "query", "has_conditions"), WEATHER_CASES)
 def test_weather_chat_uses_only_available_current_evidence(

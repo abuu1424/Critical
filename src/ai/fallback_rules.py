@@ -230,6 +230,20 @@ class StaticFallbackExtractor:
         return None
 
     @classmethod
+    def stated_report_status(cls, text: str) -> Optional[FloodReportStatus]:
+        """Read a stated flood condition without assigning a default severity."""
+        status = cls.qualitative_report_status(text)
+        if status is not None:
+            return status
+        if re.search(r"\b(?:ngap sau|ngap nang|lut banh|chet may|nuoc chay rat xiet|sau qua)\b", text):
+            return FloodReportStatus.DEEP
+        if re.search(r"\b(?:nua banh|ngap banh|toi gam|ngap nhe)\b", text):
+            return FloodReportStatus.SHALLOW
+        if re.search(r"\b(?:kho rao|het ngap|rut het|rut nuoc|tanh mua|khong con ngap|khong ngap)\b", text):
+            return FloodReportStatus.DRY
+        return None
+
+    @classmethod
     def report_location_mentions(cls, normalized_query: str) -> list[str]:
         """Return distinct named places, collapsing shorter aliases of one place."""
         matches = []
@@ -299,7 +313,10 @@ class StaticFallbackExtractor:
         is_routing_query = (
             bool(origin and destination) or has_routing_phrase or explicit_route_pair
         ) and not has_explicit_report_prefix
-        asks_about_depth = bool(re.search(r"\b(?:khong|ko|k)\s*[?!.]*$", norm_query))
+        asks_about_depth = (
+            bool(re.search(r"\b(?:khong|ko|k)\s*[?!.]*$", norm_query))
+            or cls.asks_flood_status_choice(norm_query)
+        )
         negates_comparison = bool(re.search(
             r"\b(?:khong|chua)\s+ngap\s+(?:toi|den|ngang|qua|cham|nua)\b",
             norm_query,
@@ -320,30 +337,8 @@ class StaticFallbackExtractor:
             if report_depth_cm is not None:
                 report_status = FloodReportStatus.from_depth_cm(report_depth_cm)
             # 2. Chi mo ta bang loi -> suy muc do ngap tu cum tu
-            elif qualitative_status is not None:
-                report_status = qualitative_status
-            elif any(
-                w in norm_query
-                for w in ["ngap sau", "ngap nang", "lut banh", "chet may", "nuoc chay rat xiet", "sau qua"]
-            ):
-                report_status = FloodReportStatus.DEEP
-            elif any(w in norm_query for w in ["nua banh", "ngap banh", "toi gam", "ngap nhe"]):
-                report_status = FloodReportStatus.SHALLOW
-            elif any(
-                w in norm_query
-                for w in [
-                    "kho rao",
-                    "het ngap",
-                    "rut het",
-                    "rut nuoc",
-                    "tanh mua",
-                    "khong con ngap",
-                    "khong ngap",
-                ]
-            ):
-                report_status = FloodReportStatus.DRY
             else:
-                report_status = FloodReportStatus.SHALLOW
+                report_status = cls.stated_report_status(norm_query) or FloodReportStatus.SHALLOW
 
             reported_places = cls.report_location_mentions(norm_query)
             if len(reported_places) == 1:
@@ -419,7 +414,8 @@ class StaticFallbackExtractor:
 
     # Regex bat so do sau ngap trong cau bao cao: "30cm", "0.3m", "2 tac", "1m5"
     DEPTH_PATTERN = re.compile(
-        r"(?P<value>-?\d+(?:[.,]\d+)?)\s*(?P<unit>cm|centimet|xang-ti-met|met|m|tac)\b",
+        r"(?<![\w/])(?:(?P<met>-?\d+)\s*m\s*(?P<dec>\d)|"
+        r"(?P<value>-?\d+(?:[.,]\d+)?)\s*(?P<unit>cm|centimet|xang-ti-met|met|m|tac))\b",
         re.IGNORECASE,
     )
     DEPTH_UNIT_TO_CM = {
@@ -431,6 +427,33 @@ class StaticFallbackExtractor:
         "tac": 10.0,  # 1 tac = 1 dm = 10 cm
     }
 
+    @staticmethod
+    def asks_flood_status_choice(normalized_query: str) -> bool:
+        """Recognize a question comparing two flood conditions without a question mark."""
+        return bool(re.search(
+            r"\bngap\b[^,.?!]*\b(?:hay(?: la)?|hoac)\s+(?:ngap|nhe|sau|kho rao|khong)\b",
+            normalized_query,
+        ))
+
+    @classmethod
+    def report_measurements(cls, raw_query: str) -> tuple[Optional[float], ...]:
+        """Read measurements in cm and retain invalid entries for clarification."""
+        text = strip_vietnamese_accents(raw_query.casefold())
+        depths = []
+        for match in cls.DEPTH_PATTERN.finditer(text):
+            clause = re.split(r"[,;.!?]", text[:match.start()])[-1]
+            cues = re.findall(r"\b(?:cach|dai|trieu|ngap|nuoc|sau)\b", clause)
+            if cues and cues[-1] in {"cach", "dai", "trieu"}:
+                continue
+            if match["met"] is not None:
+                meters = f'{match["met"]}.{match["dec"]}'
+                depth = float(meters) * 100.0
+            else:
+                value = float(match["value"].replace(",", "."))
+                depth = value * cls.DEPTH_UNIT_TO_CM[match["unit"]]
+            depths.append(round(depth, 1) if 0.0 <= depth <= MAX_REPORT_DEPTH_CM else None)
+        return tuple(depths)
+
     @classmethod
     def _extract_report_depth_cm(cls, normalized_query: str) -> Optional[float]:
         """
@@ -439,25 +462,8 @@ class StaticFallbackExtractor:
         Ho tro: "30cm", "0.3m", "2 tac", "1m5" (1.5m) va tra ve None neu khong co
         so lieu hop le trong khoang [0, 200] cm. Ham thuan tuy, 100% tat dinh.
         """
-        # Dang viet tat "1m5" = 1.5m (pho bien trong van noi)
-        compact = re.search(r"(?P<met>-?\d+)\s*m\s*(?P<dec>\d)\b", normalized_query)
-        if compact:
-            depth_cm = (int(compact.group("met")) + int(compact.group("dec")) / 10.0) * 100.0
-            return round(depth_cm) if 0.0 <= depth_cm <= MAX_REPORT_DEPTH_CM else None
-
-        match = cls.DEPTH_PATTERN.search(normalized_query)
-        if not match:
-            return None
-
-        try:
-            value = float(match.group("value").replace(",", "."))
-        except ValueError:
-            return None
-
-        depth_cm = value * cls.DEPTH_UNIT_TO_CM.get(match.group("unit").lower(), 1.0)
-        if not (0.0 <= depth_cm <= MAX_REPORT_DEPTH_CM):
-            return None
-        return round(depth_cm, 1)
+        depths = cls.report_measurements(normalized_query)
+        return depths[0] if depths else None
 
     @classmethod
     def _extract_origin_destination(cls, query: str) -> Tuple[Optional[str], Optional[str]]:
