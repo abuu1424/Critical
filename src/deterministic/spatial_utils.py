@@ -30,10 +30,10 @@ _HYPHEN_ADMIN_RE = re.compile(
 )
 _DUONG_SO_RE = re.compile(r"^duong\s+so\s+\d+\b")
 _HOUSE_NUM_RE = re.compile(
-    r"^(?:so\s+|hem\s+|ngo\s+)?\d+[a-z0-9/\-]*\s+(?:(?:duong|pho|hem|quoc lo|tinh lo|dai lo)\s+(?!so\b))?"
+    r"^(?:so\s+|hem\s+|ngo\s+)?\d+[a-z0-9/\-]*\s+(?:(?:duong(?!\s+(?:quang\s+dong|ba\s+trac|cat\s+loi)\b)|pho|hem|quoc lo|tinh lo|dai lo)\s+(?!so\b))?"
 )
 _PREFIX_RE = re.compile(
-    r"^(?:duong(?!\s+(?:quang\s+dong|ba\s+trac)\b)|dai lo|pho|tuyen|khu vuc|dia diem|o|tai)\s+"
+    r"^(?:duong(?!\s+(?:quang\s+dong|ba\s+trac|cat\s+loi)\b)|dai lo|pho|tuyen|khu vuc|dia diem|o|tai)\s+"
 )
 _ADMIN_SUFFIX_RE = re.compile(
     r"\s*(?:,|\s+)\b(?:quan\s*7|q\.?\s*7|quan\s*8|q\.?\s*8|quan\s*4|q\.?\s*4|huyen\s*nha\s*be|nha\s*be|tp\.?\s*hcm)\b.*$"
@@ -1264,13 +1264,28 @@ class SpatialService:
             headers={"User-Agent": "FloodAwareRouteAssistant/1.0 (HCMUS-CSC10014)"},
         )
         try:
+            distinctive_q_tokens = [
+                t
+                for t in re.split(r"[\s,/.\-]+", norm_key)
+                if t and t not in _GENERIC_LOC_TOKENS and len(t) >= 3
+            ]
             with urllib.request.urlopen(arcgis_req, timeout=2.5) as resp:
                 arc_data = json.loads(resp.read().decode("utf-8"))
                 for cand in arc_data.get("candidates", []):
                     score = float(cand.get("score", 0.0))
                     loc = cand.get("location", {})
                     addr_norm = strip_vietnamese_accents(str(cand.get("address", "")))
-                    if score >= 82.0 and "lat" not in loc and "y" in loc and "x" in loc:
+                    has_token_overlap = (
+                        not distinctive_q_tokens
+                        or any(tok in addr_norm for tok in distinctive_q_tokens)
+                    )
+                    if (
+                        score >= 82.0
+                        and (score >= 95.0 or has_token_overlap)
+                        and "lat" not in loc
+                        and "y" in loc
+                        and "x" in loc
+                    ):
                         lat_a, lon_a = float(loc["y"]), float(loc["x"])
                         if (
                             10.620 <= lat_a <= 10.768

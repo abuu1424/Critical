@@ -283,10 +283,18 @@ class PathSegmentProfile(BaseModel):
     """Thong tin chi tiet cua mot tuyen duong."""
     path_type: str = Field(..., description="'shortest' hoac 'flood_aware'")
     node_ids: List[int]
+    raw_node_ids: List[str] = Field(
+        default_factory=list,
+        description="Danh sach node ID goc (string) tren do thi dinh tuyen de UI tra cuu canh chinh xac",
+    )
     coordinates: List[Tuple[float, float]] = Field(default_factory=list)
     total_length_m: float = Field(..., ge=0.0)
     average_risk_score: float = Field(..., ge=0.0, le=1.0)
     max_sink_depth_m: float = Field(..., ge=0.0)
+    edge_water_depths_m: List[float] = Field(
+        default_factory=list,
+        description="Do sau nuoc (m) uoc tinh theo tung canh cua tuyen tai thoi diem dinh tuyen",
+    )
     elevation_profile: List[ElevationPoint] = Field(default_factory=list)
     turn_by_turn_steps: List[str] = Field(
         default_factory=list,
