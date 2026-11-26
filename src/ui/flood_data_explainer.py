@@ -165,8 +165,8 @@ def build_explainer_html(
             "Đoạn nào ước tính sâu hơn mức này thì bị loại khỏi đường an toàn.",
         ),
         (
-            "Rủi ro %",
-            "Điểm rủi ro ngập trung bình của tuyến theo mô hình, từ 0% (khô) đến 100% (ngập sâu). "
+            "Điểm rủi ro mô hình",
+            "Điểm rủi ro ngập trung bình của tuyến theo mô hình, từ 0 (khô) đến 100 (ngập sâu). "
             "Dùng để so sánh hai tuyến với nhau, không phải xác suất ngập.",
         ),
     ]

@@ -42,7 +42,8 @@ def _computation(safe_m: float, short_m: float) -> NS:
 
 def test_applied_route_summary_names_hour_length_detour_and_depth():
     line = panel.applied_route_summary(_slot(8, depth=6.0), _computation(1250.0, 850.0))
-    assert line == "Tuyến đang xem 15:00 · 1,25 km · đi vòng +400 m · nước sâu nhất ~6 cm"
+    nb = " "  # số và đơn vị dính nhau, không bị ngắt dòng
+    assert line == f"Tuyến đang xem 15:00 · 1,25{nb}km · đi vòng +400{nb}m · nước sâu nhất ~6{nb}cm"
 
 
 def test_applied_route_summary_when_safe_route_is_the_shortest():
@@ -183,3 +184,38 @@ def test_app_route_field_sync_writes_to_apps_own_state(monkeypatch):
     assert state["_route_field_sync"] == ["ui_dest_field"]
     app._apply_route_field_sync()
     assert state["ui_dest_field"] == "RMIT" and "_route_field_sync" not in state
+
+
+# ----------------------------------------------------------------------------- đợt sửa cho buổi demo (27/11)
+def test_route_cards_name_the_model_risk_score_not_a_probability():
+    """Trước đây ghi "Rủi ro: 85%" cạnh "Gần như khô ráo", người xem hiểu là 85% khả năng ngập."""
+    import inspect
+
+    from src.ui import liquid_glass_theme
+
+    src = inspect.getsource(liquid_glass_theme.render_route_results_cards)
+    assert "• Rủi ro:" not in src and src.count("Điểm rủi ro mô hình:") == 3 and "/100</b>" in src
+    assert "không phải xác suất ngập" in liquid_glass_theme._RISK_TIP
+
+
+def test_tide_chart_axis_follows_today_not_a_fixed_date():
+    from src.ui.charts import _simulation_month_label, build_flood_hub_forecast_chart
+
+    fig = build_flood_hub_forecast_chart(RainLevel.HEAVY, now=datetime(2026, 11, 27, 9, 0))
+    assert fig.data[0].x[0] == "11/18" and fig.data[1].x[-1] == "12/01"
+    assert fig.layout.xaxis.title.text == "Ngày mô phỏng (Tháng 11–12)"
+    assert _simulation_month_label(datetime(2026, 11, 15)) == "Ngày mô phỏng (Tháng 11)"
+
+
+def test_turn_steps_drop_the_emoji_already_shown_in_the_icon_column():
+    assert map_page.strip_step_emoji("1. 🏁 Chặng 1: Từ Lotte Mart") == "1. Chặng 1: Từ Lotte Mart"
+    assert map_page.strip_step_emoji("2. ⬆️ Chặng 2: Đi thẳng") == "2. Chặng 2: Đi thẳng"
+    assert map_page.strip_step_emoji("4. Chặng 4: (850m)") == "4. Chặng 4: (850m)"
+    assert map_page.strip_step_emoji("Không có số thứ tự") == "Không có số thứ tự"
+
+
+def test_plan_table_toolbar_is_hidden_so_it_does_not_cover_the_summary():
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parents[1] / "assets" / "ui_v2.css").read_text(encoding="utf-8")
+    assert '.st-key-trip_plan_results [data-testid="stElementToolbar"]' in css

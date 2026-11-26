@@ -195,6 +195,11 @@ def _estimate_travel_minutes(length_m: float, vehicle: VehicleType) -> int:
     return max(2, round(length_m / speed_m_per_min))
 
 
+# Trước đây ghi "Rủi ro: 85%" cạnh nhãn "Gần như khô ráo": người xem hiểu là 85% khả năng ngập.
+# Đây là điểm so sánh của mô hình (0–100), nên ghi đúng tên và thang điểm, giải thích khi rê chuột.
+_RISK_TIP = 'title="Điểm so sánh hai tuyến theo mô hình, từ 0 (khô) đến 100 (ngập sâu); không phải xác suất ngập."'
+
+
 def render_route_results_cards(
     computation: Optional[ComputationResult],
     active_vehicle: VehicleType = VehicleType.SCOOTER,
@@ -260,14 +265,14 @@ def render_route_results_cards(
     )
 
     if same_route:
-        safe_risk_line = f'• Rủi ro: <b style="color:#1B2430;">{safe_risk:.0f}%</b> (trùng tuyến ngắn nhất)<br>'
+        safe_risk_line = f'• <span {_RISK_TIP}>Điểm rủi ro mô hình:</span> <b style="color:#1B2430;">{safe_risk:.0f}/100</b> (trùng tuyến ngắn nhất)<br>'
         safe_detour_line = '• Đi vòng: <b style="color:#1B2430;">không cần</b>'
         footer_html = (
             '<span>✅ Tuyến ngắn nhất cũng là tuyến ít rủi ro nhất, không cần đi vòng.</span>'
         )
     else:
         safe_risk_line = (
-            f'• Rủi ro: <b style="color:#1B2430;">{safe_risk:.0f}%</b> '
+            f'• <span {_RISK_TIP}>Điểm rủi ro mô hình:</span> <b style="color:#1B2430;">{safe_risk:.0f}/100</b> '
             f'(Giảm <b style="color:#1B2430;">{c.risk_reduction_percent:.1f}%</b>)<br>'
         )
         safe_detour_line = f'• Đi vòng: <b style="color:#1B2430;">+{detour_str}</b> ({diff_min_txt})'
@@ -295,7 +300,7 @@ def render_route_results_cards(
         f'<span class="badge-risk-{short_level}" style="{badge_style[short_level]}">{html.escape(short_badge)}</span>'
         f'</div>'
         f'<div class="route-meta-detail" style="color:#3A4350;">'
-        f'• Rủi ro: <b style="color:#1B2430;">{short_risk:.0f}%</b><br>'
+        f'• <span {_RISK_TIP}>Điểm rủi ro mô hình:</span> <b style="color:#1B2430;">{short_risk:.0f}/100</b><br>'
         f'• Gầm xe: <span class="count-up-num" data-target="{clearance_cm:.0f}" data-decimals="0" data-suffix=" cm" style="color:#1B2430; font-weight:700;">{clearance_cm:.0f} cm</span> (Chết máy)'
         f'</div>'
         f'</div>'
