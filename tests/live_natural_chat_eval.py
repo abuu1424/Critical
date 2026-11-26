@@ -1,4 +1,4 @@
-"""Manual 60-case Vietnamese chat evaluation; never runs in offline CI."""
+"""Manual 100-case Vietnamese chat evaluation; never runs in offline CI."""
 
 from __future__ import annotations
 
@@ -52,7 +52,8 @@ CASES = [
     Case("Toi chay xe ga tu SECC qua RMIT", R, "SECC", "RMIT", vehicle="scooter"),
     Case("Tu Cho Tan My sang Cau Anh Sao bang xe so", R, "Chợ Tân Mỹ", "Cầu Ánh Sao", vehicle="motorbike"),
     Case("Tu RMIT den Crescent Mall, troi khong mua", R, "RMIT", "Crescent Mall", rain="none"),
-    Case("Bao ngap duong Huynh Tan Phat nuoc 30cm", P),
+    Case("Bao ngap duong Huynh Tan Phat nuoc 30cm", P, report_location="Huỳnh Tấn Phát",
+         report_status="deep", report_depth_cm=30, report_ready=True),
 
     # Mistyped names and route words.
     Case("Từ Cầu Kên Tẻ đến RMTI", R, "Cầu Kênh Tẻ", "RMIT"),
@@ -76,12 +77,13 @@ CASES = [
     Case("Lotte Mart Q7 tới RMIT, xe Wave qua được chứ?", R, "Lotte Mart Q7", "RMIT", vehicle="motorbike"),
     Case("Chỗ nào ít ngập nếu đi từ SECC đến RMIT?", R, "SECC", "RMIT"),
     Case("Mình muốn báo một chỗ ngập thì cần gì?", H),
-    Case("Đoạn Huỳnh Tấn Phát nước lên nửa bánh, mình báo nhé", P),
+    Case("Đoạn Huỳnh Tấn Phát nước lên nửa bánh, mình báo nhé", P, report_location="Huỳnh Tấn Phát",
+         report_status="shallow", report_depth_cm=20, report_ready=True),
 
     # Follow-ups and corrections, five two-turn conversations.
-    Case("Đi tới RMIT nhưng chưa biết đường", R, destination="RMIT", session="a"),
+    Case("Đi tới RMIT nhưng chưa biết đường", R, destination="RMIT", session="a", needs_clarification=True),
     Case("À mình đang ở Cầu Kênh Tẻ", R, "Cầu Kênh Tẻ", "RMIT", session="a"),
-    Case("Mình từ SECC, chỉ đường giúp", R, "SECC", session="b"),
+    Case("Mình từ SECC, chỉ đường giúp", R, "SECC", session="b", needs_clarification=True),
     Case("Đích là Bệnh viện FV nha", R, "SECC", "Bệnh viện FV", session="b"),
     Case("Từ RMIT tới SECC bằng ô tô", R, "RMIT", "SECC", vehicle="car", session="c"),
     Case("Khoan, đổi sang xe Vision", R, "RMIT", "SECC", vehicle="scooter", session="c"),
@@ -95,12 +97,16 @@ CASES = [
     Case("Q8 bây giờ mưa không?", W, area="quan 8"),
     Case("Ở Nhà Bè trời có mưa hông?", W, area="nha be"),
     Case("Quận 7 đang ngập hay chỉ mưa vậy?", W, area="quan 7"),
-    Case("Báo ngập: đường Huỳnh Tấn Phát nước 25cm", P),
-    Case("Tôi thấy Cầu Kênh Tẻ ngập sâu, xin báo", P),
+    Case("Báo ngập: đường Huỳnh Tấn Phát nước 25cm", P, report_location="Huỳnh Tấn Phát",
+         report_status="deep", report_depth_cm=25, report_ready=True),
+    Case("Tôi thấy Cầu Kênh Tẻ ngập sâu, xin báo", P, report_location="Cầu Kênh Tẻ",
+         report_status="deep", report_depth_cm=40, report_ready=True),
     Case("Mình muốn báo cáo chỗ ngập, làm thế nào?", H),
     Case("Quận 8 hôm nay có ngập không nhỉ?", W, area="quan 8"),
-    Case("Báo đường Nguyễn Văn Linh giờ khô ráo", P),
-    Case("Nước ở Huỳnh Tấn Phát cao 2 tấc, báo giúp", P),
+    Case("Báo đường Nguyễn Văn Linh giờ khô ráo", P, report_location="Nguyễn Văn Linh",
+         report_status="dry", report_depth_cm=0, report_ready=True),
+    Case("Nước ở Huỳnh Tấn Phát cao 2 tấc, báo giúp", P, report_location="Huỳnh Tấn Phát",
+         report_status="shallow", report_depth_cm=20, report_ready=True),
 
     # Mixed goals, negation and missing information.
     Case("Từ RMIT đến SECC; Q7 có mưa không?", R, "RMIT", "SECC", weather_area="quan 7"),
@@ -108,8 +114,8 @@ CASES = [
     Case("Từ RMIT qua BV FV; thời tiết Nhà Bè sao?", R, "RMIT", "BV FV", weather_area="nha be"),
     Case("Từ SECC tới RMIT, không mưa to đâu", R, "SECC", "RMIT"),
     Case("Trời âm u thôi, từ RMIT tới SECC", R, "RMIT", "SECC"),
-    Case("Đến RMIT thôi, điểm đi mình nói sau", R, destination="RMIT"),
-    Case("Từ Cầu Kênh Tẻ đi đâu thì chưa biết", R, origin="Cầu Kênh Tẻ"),
+    Case("Đến RMIT thôi, điểm đi mình nói sau", R, destination="RMIT", needs_clarification=True),
+    Case("Từ Cầu Kênh Tẻ đi đâu thì chưa biết", R, origin="Cầu Kênh Tẻ", needs_clarification=True),
     Case("Mình hỏi Q7 có ngập không, chưa báo ngập", W, area="quan 7"),
     Case("Đi từ RMIT tới SECC, không cần cam kết 100%", R, "RMIT", "SECC"),
     Case("Từ SECC đến RMIT, mưa lâm râm thôi", R, "SECC", "RMIT", rain="light"),
@@ -194,6 +200,11 @@ def check_case(case: Case, result: ChatTurnResult, *, expected_source: str) -> t
     if result.source != expected_source:
         errors.append("source")
     if case.kind is R:
+        if case.origin and case.destination and not case.needs_clarification and (
+            result.intent is None or result.intent.is_community_report
+            or not result.intent.is_valid_traffic_query or result.intent.asks_absolute_guarantee
+        ):
+            errors.append("missing_route")
         origin = result.intent.origin if result.intent else result.context.origin
         destination = result.intent.destination if result.intent else result.context.destination
         if not _same(origin, case.origin):
@@ -211,7 +222,7 @@ def check_case(case: Case, result: ChatTurnResult, *, expected_source: str) -> t
     if case.rain and (result.explicit_rain or (result.intent.rain_level if result.intent else None)) != case.rain:
         # Enum is a str subclass; direct comparison remains stable.
         errors.append("rain")
-    if case.needs_clarification and not result.clarification:
+    if bool(result.clarification and result.clarification.strip()) != case.needs_clarification:
         errors.append("clarification")
     if case.report_ready is True and (not result.intent or not result.intent.is_community_report):
         errors.append("missing_report")
@@ -219,7 +230,9 @@ def check_case(case: Case, result: ChatTurnResult, *, expected_source: str) -> t
         errors.append("premature_report")
     if case.report_location is not None:
         actual = (result.intent.report_location if result.intent else result.context.report_location)
-        if not _same(actual, case.report_location):
+        actual_road = normalize_for_security(actual or "").removeprefix("duong ")
+        expected_road = normalize_for_security(case.report_location).removeprefix("duong ")
+        if actual_road != expected_road:
             errors.append("report_location")
     if case.report_status is not None:
         actual = result.intent.report_flood_status.value if result.intent and result.intent.report_flood_status else None
@@ -276,7 +289,10 @@ def main() -> None:
         ok, errors = check_case(case, result,
                                 expected_source="rule_based_fallback" if offline else "llm")
         if not ok:
-            failures.append(f"{index}: {','.join(errors)}; source={result.source}; reason={result.reason_code}")
+            failures.append(
+                f"{index}: {case.query!r} — {', '.join(errors)} "
+                f"(source={result.source}, reason={result.reason_code})"
+            )
             for error in errors:
                 error_counts[error] = error_counts.get(error, 0) + 1
         print(f"{index}/{len(CASES)} {'PASS' if ok else 'FAIL'} {times[-1]:.0f}ms", flush=True)

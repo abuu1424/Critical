@@ -28,7 +28,8 @@ from src.ai.guardrails import (
 )
 from src.ai.llm_provider import execute_llm_request
 from src.ai.location_status import render_street_status
-from src.ai.conversation_context import ChatKind, ChatTurnResult, _fallback_turn
+from src.ai.conversation_context import ChatKind, ChatTurnResult, PendingTask, _fallback_turn
+from src.ai.fallback_rules import StaticFallbackExtractor
 from src.ai.web_knowledge import is_specific_ward_key, match_weather_ward_area
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator, PipelineExecutionTrace
 from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch, VehicleType
@@ -280,12 +281,36 @@ def process_user_chat_turn(
             timestamp=now_str, badge=understanding.source, branch_code="CLARIFY",
         ), None
 
+    if understanding is not None and understanding.queried_flood_road:
+        place = understanding.queried_flood_road
+        db_manager = getattr(orchestrator, "db_manager", None)
+        status = render_street_status(
+            f"{place} có ngập không?", db_manager,
+            rain_service=getattr(orchestrator, "rain_service", None),
+            offline=force_fallback, model_choice=model_choice, groq_api_key=groq_api_key,
+        ) if db_manager is not None else None
+        reply, badge = status or (
+            f"{place}: mình chưa có dữ liệu xác minh tình trạng ngập hiện tại.",
+            understanding.source,
+        )
+        return ChatMessage(
+            role="assistant", content=reply, timestamp=now_str, badge=badge, branch_code="AREA_STATUS",
+        ), None
+
+    if (
+        understanding is not None and understanding.clarification
+        and understanding.context.pending_task in (PendingTask.FLOOD_CHOICE, PendingTask.FLOOD_LOOKUP)
+    ):
+        return ChatMessage(
+            role="assistant", content=understanding.clarification, timestamp=now_str,
+            badge=understanding.source, branch_code="CLARIFY",
+        ), None
+
     # Nhánh Web Master Agent: câu hỏi chuyên sâu về lộ trình, so sánh xe, triều, lịch sử, báo cáo cộng đồng & tính năng Web
     norm_for_agent = normalize_for_security(raw_query)
     is_confirmed_report = (
         understanding is not None
         and understanding.kind == ChatKind.REPORT
-        and understanding.intent is not None
     )
     is_confirmed_route = (
         understanding is not None
@@ -392,7 +417,7 @@ def process_user_chat_turn(
     observation = bool(re.search(
         r"\b(?:dang|bi) ngap\b|\bngap (?:toi|den|ngang|qua|nua|sau|nhe)\b",
         normalize_for_security(raw_query),
-    )) and not raw_query.rstrip().endswith("?")
+    )) and not raw_query.rstrip().endswith("?") and not StaticFallbackExtractor.asks_flood_status_choice(norm_for_agent)
     if (is_area_status_question(raw_query) and not observation
             and (understanding is None or understanding.kind not in (ChatKind.REPORT, ChatKind.ROUTE, ChatKind.HELP))
             and getattr(orchestrator, "db_manager", None) is not None):
@@ -418,8 +443,7 @@ def process_user_chat_turn(
                 and bool(rescued.context.origin or rescued.context.destination)
                 and bool(rescued.clarification))
             or rescued.kind in (ChatKind.HELP, ChatKind.SOCIAL)
-            or (rescued.kind == ChatKind.REPORT and rescued.intent is not None
-                and rescued.intent.report_location and rescued.intent.report_flood_status)
+            or (force_fallback and rescued.kind == ChatKind.REPORT and rescued.intent is not None)
             or (rescued.kind == ChatKind.WEATHER and rescued.area)
         ):
             understanding = rescued
