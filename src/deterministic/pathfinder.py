@@ -17,6 +17,7 @@ import math
 import os
 import re
 import time
+import zlib
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 import networkx as nx
@@ -1353,7 +1354,11 @@ class FloodAwarePathfinder:
                 min_dist2 = d2
                 nearest_node = str_id
 
-        return str(nearest_node)
+        if nearest_node is not None:
+            return nearest_node
+        if exclude_node and exclude_node in self.graph:
+            return str(exclude_node)
+        return ""
 
     def apply_community_feedback_at_point(
         self,
@@ -1396,12 +1401,32 @@ class FloodAwarePathfinder:
                 continue
             if distance < closest[0]:
                 closest = (distance, str(edge_id))
-        if closest[0] > max_distance_m or closest[1] is None:
-            return 0
-        return self.apply_community_feedback_to_graph(
-            location_or_road_name=closest[1], reported_status=reported_status,
-            water_depth_cm=water_depth_cm, strict_edge_id=True,
-        )
+
+        updated_local = 0
+        if closest[0] <= max_distance_m and closest[1] is not None:
+            updated_local = self.apply_community_feedback_to_graph(
+                location_or_road_name=closest[1],
+                reported_status=reported_status,
+                water_depth_cm=water_depth_cm,
+                strict_edge_id=True,
+                _propagate_detail=False,
+            )
+
+        if self._is_corridor_graph:
+            for detail_pf in list(FloodAwarePathfinder._SQLITE_DETAIL_PATHFINDER_CACHE.values()):
+                if detail_pf is not None and detail_pf is not self:
+                    updated_local = max(
+                        updated_local,
+                        detail_pf.apply_community_feedback_at_point(
+                            road_name=road_name,
+                            latitude=latitude,
+                            longitude=longitude,
+                            reported_status=reported_status,
+                            water_depth_cm=water_depth_cm,
+                            max_distance_m=max_distance_m,
+                        ),
+                    )
+        return updated_local
 
     # // Pattern B2: Noisy reports — Hàm làm mượt EWMA alpha = 0.35 lọc nhiễu báo cáo cộng đồng
     def apply_community_feedback_to_graph(
@@ -1411,6 +1436,7 @@ class FloodAwarePathfinder:
         water_depth_cm: Optional[float] = None,
         alpha_ewma: float = 0.35,
         strict_edge_id: bool = False,
+        _propagate_detail: bool = True,
     ) -> int:
         """
         [Pattern B2: Noisy reports]
@@ -1453,6 +1479,18 @@ class FloodAwarePathfinder:
 
         if updated_count > 0 and hasattr(self, "_snap_cand_cache"):
             self._snap_cand_cache.clear()
+
+        if _propagate_detail and self._is_corridor_graph:
+            for detail_pf in list(FloodAwarePathfinder._SQLITE_DETAIL_PATHFINDER_CACHE.values()):
+                if detail_pf is not None and detail_pf is not self:
+                    detail_pf.apply_community_feedback_to_graph(
+                        location_or_road_name=location_or_road_name,
+                        reported_status=reported_status,
+                        water_depth_cm=water_depth_cm,
+                        alpha_ewma=alpha_ewma,
+                        strict_edge_id=strict_edge_id,
+                        _propagate_detail=False,
+                    )
         return updated_count
 
     # // Pattern A3: Tide + Rain — Hàm tính độ sâu ngập kết hợp đỉnh triều > 1.35m và lượng mưa
@@ -1469,7 +1507,7 @@ class FloodAwarePathfinder:
         - Ngược lại, tính từ độ trũng lòng chảo (sink_depth_m), hệ số mưa (gamma) và đỉnh triều (> 1.35m).
         """
         gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
-        if gamma <= 0.0 and (tide_level is None or tide_level < 1.40) and "water_depth_m" not in edge_data:
+        if gamma <= 0.0 and (tide_level is None or tide_level <= 1.35) and "water_depth_m" not in edge_data:
             return 0.0
 
         if "water_depth_m" in edge_data and edge_data["water_depth_m"] is not None:
@@ -1493,7 +1531,17 @@ class FloodAwarePathfinder:
         - Ô tô (CAR):            <= 0.45m (45cm)
         Trả về True nếu giữ lại cạnh, False nếu phải tỉa bỏ (Prune).
         """
-        water_depth_m = self.estimate_edge_water_depth_m(edge_data, rain_level, tide_level)
+        wd = edge_data.get("water_depth_m")
+        if wd is not None:
+            water_depth_m = max(0.0, float(wd))
+        else:
+            gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
+            if gamma <= 0.0 and (tide_level is None or tide_level <= 1.35):
+                water_depth_m = 0.0
+            else:
+                sink_depth = float(edge_data.get("sink_depth_m", 0.0))
+                tidal_surge = max(0.0, (tide_level - 1.35) * 0.5) if tide_level else 0.0
+                water_depth_m = max(0.0, (sink_depth * 0.25 * gamma) + tidal_surge)
         return water_depth_m <= vehicle_type.safe_clearance_m
 
     def get_pruned_graph_view(
@@ -1527,7 +1575,10 @@ class FloodAwarePathfinder:
                     )
                     passable_cache[cache_key] = res
                 return res
-            return nx.subgraph_view(target_graph, filter_edge=filter_multi_edge)
+            view = nx.subgraph_view(target_graph, filter_edge=filter_multi_edge)
+            if target_graph is self.graph:
+                self._last_pruned_view = view
+            return view
         else:
             root_graph = getattr(target_graph, "_graph", target_graph)
             node_ok = getattr(target_graph, "_NODE_OK", nx.classes.filters.no_filter)
@@ -1536,7 +1587,7 @@ class FloodAwarePathfinder:
             gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
             tidal_surge = max(0.0, (tide_level - 1.35) * 0.5) if tide_level else 0.0
             water_mult = 0.25 * gamma
-            dry_fast = gamma <= 0.0 and (tide_level is None or tide_level < 1.40)
+            dry_fast = gamma <= 0.0 and (tide_level is None or tide_level <= 1.35)
             sink_ok_cache: Dict[Any, bool] = {}
 
             def filter_single_edge(u, v):
@@ -1549,12 +1600,15 @@ class FloodAwarePathfinder:
                 s_val = edge_data.get("sink_depth_m", 0.0)
                 res = sink_ok_cache.get(s_val)
                 if res is None:
-                    depth = round(max(0.0, float(s_val) * water_mult + tidal_surge), 3)
+                    depth = max(0.0, float(s_val) * water_mult + tidal_surge)
                     res = depth <= safe_c
                     sink_ok_cache[s_val] = res
                 return res
 
-            return nx.subgraph_view(root_graph, filter_node=node_ok, filter_edge=filter_single_edge)
+            view = nx.subgraph_view(root_graph, filter_node=node_ok, filter_edge=filter_single_edge)
+            if target_graph is self.graph:
+                self._last_pruned_view = view
+            return view
 
     # // Pattern A1: Shortest-path trap — Phạt rủi ro beta * R(s) để tránh bẫy đường ngắn nhất bị ngập
     def _compute_edge_weight(
@@ -1579,7 +1633,7 @@ class FloodAwarePathfinder:
         risk = float(edge_data.get("risk_score", 0.0))
 
         gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
-        if gamma <= 0.0 and (tide_level is None or tide_level < 1.40) and "water_depth_m" not in edge_data:
+        if gamma <= 0.0 and (tide_level is None or tide_level <= 1.35) and "water_depth_m" not in edge_data:
             return length
 
         # Ước lượng độ sâu cột nước trên đoạn đường (m)
@@ -1604,7 +1658,7 @@ class FloodAwarePathfinder:
             else:
                 clearance_scale = 1.0
 
-        base_gamma = max(gamma, 0.5) if (tide_level and tide_level >= 1.40) else gamma
+        base_gamma = max(gamma, 0.5) if (tide_level and tide_level > 1.35) else gamma
         eff_gamma = max(0.0, base_gamma * float(gamma_scale) * clearance_scale)
         return compute_flood_penalty_weight(
             length_m=length,
@@ -2215,10 +2269,10 @@ class FloodAwarePathfinder:
                         ed = oc["edge_data"]
                         base_sub_id = str(ed.get("sub_edge_id") or f"{oc['u']}_{oc['v']}_{oc['key'] or 0}")
                         mid_attrs = dict(ed)
-                        mid_attrs["length_m"] = round(oc["length_m"] * span_ratio, 4)
+                        mid_attrs["length_m"] = max(1.0, round(oc["length_m"] * span_ratio, 4))
                         if "effective_length_m" in ed:
-                            mid_attrs["effective_length_m"] = round(
-                                float(ed["effective_length_m"]) * span_ratio, 4
+                            mid_attrs["effective_length_m"] = max(
+                                1.0, round(float(ed["effective_length_m"]) * span_ratio, 4)
                             )
                         mid_attrs["sub_edge_id"] = f"{base_sub_id}__split_mid"
                         mid_attrs["parent_sub_edge_id"] = base_sub_id
@@ -2266,7 +2320,7 @@ class FloodAwarePathfinder:
             shortest_node_ids, graph_ref=search_graph
         )
         base_gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
-        if tide_level and tide_level >= 1.40:
+        if tide_level and tide_level > 1.35:
             base_gamma = max(base_gamma, 0.5)
 
         # Tiền tính toán hệ số tĩnh của từng cạnh (L_e, R_e, static_factor) một lần duy nhất
@@ -2299,7 +2353,7 @@ class FloodAwarePathfinder:
                 return (length_val, 0.0, 0.0)
             risk_val = float(attr.get("risk_score", 0.0))
             if risk_val <= 0.0 or (
-                base_gamma <= 0.0 and (tide_level is None or tide_level < 1.40) and "water_depth_m" not in attr
+                base_gamma <= 0.0 and (tide_level is None or tide_level <= 1.35) and "water_depth_m" not in attr
             ):
                 return (length_val, 0.0, 0.0)
             wd_override = attr.get("water_depth_m")
@@ -2454,6 +2508,20 @@ class FloodAwarePathfinder:
         """
         t_start = time.perf_counter()
 
+        for coord_label, coord in (("origin_coords", origin_coords), ("dest_coords", dest_coords)):
+            if (
+                not isinstance(coord, (tuple, list))
+                or len(coord) != 2
+                or not all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+                    for v in coord
+                )
+            ):
+                raise ValueError(f"Tọa độ {coord_label} không hợp lệ (chứa NaN/Inf).")
+
+        if self.graph.number_of_nodes() == 0:
+            raise nx.NetworkXNoPath("Đồ thị không có nút hợp lệ để định tuyến.")
+
         origin_cands = self._find_snap_candidate_edges(origin_coords)
         dest_cands = self._find_snap_candidate_edges(dest_coords)
 
@@ -2504,7 +2572,9 @@ class FloodAwarePathfinder:
         if not use_snap_edge:
             fallback_start_node = self.find_nearest_node(origin_coords)
             fallback_end_node = self.find_nearest_node(dest_coords)
-            if fallback_start_node == fallback_end_node:
+            if not fallback_start_node or not fallback_end_node:
+                raise nx.NetworkXNoPath("Không tìm thấy nút giao thông hợp lệ cho điểm đi hoặc điểm đến.")
+            if fallback_start_node == fallback_end_node and SpatialService.haversine_distance_m(origin_coords, dest_coords) > 5.0:
                 alt_end = self.find_nearest_node(dest_coords, exclude_node=fallback_start_node)
                 alt_start = self.find_nearest_node(origin_coords, exclude_node=fallback_end_node)
                 if alt_end and alt_start and alt_end != fallback_start_node and alt_start != fallback_end_node:
@@ -2527,7 +2597,7 @@ class FloodAwarePathfinder:
                         fallback_start_node = alt_start
                     else:
                         fallback_end_node = alt_end
-                else:
+                elif alt_end:
                     fallback_end_node = alt_end
 
         def _prepare_pass1(base_g: nx.Graph) -> Tuple[Any, Any, Any, List[Any]]:
@@ -2549,15 +2619,26 @@ class FloodAwarePathfinder:
                         weight=shortest_weight,
                     )
                     return overlay_g, self.VIRTUAL_ORIGIN, self.VIRTUAL_DEST, path_raw
-            h_fn = self._make_astar_heuristic(base_g, fallback_end_node)
+            if not fallback_start_node or not fallback_end_node:
+                fb_s = fallback_start_node or self.find_nearest_node(origin_coords)
+                fb_e = fallback_end_node or self.find_nearest_node(dest_coords)
+                if not fb_s or not fb_e:
+                    raise nx.NetworkXNoPath("Không tìm thấy nút giao thông hợp lệ cho điểm đi hoặc điểm đến.")
+            else:
+                fb_s, fb_e = fallback_start_node, fallback_end_node
+            if fb_s == fb_e:
+                if fb_s not in base_g:
+                    raise nx.NodeNotFound(f"Source {fb_s} is not in G")
+                return base_g, fb_s, fb_e, [fb_s]
+            h_fn = self._make_astar_heuristic(base_g, fb_e)
             path_raw = nx.astar_path(
                 base_g,
-                source=fallback_start_node,
-                target=fallback_end_node,
+                source=fb_s,
+                target=fb_e,
                 heuristic=h_fn,
                 weight=shortest_weight,
             )
-            return base_g, fallback_start_node, fallback_end_node, path_raw
+            return base_g, fb_s, fb_e, path_raw
 
         try:
             short_overlay, p1_start, p1_end, shortest_raw_ids = _prepare_pass1(primary_base)
@@ -2602,13 +2683,34 @@ class FloodAwarePathfinder:
                 if ov is None:
                     raise nx.NetworkXNoPath("Snap-to-Edge overlay has no passable route.")
                 return ov
+            if pruned and p1_start != p1_end:
+                if (
+                    p1_start not in target_g
+                    or p1_end not in target_g
+                    or not any(True for _ in target_g.neighbors(p1_start))
+                    or (target_g.is_directed() and not any(True for _ in target_g.predecessors(p1_end)))
+                ):
+                    raise nx.NetworkXNoPath("Fallback endpoints have no passable incident edges.")
             return target_g
 
         def _run_pass2_calibration(search_g: Any) -> Tuple[List[Any], float, float, str]:
             if use_snap_edge and len(shortest_node_ids) >= 2:
                 p_snap_o = shortest_node_ids[0]
                 p_snap_d = shortest_node_ids[-1]
-                if p_snap_o in search_g and p_snap_d in search_g:
+                # Chỉ khóa vào p_snap_o / p_snap_d khi cạnh đầu/cuối của Pass 1 có rủi ro thấp (<= 0.25)
+                # hoặc chỉ có duy nhất 1 ứng viên snap; nếu cạnh đầu/cuối ngập rủi ro cao (> 0.25),
+                # mở khóa từ VIRTUAL_ORIGIN -> VIRTUAL_DEST để Pass 2 tự do chuyển sang đường khô song song.
+                first_edge_risk = float(
+                    self._get_single_edge_dict(shortest_node_ids[0], shortest_node_ids[1], graph_ref=short_overlay).get("risk_score", 0.0)
+                )
+                last_edge_risk = float(
+                    self._get_single_edge_dict(shortest_node_ids[-2], shortest_node_ids[-1], graph_ref=short_overlay).get("risk_score", 0.0)
+                )
+                lock_endpoints = (
+                    (first_edge_risk <= 0.25 and last_edge_risk <= 0.25)
+                    or (len(origin_cands) <= 1 and len(dest_cands) <= 1)
+                )
+                if lock_endpoints and p_snap_o in search_g and p_snap_d in search_g:
                     try:
                         return self.calibrate_beta_and_gamma(
                             start_node=p_snap_o,
@@ -2630,6 +2732,8 @@ class FloodAwarePathfinder:
                             )
                             if len(orig_out) <= 1 and dest_in_cnt <= 1:
                                 raise
+            if p1_start == p1_end:
+                return ([p1_start], round(beta, 2), round(self.RAIN_GAMMA_MAP.get(rain_level, 1.0), 2), "OPTIMAL_WITHIN_BOUND")
             return self.calibrate_beta_and_gamma(
                 start_node=p1_start,
                 end_node=p1_end,
@@ -2650,6 +2754,20 @@ class FloodAwarePathfinder:
             p_dest = self._find_snap_candidate_edges(dest_coords, edge_filter_fn=_passable_fn)
             if not p_orig or not p_dest:
                 raise nx.NetworkXNoPath("No passable snap candidates within radius.")
+            prev_o_keys = {
+                (c["u"], c["v"], c["key"])
+                for c in origin_cands
+                if _passable_fn(c["edge_data"])
+            }
+            prev_d_keys = {
+                (c["u"], c["v"], c["key"])
+                for c in dest_cands
+                if _passable_fn(c["edge_data"])
+            }
+            new_o_keys = {(c["u"], c["v"], c["key"]) for c in p_orig}
+            new_d_keys = {(c["u"], c["v"], c["key"]) for c in p_dest}
+            if new_o_keys.issubset(prev_o_keys) and new_d_keys.issubset(prev_d_keys):
+                raise nx.NetworkXNoPath("Passable snap candidates already tested in initial pruned overlay.")
             target_pruned = self.get_pruned_graph_view(
                 rain_level=rain_level,
                 vehicle_type=vehicle_type,
@@ -2732,6 +2850,8 @@ class FloodAwarePathfinder:
             dest_coords=dest_coords,
             turn_waypoints_out=short_turn_waypoints,
             graph_ref=short_overlay,
+            rain_level=rain_level,
+            tide_level=tide_level,
         )
         if flood_node_ids == shortest_node_ids:
             flood_profile = shortest_profile.model_copy(deep=True, update={"path_type": "flood_aware"})
@@ -2745,6 +2865,8 @@ class FloodAwarePathfinder:
                 dest_coords=dest_coords,
                 turn_waypoints_out=safe_turn_waypoints,
                 graph_ref=flood_overlay,
+                rain_level=rain_level,
+                tide_level=tide_level,
             )
             if 0.0 < flood_profile.total_length_m < shortest_profile.total_length_m:
                 shortest_node_ids = list(flood_node_ids)
@@ -2761,6 +2883,15 @@ class FloodAwarePathfinder:
                 "v": v,
                 "key": edge.get("sub_edge_id"),
                 "water_depth_m": estimate_water_depth(edge, gamma, tide_level),
+            })
+        if not selected_edges and len(flood_node_ids) == 1:
+            only_n = flood_node_ids[0]
+            ref_edge: Dict[str, Any] = origin_cands[0]["edge_data"] if origin_cands else {}
+            selected_edges.append({
+                "u": only_n,
+                "v": only_n,
+                "key": ref_edge.get("sub_edge_id", f"{only_n}__same_node"),
+                "water_depth_m": estimate_water_depth(ref_edge, gamma, tide_level) if ref_edge else 0.0,
             })
         route_verification = verify_selected_edges(
             selected_edges,
@@ -2798,6 +2929,7 @@ class FloodAwarePathfinder:
                 "network_source": "OpenStreetMap Road Graph (Q7, Q8, Nhà Bè) - 100% LineString Geometry",
                 "flood_model": "3D Elevation & Vehicle Clearance Penalty Model",
                 "rain_level_applied": rain_level.value,
+                "tide_level_applied": round(float(tide_level), 3) if tide_level is not None else None,
                 "vehicle_type_applied": f"{vehicle_type.value} ({int(vehicle_type.safe_clearance_m * 100)}cm)",
                 "pruning_status": pruning_status,
                 "applied_beta": str(applied_beta),
@@ -2972,6 +3104,8 @@ class FloodAwarePathfinder:
         dest_coords: Optional[Tuple[float, float]] = None,
         turn_waypoints_out: Optional[List[Dict[str, Any]]] = None,
         graph_ref: Optional[Any] = None,
+        rain_level: Optional[RainLevel] = None,
+        tide_level: Optional[float] = None,
     ) -> PathSegmentProfile:
         """
         Xây dựng hồ sơ tọa độ bám sát mặt đường (100% LineString geometry từ p_snap đầu tới p_snap cuối),
@@ -2984,6 +3118,7 @@ class FloodAwarePathfinder:
         total_risk = 0.0
         max_sink = 0.0
         elevation_points: List[ElevationPoint] = []
+        edge_water_depths_m: List[float] = []
         cum_dist = 0.0
         grouped_legs: List[Dict[str, Any]] = []
 
@@ -3041,6 +3176,10 @@ class FloodAwarePathfinder:
                     sink_depth_m=round(edge_sink, 2),
                 )
             )
+            if rain_level is not None or tide_level is not None:
+                eff_rain = rain_level if rain_level is not None else RainLevel.MEDIUM
+                edge_depth_m = self.estimate_edge_water_depth_m(edge_data, eff_rain, tide_level)
+                edge_water_depths_m.append(round(float(edge_depth_m), 4))
 
             # 3. Gom các phân đoạn liên tiếp có cùng tên đường để tạo Turn-by-Turn GPS Navigation & mốc rẽ
             raw_road_name = str(edge_data.get("name", "Đường nội bộ"))
@@ -3081,14 +3220,34 @@ class FloodAwarePathfinder:
         turn_by_turn_steps = self._build_turn_by_turn_instructions(
             node_ids, grouped_legs, graph_ref=g_ref
         )
+        if not coords:
+            fallback_pt = origin_coords or dest_coords or (10.7324, 106.6993)
+            coords = [fallback_pt, fallback_pt]
+        elif len(coords) == 1:
+            coords.append(coords[0])
+        if not elevation_points:
+            elevation_points.append(
+                ElevationPoint(
+                    cumulative_distance_m=1.0,
+                    elevation_m=2.4,
+                    sink_depth_m=round(max_sink, 2),
+                )
+            )
+        if not turn_by_turn_steps:
+            turn_by_turn_steps = ["1. 🏁 Điểm xuất phát trùng với điểm đến (1m) → Đã đến nơi."]
+
+        raw_node_strs = [str(nid) for nid in node_ids] if node_ids else []
+        stable_node_ints = [zlib.crc32(nid.encode("utf-8")) % 10000000 for nid in raw_node_strs] or [0]
 
         return PathSegmentProfile(
             path_type=path_type,
-            node_ids=[hash(nid) % 10000000 for nid in node_ids],
+            node_ids=stable_node_ints,
+            raw_node_ids=raw_node_strs,
             coordinates=coords,
-            total_length_m=max(round(total_len, 0), 0.0),
+            total_length_m=max(1.0, round(total_len, 0)),
             average_risk_score=round(avg_risk, 2),
             max_sink_depth_m=round(max_sink, 2),
+            edge_water_depths_m=edge_water_depths_m,
             elevation_profile=elevation_points,
             turn_by_turn_steps=turn_by_turn_steps,
         )

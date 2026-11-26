@@ -195,6 +195,11 @@ def render_page_hydrology_and_terrain(
     # Hàng 2: Mặt cắt dọc ORS & Địa hình 3D Lòng chảo DEM
     if c is None:
         return
+    tide_used = getattr(trace.intent, "tide_level", None) if trace else None
+    if tide_used is None:
+        t_row = tide_now(active_orchestrator.db_manager)
+        if t_row is not None:
+            tide_used = float(t_row["muc_nuoc_hon_dau"])
     r2_col1, r2_col2 = st.columns(2, gap="medium")
     with r2_col1:
         with st.container(border=True):
@@ -208,7 +213,12 @@ def render_page_hydrology_and_terrain(
                 unsafe_allow_html=True,
             )
             themed_plotly_chart(
-                build_ors_elevation_chart(c, vehicle_type=current_vehicle_enum),
+                build_ors_elevation_chart(
+                    c,
+                    vehicle_type=current_vehicle_enum,
+                    rain_level=current_rain_enum,
+                    tide_level=tide_used,
+                ),
                 alt="Biểu đồ mặt cắt: cao độ mặt đường và độ sâu ngập ước tính dọc tuyến đã chọn.",
                 width="stretch",
                 config={"displayModeBar": False},
@@ -233,6 +243,8 @@ def render_page_hydrology_and_terrain(
                 orig_name,
                 dest_name,
                 camera_eye={"x": 1.6, "y": 1.6, "z": 0.9},
+                rain_level=current_rain_enum,
+                tide_level=tide_used,
             )
             themed_plotly_chart(
                 fig3d,

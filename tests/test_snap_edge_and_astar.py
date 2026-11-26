@@ -466,7 +466,205 @@ def test_geocode_nominatim_and_arcgis_bounded_fallback(monkeypatch: pytest.Monke
     # Ca 2: Nominatim lỗi kết nối & ArcGIS trả về tâm 'Hồ Chí Minh' -> bị lọc loại, trả None
     assert SpatialService._geocode_nominatim_bounded("Dia Diem Chung Chung") is None
 
-    # Ca 3: Chuỗi ngắn < 3 ký tự -> trả None ngay không gọi mạng
+    # Ca 3: Truy vấn địa danh ảo không khớp token đặc trưng -> bị lọc loại, trả None
+    assert SpatialService._geocode_nominatim_bounded("Quán Cà Phê Ảo Không Tồn Tại XYZ, Quận 7") is None
+
+    # Ca 4: Chuỗi ngắn < 3 ký tự -> trả None ngay không gọi mạng
     calls_before_short = len(calls)
     assert SpatialService._geocode_nominatim_bounded("ab") is None
     assert len(calls) == calls_before_short
+
+
+def test_routing_edge_cases_and_bugfixes() -> None:
+    """
+    Kiểm thử hồi quy toàn bộ 6 ca biên & lỗ hổng thuật toán đã vá:
+    1. Origin == Dest (trùng tọa độ / trùng ratio / đồ thị 1 nút) không crash ValidationError (total_length_m >= 1.0).
+    2. Bẫy khóa cứng p_snap_o: Khi điểm xuất phát gần cạnh ngập rủi ro cao (R=0.90, depth=0.14m) hơn cạnh khô
+       song song cách 25m (R=0.05, depth=0.02m), Pass 2 tự mở khóa về VIRTUAL_ORIGIN để chọn đường khô.
+    3. Đồng bộ mốc triều [1.35m, 1.40m) giữa pathfinder.estimate_edge_water_depth_m và route_verifier.estimate_water_depth,
+       đồng thời get_pruned_graph_view() gán _last_pruned_view.
+    4. Đồ thị 0 nút ném NetworkXNoPath gọn gàng; đồ thị 1 nút không lỗi 'Target None is not in G'.
+    5. Đồng bộ EWMA phản hồi cộng đồng từ đồ thị hành lang sang _SQLITE_DETAIL_PATHFINDER_CACHE.
+    """
+    from src.deterministic.route_verifier import estimate_water_depth
+
+    pf = FloodAwarePathfinder(enable_edge_splitting=True)
+
+    # 1. Origin == Dest trên đồ thị thật (Snap-to-Edge trùng điểm)
+    p_lotte = (10.740864, 106.701164)
+    res_same = pf.compute_routes(p_lotte, p_lotte, rain_level=RainLevel.MEDIUM, vehicle_type=VehicleType.SCOOTER)
+    assert res_same.route_status is RouteStatus.MEETS_THRESHOLD
+    assert res_same.shortest_path.total_length_m >= 1.0
+    assert res_same.flood_aware_path.total_length_m >= 1.0
+    assert len(res_same.flood_aware_path.coordinates) >= 2
+    assert len(res_same.flood_aware_path.elevation_profile) >= 1
+    assert len(res_same.flood_aware_path.turn_by_turn_steps) >= 1
+
+    # 2. Bẫy khóa cứng p_snap_o trên hai đường song song (đường ngập gần 5m vs đường khô cách 25m)
+    g_trap = nx.DiGraph()
+    g_trap.add_node("A1", y=10.73000, x=106.70000)
+    g_trap.add_node("B1", y=10.73000, x=106.70500)
+    g_trap.add_node("A2", y=10.73025, x=106.70000)
+    g_trap.add_node("B2", y=10.73025, x=106.70500)
+    g_trap.add_edge(
+        "A1",
+        "B1",
+        sub_edge_id="flooded_near",
+        name="Đường Ngập Gần",
+        length_m=550.0,
+        effective_length_m=550.0,
+        risk_score=0.90,
+        sink_depth_m=0.35,
+        water_depth_m=0.14,
+        geometry="LINESTRING (106.70000 10.73000, 106.70500 10.73000)",
+    )
+    g_trap.add_edge(
+        "A2",
+        "B2",
+        sub_edge_id="dry_parallel",
+        name="Đường Khô Song Song",
+        length_m=555.0,
+        effective_length_m=555.0,
+        risk_score=0.05,
+        sink_depth_m=0.02,
+        water_depth_m=0.02,
+        geometry="LINESTRING (106.70000 10.73025, 106.70500 10.73025)",
+    )
+    pf_trap = FloodAwarePathfinder(graph=g_trap, enable_edge_splitting=False)
+    res_trap = pf_trap.compute_routes(
+        origin_coords=(10.73004, 106.70100),
+        dest_coords=(10.73004, 106.70400),
+        rain_level=RainLevel.HEAVY,
+        vehicle_type=VehicleType.SCOOTER,
+    )
+    assert res_trap.shortest_path.average_risk_score >= 0.85
+    assert res_trap.flood_aware_path.average_risk_score <= 0.10
+    assert res_trap.risk_reduction_percent >= 80.0
+
+    # 3. Đồng bộ mốc triều [1.35m, 1.40m) và _last_pruned_view
+    sample_edge = {"sink_depth_m": 0.20, "risk_score": 0.40}
+    d_pf = pf.estimate_edge_water_depth_m(sample_edge, RainLevel.NONE, tide_level=1.38)
+    d_rv = estimate_water_depth(sample_edge, 0.0, 1.38)
+    assert d_pf == pytest.approx(0.015, abs=1e-4)
+    assert d_pf == pytest.approx(d_rv, abs=1e-4)
+    pruned_view = pf.get_pruned_graph_view(RainLevel.NONE, VehicleType.SCOOTER, tide_level=1.38)
+    assert pf._last_pruned_view is pruned_view
+
+    # 4. Đồ thị 1 nút và đồ thị 0 nút
+    g_one = nx.DiGraph()
+    g_one.add_node("ONLY_1", y=10.73000, x=106.70000)
+    pf_one = FloodAwarePathfinder(graph=g_one, enable_edge_splitting=False)
+    assert pf_one.find_nearest_node((10.73, 106.70), exclude_node="ONLY_1") == "ONLY_1"
+    res_one = pf_one.compute_routes((10.73000, 106.70000), (10.73100, 106.70100))
+    assert res_one.shortest_path.total_length_m >= 1.0
+    assert res_one.route_status is RouteStatus.MEETS_THRESHOLD
+
+    g_zero = nx.DiGraph()
+    pf_zero = FloodAwarePathfinder(graph=g_zero, enable_edge_splitting=False)
+    assert pf_zero.find_nearest_node((10.73, 106.70)) == ""
+    with pytest.raises(nx.NetworkXNoPath):
+        pf_zero.compute_routes((10.73000, 106.70000), (10.73100, 106.70100))
+
+    # 5. Đồng bộ EWMA phản hồi cộng đồng sang _SQLITE_DETAIL_PATHFINDER_CACHE
+    pf._is_corridor_graph = True
+    g_detail_mock = nx.DiGraph()
+    g_detail_mock.add_node("D1", y=10.7400, x=106.7010)
+    g_detail_mock.add_node("D2", y=10.7410, x=106.7012)
+    g_detail_mock.add_edge(
+        "D1",
+        "D2",
+        sub_edge_id="detail_nht_1",
+        name="Đường Nguyễn Hữu Thọ",
+        length_m=120.0,
+        risk_score=0.10,
+        sink_depth_m=0.10,
+        geometry="LINESTRING (106.7010 10.7400, 106.7012 10.7410)",
+    )
+    pf_detail_mock = FloodAwarePathfinder(graph=g_detail_mock, enable_edge_splitting=False)
+    cache_key = "__test_ewma_sync__"
+    FloodAwarePathfinder._SQLITE_DETAIL_PATHFINDER_CACHE[cache_key] = pf_detail_mock
+    try:
+        updated_cnt = pf.apply_community_feedback_to_graph(
+            location_or_road_name="Nguyễn Hữu Thọ",
+            reported_status="deep",
+            water_depth_cm=45.0,
+        )
+        assert updated_cnt > 0
+        assert pf_detail_mock.graph["D1"]["D2"]["risk_score"] > 0.10
+        assert pf_detail_mock.graph["D1"]["D2"]["water_depth_m"] > 0.15
+
+        pt_updated = pf.apply_community_feedback_at_point(
+            road_name="Đường Nguyễn Hữu Thọ",
+            latitude=10.7405,
+            longitude=106.7011,
+            reported_status="dry",
+            water_depth_cm=0.0,
+        )
+        assert pt_updated >= 1
+        assert pf_detail_mock.graph["D1"]["D2"]["water_depth_m"] < 0.15
+    finally:
+        FloodAwarePathfinder._SQLITE_DETAIL_PATHFINDER_CACHE.pop(cache_key, None)
+
+    # 6. Ca biên làm tròn 0.15025m (> 0.15m), triều 1.38m phạt rủi ro khi Rain=NONE,
+    #    _last_pruned_view không bị ghi đè bởi subgraph view, và guard tọa độ NaN/Inf.
+    boundary_edge = {"sink_depth_m": 0.601, "risk_score": 0.70}
+    assert pf.is_edge_passable_for_vehicle(boundary_edge, RainLevel.MEDIUM, VehicleType.SCOOTER) is False
+    assert estimate_water_depth(boundary_edge, pf.RAIN_GAMMA_MAP[RainLevel.MEDIUM], None) > VehicleType.SCOOTER.safe_clearance_m
+
+    g_bnd = nx.DiGraph()
+    g_bnd.add_node("X", y=10.7420, x=106.7012)
+    g_bnd.add_node("Y", y=10.7325, x=106.6992)
+    g_bnd.add_node("Z", y=10.7380, x=106.6980)
+    g_bnd.add_edge("X", "Y", length_m=1000.0, effective_length_m=1000.0, risk_score=0.80, sink_depth_m=0.601)
+    g_bnd.add_edge("X", "Z", length_m=600.0, effective_length_m=600.0, risk_score=0.10, sink_depth_m=0.05)
+    g_bnd.add_edge("Z", "Y", length_m=600.0, effective_length_m=600.0, risk_score=0.10, sink_depth_m=0.05)
+    pf_bnd = FloodAwarePathfinder(graph=g_bnd, enable_edge_splitting=False)
+    pv_bnd = pf_bnd.get_pruned_graph_view(RainLevel.MEDIUM, VehicleType.SCOOTER)
+    assert not pv_bnd.has_edge("X", "Y")
+    assert pf_bnd._last_pruned_view is pv_bnd
+
+    sub_clip = g_bnd.subgraph(["X", "Z", "Y"])
+    _ = pf_bnd.get_pruned_graph_view(RainLevel.MEDIUM, VehicleType.SCOOTER, base_graph=sub_clip)
+    assert pf_bnd._last_pruned_view is pv_bnd
+
+    r_tide138 = pf_bnd.compute_routes(
+        (10.7420, 106.7012),
+        (10.7325, 106.6992),
+        rain_level=RainLevel.NONE,
+        vehicle_type=VehicleType.SCOOTER,
+        tide_level=1.38,
+    )
+    assert r_tide138.shortest_path.total_length_m == pytest.approx(1000.0, abs=1.0)
+    assert r_tide138.flood_aware_path.total_length_m == pytest.approx(1200.0, abs=1.0)
+    assert r_tide138.risk_reduction_percent >= 80.0
+
+    with pytest.raises(ValueError, match="NaN/Inf"):
+        pf_bnd.compute_routes((float("nan"), 106.70), (10.73, 106.70))
+    with pytest.raises(ValueError, match="NaN/Inf"):
+        pf_bnd.compute_routes((10.74, 106.70), (float("inf"), 106.70))
+
+
+def test_clean_address_preserves_duong_surname_and_duong_so() -> None:
+    """
+    Kiểm thử hồi quy clean_address_query & extract_house_number_and_street:
+    - Giữ nguyên họ 'Dương' (VD: 'Dương Quang Đông', '4 Dương Quang Đông', 'Đường Dương Quang Đông', 'Dương Bá Trạc').
+    - Giữ nguyên 'Đường số X' và vẫn loại bỏ tiền tố 'đường' ở các đường thông thường.
+    """
+    from src.deterministic.spatial_utils import clean_address_query, extract_house_number_and_street
+
+    assert clean_address_query("Dương Quang Đông") == "duong quang dong"
+    assert clean_address_query("Đường Dương Quang Đông") == "duong quang dong"
+    assert clean_address_query("4 Dương Quang Đông, Quận 8") == "duong quang dong"
+    assert clean_address_query("4 Đường Dương Quang Đông, Quận 8") == "duong quang dong"
+    assert clean_address_query("duong quang dong") == "duong quang dong"
+    assert clean_address_query("Dương Bá Trạc, Quận 8") == "duong ba trac"
+    assert clean_address_query("Đường Trần Xuân Soạn, Quận 7") == "tran xuan soan"
+    assert clean_address_query("28 đường Phạm Thế Hiển") == "pham the hien"
+    assert clean_address_query("Đường số 7, Quận 7") == "duong so 7"
+
+    assert extract_house_number_and_street("4 duong quang dong")[:3] == ("4", 4, "duong quang dong")
+    assert extract_house_number_and_street("4 Dương Quang Đông, Quận 8")[:3] == ("4", 4, "duong quang dong")
+    assert extract_house_number_and_street("4 Đường Dương Quang Đông, Quận 8")[:3] == ("4", 4, "duong quang dong")
+
+
+

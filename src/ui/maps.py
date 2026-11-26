@@ -7,8 +7,9 @@ Giai đoạn 3:
 - Thanh chú giải độ sâu ngập gom gọn thành 1 thanh nhỏ nổi ở góc dưới bản đồ (`.map-floating-legend`).
 """
 
+import html
 import math
-from typing import List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 import folium
 from folium.plugins import Fullscreen
 import streamlit as st
@@ -18,8 +19,13 @@ try:
 except ImportError:
     st_folium = None
 
-from src.schemas.pipeline_schemas import ComputationResult
-from src.ui.charts import _build_3d_terrain_surface_figure
+from src.schemas.pipeline_schemas import ComputationResult, RainLevel, RouteStatus, VehicleType
+from src.ui.charts import (
+    _build_3d_terrain_surface_figure,
+    estimate_route_water_depth_m,
+    profile_point_water_depths_m,
+    resolve_route_hydrology,
+)
 from src.ui.embed import embed_html
 from src.ui.theme_mode import screen_reader_text, themed_plotly_chart
 
@@ -97,16 +103,68 @@ def _routes_identical(computation) -> bool:
         return False
 
 
-def _short_route_label(computation) -> str:
-    """Nhãn tuyến ngắn nhất: độ trũng mặt đường (không phải độ sâu nước), chỉ ghi "Nguy hiểm" khi thật sự trũng."""
-    sink_cm = computation.shortest_path.max_sink_depth_m * 100.0
-    tag = " • Nguy hiểm" if sink_cm >= 30.0 else (" • Cần chú ý" if sink_cm >= 10.0 else "")
-    return f"Trũng sâu nhất ~{sink_cm:.0f}cm (ước tính){tag}"
+def _short_route_label(
+    computation,
+    rain_level: Optional[RainLevel] = None,
+    tide_level: Optional[float] = None,
+    vehicle_type: VehicleType = VehicleType.SCOOTER,
+) -> str:
+    """Nhãn tuyến ngắn nhất: phản ánh độ sâu ngập ước tính thực theo mưa/triều, giữ tương thích gọi không tham số."""
+    prov = getattr(computation, "data_provenance_summary", None) or {}
+    has_hydrology = (
+        rain_level is not None
+        or tide_level is not None
+        or "rain_level_applied" in prov
+        or bool(getattr(computation.shortest_path, "edge_water_depths_m", None))
+    )
+    if not has_hydrology:
+        sink_cm = computation.shortest_path.max_sink_depth_m * 100.0
+        tag = " • Nguy hiểm" if sink_cm >= 30.0 else (" • Cần chú ý" if sink_cm >= 10.0 else "")
+        return f"Trũng sâu nhất ~{sink_cm:.0f}cm (ước tính){tag}"
+
+    r_lvl, t_lvl = resolve_route_hydrology(computation, rain_level, tide_level)
+    depths = profile_point_water_depths_m(
+        computation.shortest_path,
+        r_lvl,
+        t_lvl,
+        use_recorded_edge_depths=(rain_level is None and tide_level is None),
+    )
+    max_cm = max(depths, default=0.0) * 100.0
+    if max_cm < 1.0:
+        return "Gần như khô ráo (~0cm)"
+    clearance_cm = vehicle_type.safe_clearance_m * 100.0
+    if max_cm >= clearance_cm:
+        return f"Ngập sâu nhất ~{max_cm:.0f}cm • Vượt ngưỡng xe"
+    if max_cm >= 10.0:
+        return f"Đọng nước ~{max_cm:.0f}cm • Cần chú ý"
+    return f"Nước nông ~{max_cm:.0f}cm"
 
 
-def _safe_route_label(computation) -> str:
+def _safe_route_label(
+    computation,
+    rain_level: Optional[RainLevel] = None,
+    tide_level: Optional[float] = None,
+    vehicle_type: VehicleType = VehicleType.SCOOTER,
+) -> str:
+    status = getattr(computation, "route_status", RouteStatus.MEETS_THRESHOLD)
+    if status == RouteStatus.REFERENCE_ONLY:
+        return "Chỉ mang tính tham khảo • Không đạt ngưỡng gầm xe"
     if _routes_identical(computation):
         return "Trùng tuyến ngắn nhất • Không cần đi vòng"
+    prov = getattr(computation, "data_provenance_summary", None) or {}
+    if rain_level is not None or tide_level is not None or "rain_level_applied" in prov:
+        r_lvl, t_lvl = resolve_route_hydrology(computation, rain_level, tide_level)
+        depths = profile_point_water_depths_m(
+            computation.flood_aware_path,
+            r_lvl,
+            t_lvl,
+            use_recorded_edge_depths=(rain_level is None and tide_level is None),
+        )
+        max_cm = max(depths, default=0.0) * 100.0
+        if max_cm < 1.0:
+            return f"Giảm {computation.risk_reduction_percent:.0f}% rủi ro • Khô ráo"
+        if max_cm > vehicle_type.safe_clearance_m * 100.0:
+            return f"Ngập ~{max_cm:.0f}cm • Vượt ngưỡng xe"
     return f"Giảm {computation.risk_reduction_percent:.0f}% rủi ro • An toàn"
 
 
@@ -198,11 +256,21 @@ def render_2d_route_map(
     show_routes: bool = True,
     selected_route: str = "both",
     map_height: int = 580,
+    show_water: bool = True,
+    rain_level: Optional[RainLevel] = None,
+    tide_level: Optional[float] = None,
+    vehicle_type: VehicleType = VehicleType.SCOOTER,
+    flood_observations: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> None:
     """
-    Hiển thị Bản đồ Lộ trình 2D tương tác kèm nút Toàn màn hình.
-    Đường vẽ lộ trình bám sát hình học tim đường từ `p_snap` đầu tiên đến `p_snap` cuối.
+    Hiển thị Bản đồ Lộ trình 2D tương tác kèm nút Toàn màn hình, tự động zoom ôm trọn toàn tuyến,
+    escape HTML chống XSS và hiển thị điểm ngập thực/lịch sử khi bật lớp Vùng nước ngập.
     """
+    safe_orig = html.escape(str(origin_name or "Điểm đi"))
+    safe_dest = html.escape(str(dest_name or "Điểm đến"))
+    r_lvl, t_lvl = resolve_route_hydrology(computation, rain_level, tide_level)
+    use_recorded = rain_level is None and tide_level is None
+
     m = folium.Map(
         location=[(orig_coords[0] + dest_coords[0]) / 2.0, (orig_coords[1] + dest_coords[1]) / 2.0],
         zoom_start=14,
@@ -216,6 +284,69 @@ def render_2d_route_map(
         force_separate_button=True,
     ).add_to(m)
 
+    if show_water:
+        clearance_m = vehicle_type.safe_clearance_m
+        short_pts_pos = profile_positions(computation.shortest_path)
+        short_depths = profile_point_water_depths_m(
+            computation.shortest_path, r_lvl, t_lvl, use_recorded_edge_depths=use_recorded
+        )
+        for idx, (lat, lon, pt) in enumerate(short_pts_pos):
+            depth_m = short_depths[idx] if idx < len(short_depths) else estimate_route_water_depth_m(pt.sink_depth_m, r_lvl, t_lvl)
+            if depth_m < 0.05:
+                continue
+            depth_cm = depth_m * 100.0
+            is_over = depth_m > clearance_m
+            marker_color = "#C8382E" if is_over else "#DD7A2B"
+            folium.CircleMarker(
+                location=(lat, lon),
+                radius=7 if is_over else 5,
+                color=marker_color,
+                fill=True,
+                fill_color=marker_color,
+                fill_opacity=0.65,
+                tooltip=f"🌊 Điểm ngập ước tính ~{depth_cm:.0f} cm (trên tuyến ngắn nhất)",
+                popup=(
+                    f"<b>🌊 Đoạn trũng có nước (ước tính)</b><br>"
+                    f"Độ sâu: ~{depth_cm:.0f} cm<br>"
+                    f"Cao độ: {pt.elevation_m:.2f} m"
+                ),
+            ).add_to(m)
+
+        if flood_observations:
+            all_route_pts = list(computation.shortest_path.coordinates) + list(computation.flood_aware_path.coordinates) + [
+                tuple(orig_coords),
+                tuple(dest_coords),
+            ]
+            min_lat = min(p[0] for p in all_route_pts) - 0.012
+            max_lat = max(p[0] for p in all_route_pts) + 0.012
+            min_lon = min(p[1] for p in all_route_pts) - 0.012
+            max_lon = max(p[1] for p in all_route_pts) + 0.012
+            for obs in flood_observations:
+                try:
+                    olat = float(obs.get("lat"))
+                    olon = float(obs.get("lon"))
+                except (TypeError, ValueError):
+                    continue
+                if not (min_lat <= olat <= max_lat and min_lon <= olon <= max_lon):
+                    continue
+                road_label = html.escape(str(obs.get("road_name") or "Điểm ngập ghi nhận"))
+                seg_desc = html.escape(str(obs.get("segment_desc") or ""))
+                max_cm = float(obs.get("max_depth_cm") or obs.get("typical_depth_cm") or 0.0)
+                folium.CircleMarker(
+                    location=(olat, olon),
+                    radius=6,
+                    color="#1F5F99",
+                    fill=True,
+                    fill_color="#2F7EC1",
+                    fill_opacity=0.55,
+                    tooltip=f"📍 Điểm ngập lịch sử: {road_label} (tối đa ~{max_cm:.0f} cm khi ngập)",
+                    popup=(
+                        f"<b>📍 Điểm ngập lịch sử: {road_label}</b><br>"
+                        f"{seg_desc}<br>"
+                        f"Mức ngập từng ghi nhận: ~{max_cm:.0f} cm"
+                    ),
+                ).add_to(m)
+
     if show_routes:
         if selected_route in ("both", "shortest") and len(computation.shortest_path.coordinates) >= 2:
             folium.PolyLine(
@@ -226,40 +357,56 @@ def render_2d_route_map(
                 dash_array="8, 8",
                 tooltip=(
                     f"🔴 Tuyến ngắn nhất ({computation.shortest_path.total_length_m:.0f}m - "
-                    f"{_short_route_label(computation)})"
+                    f"{_short_route_label(computation, rain_level=r_lvl, tide_level=t_lvl, vehicle_type=vehicle_type)})"
                 ),
             ).add_to(m)
 
         if selected_route in ("both", "safe") and len(computation.flood_aware_path.coordinates) >= 2:
+            is_ref = getattr(computation, "route_status", RouteStatus.MEETS_THRESHOLD) == RouteStatus.REFERENCE_ONLY
+            safe_badge = "Tham khảo" if is_ref else "Khuyến nghị ★"
             folium.PolyLine(
                 computation.flood_aware_path.coordinates,
                 color="#2A7F52",
                 weight=9 if selected_route == "both" else 10,
                 opacity=0.98,
                 tooltip=(
-                    f"🟢 Tuyến an toàn ({computation.flood_aware_path.total_length_m:.0f}m - Khuyến nghị ★) • "
-                    f"{_safe_route_label(computation)}"
+                    f"🟢 Tuyến đề xuất ({computation.flood_aware_path.total_length_m:.0f}m - {safe_badge}) • "
+                    f"{_safe_route_label(computation, rain_level=r_lvl, tide_level=t_lvl, vehicle_type=vehicle_type)}"
                 ),
             ).add_to(m)
 
     folium.Marker(
         orig_coords,
-        tooltip=f"📍 Điểm đi: {origin_name}",
-        popup=f"<b>Điểm đi:</b> {origin_name}",
+        tooltip=f"📍 Điểm đi: {safe_orig}",
+        popup=f"<b>Điểm đi:</b> {safe_orig}",
         icon=folium.Icon(color="cadetblue", icon="record"),
     ).add_to(m)
     folium.Marker(
         dest_coords,
-        tooltip=f"🏁 Điểm đến: {dest_name}",
-        popup=f"<b>Điểm đến:</b> {dest_name}",
+        tooltip=f"🏁 Điểm đến: {safe_dest}",
+        popup=f"<b>Điểm đến:</b> {safe_dest}",
         icon=folium.Icon(color="red", icon="flag"),
     ).add_to(m)
+
+    fit_pts = (
+        list(computation.shortest_path.coordinates)
+        + list(computation.flood_aware_path.coordinates)
+        + [tuple(orig_coords), tuple(dest_coords)]
+    )
+    if len(fit_pts) >= 2:
+        min_lat = min(p[0] for p in fit_pts)
+        max_lat = max(p[0] for p in fit_pts)
+        min_lon = min(p[1] for p in fit_pts)
+        max_lon = max(p[1] for p in fit_pts)
+        if abs(max_lat - min_lat) > 1e-6 or abs(max_lon - min_lon) > 1e-6:
+            m.fit_bounds([[min_lat, min_lon], [max_lat, max_lon]], padding=(28, 28))
+
     dynamic_key = (
         f"map2d_{orig_coords[0]:.5f}_{orig_coords[1]:.5f}_"
         f"{dest_coords[0]:.5f}_{dest_coords[1]:.5f}_"
         f"{computation.shortest_path.total_length_m:.0f}_"
         f"{computation.flood_aware_path.total_length_m:.0f}_"
-        f"{show_routes}_{selected_route}_{map_height}"
+        f"{show_water}_{show_routes}_{selected_route}_{map_height}"
     )
     _render_folium_component(m, height=map_height, map_key=dynamic_key)
     render_flood_depth_scale_bar()
@@ -310,15 +457,32 @@ def render_3d_map(
     selected_route: str = "both",
     terrain_mode: bool = False,
     map_height: int = 580,
+    rain_level: Optional[RainLevel] = None,
+    tide_level: Optional[float] = None,
+    water_surface_m: Optional[float] = None,
+    vehicle_type: VehicleType = VehicleType.SCOOTER,
 ) -> None:
     """
     Hiển thị Bản đồ 3D Đa Tầng:
+    - Tính độ sâu cột nước từ điều kiện mưa/triều thực tế (tránh hiển thị ngập giả khi trời khô).
     - Tuyến an toàn nét xanh lá dày (`width_min_pixels=9`), tuyến nguy hiểm đỏ `#C8382E` (`width_min_pixels=5`).
     - Nhãn công trình/khu phố chỉ hiển thị gọn qua tooltip khi trỏ chuột hoặc zoom gần.
     """
+    dem_height = max(380, map_height - 100) if map_height > 580 else 380
     if terrain_mode:
         themed_plotly_chart(
-            _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
+            _build_3d_terrain_surface_figure(
+                computation,
+                origin_name,
+                dest_name,
+                water_surface_m=water_surface_m,
+                rain_level=rain_level,
+                tide_level=tide_level,
+                show_water=show_water,
+                show_routes=show_routes,
+                selected_route=selected_route,
+                height=dem_height,
+            ),
             alt="Mô hình địa hình 3D dọc tuyến đường đã chọn.",
             width="stretch",
             config={"displayModeBar": False},
@@ -330,7 +494,18 @@ def render_3d_map(
         import pydeck as pdk
     except ImportError:
         themed_plotly_chart(
-            _build_3d_terrain_surface_figure(computation, origin_name, dest_name),
+            _build_3d_terrain_surface_figure(
+                computation,
+                origin_name,
+                dest_name,
+                water_surface_m=water_surface_m,
+                rain_level=rain_level,
+                tide_level=tide_level,
+                show_water=show_water,
+                show_routes=show_routes,
+                selected_route=selected_route,
+                height=dem_height,
+            ),
             alt="Mô hình địa hình 3D dọc tuyến đường đã chọn.",
             width="stretch",
             config={"displayModeBar": False},
@@ -340,8 +515,8 @@ def render_3d_map(
 
     short_coords = computation.shortest_path.coordinates
     safe_coords = computation.flood_aware_path.coordinates
-    short_profiles = computation.shortest_path.elevation_profile
-    safe_profiles = computation.flood_aware_path.elevation_profile
+    r_lvl, t_lvl = resolve_route_hydrology(computation, rain_level, tide_level)
+    use_recorded = rain_level is None and tide_level is None
 
     active_layers = []
 
@@ -398,31 +573,62 @@ def render_3d_map(
         active_layers.append(buildings_layer)
 
     if show_water:
+        clearance_m = vehicle_type.safe_clearance_m
+        clearance_cm = clearance_m * 100.0
+        is_ref_only = getattr(computation, "route_status", RouteStatus.MEETS_THRESHOLD) == RouteStatus.REFERENCE_ONLY
+        safe_depths = profile_point_water_depths_m(
+            computation.flood_aware_path, r_lvl, t_lvl, use_recorded_edge_depths=use_recorded
+        )
+        short_depths = profile_point_water_depths_m(
+            computation.shortest_path, r_lvl, t_lvl, use_recorded_edge_depths=use_recorded
+        )
+
         road_terrain_blocks = []
-        for lat, lon, pt in profile_positions(computation.flood_aware_path):
+        for idx, (lat, lon, pt) in enumerate(profile_positions(computation.flood_aware_path)):
+            pt_depth_m = safe_depths[idx] if idx < len(safe_depths) else estimate_route_water_depth_m(pt.sink_depth_m, r_lvl, t_lvl)
+            pt_depth_cm = round(pt_depth_m * 100.0, 0)
+            if pt_depth_m > clearance_m:
+                block_name = f"🟠 Tuyến tham khảo • Ngập ~{pt_depth_cm:.0f}cm (P_safe)"
+                block_label = f"Cao độ: {pt.elevation_m:.2f}m • Vượt ngưỡng xe {clearance_cm:.0f}cm"
+                block_color = [221, 122, 43, 195]
+            elif is_ref_only:
+                block_name = "🟡 Tuyến tham khảo (P_safe)"
+                block_label = f"Cao độ: {pt.elevation_m:.2f}m • Nước ~{pt_depth_cm:.0f}cm"
+                block_color = [201, 162, 39, 195]
+            elif pt_depth_m < 0.01:
+                block_name = "🟢 Cốt nền cao khô ráo (P_safe)"
+                block_label = f"Cao độ: {pt.elevation_m:.2f}m • Khô ráo (0 cm)"
+                block_color = [47, 126, 193, 195]
+            else:
+                block_name = "🟢 Tuyến an toàn (P_safe)"
+                block_label = f"Cao độ: {pt.elevation_m:.2f}m • Nước ~{pt_depth_cm:.0f}cm (< {clearance_cm:.0f}cm)"
+                block_color = [47, 126, 193, 195]
             road_terrain_blocks.append(
                 {
-                    "name": "🟢 Cốt nền cao an toàn (P_safe)",
-                    "label": f"Cao độ: {pt.elevation_m:.2f}m (< 10cm)",
+                    "name": block_name,
+                    "label": block_label,
                     "lon": lon,
                     "lat": lat,
                     "height": 12.0,
-                    "color": [47, 126, 193, 195],
+                    "color": block_color,
                 }
             )
 
         flood_water_columns = []
-        for lat, lon, pt in profile_positions(computation.shortest_path):
-            depth_cm = round(pt.sink_depth_m * 100.0, 0)
-            if pt.sink_depth_m >= 0.3:
-                col_color = [200, 56, 46, 215] if depth_cm >= 100 else [221, 122, 43, 205]
+        for idx, (lat, lon, pt) in enumerate(profile_positions(computation.shortest_path)):
+            pt_depth_m = short_depths[idx] if idx < len(short_depths) else estimate_route_water_depth_m(pt.sink_depth_m, r_lvl, t_lvl)
+            if pt_depth_m >= 0.08:
+                depth_cm = round(pt_depth_m * 100.0, 0)
+                is_over = pt_depth_m > clearance_m
+                col_color = [200, 56, 46, 215] if is_over else [221, 122, 43, 205]
+                severity = "Vượt ngưỡng xe" if is_over else "Cảnh báo đọng nước"
                 flood_water_columns.append(
                     {
-                        "name": f"🟥 Ngập sâu ~{depth_cm:.0f} cm (P_short)",
-                        "label": f"Cao độ: {pt.elevation_m:.2f}m • Nguy hiểm",
+                        "name": f"{'🟥 Ngập sâu' if is_over else '🟧 Đọng nước'} ~{depth_cm:.0f} cm (P_short)",
+                        "label": f"Cao độ: {pt.elevation_m:.2f}m • {severity}",
                         "lon": lon,
                         "lat": lat,
-                        "height": max(24.0, pt.sink_depth_m * 42.0),
+                        "height": max(24.0, pt_depth_m * 95.0),
                         "color": col_color,
                     }
                 )
@@ -461,7 +667,9 @@ def render_3d_map(
                 data=[
                     {
                         "name": f"🔴 Tuyến ngắn nhất ({computation.shortest_path.total_length_m:.0f}m)",
-                        "label": _short_route_label(computation),
+                        "label": _short_route_label(
+                            computation, rain_level=r_lvl, tide_level=t_lvl, vehicle_type=vehicle_type
+                        ),
                         "path": short_path_lonlat,
                         "color": [200, 56, 46, 235],
                     }
@@ -477,12 +685,16 @@ def render_3d_map(
             active_layers.append(short_layer)
 
         if selected_route in ("both", "safe"):
+            is_ref_only = getattr(computation, "route_status", RouteStatus.MEETS_THRESHOLD) == RouteStatus.REFERENCE_ONLY
+            safe_badge = "Tham khảo" if is_ref_only else "Khuyến nghị ★"
             safe_layer = pdk.Layer(
                 "PathLayer",
                 data=[
                     {
-                        "name": f"🟢 Tuyến an toàn ({computation.flood_aware_path.total_length_m:.0f}m - Khuyến nghị ★)",
-                        "label": _safe_route_label(computation),
+                        "name": f"🟢 Tuyến đề xuất ({computation.flood_aware_path.total_length_m:.0f}m - {safe_badge})",
+                        "label": _safe_route_label(
+                            computation, rain_level=r_lvl, tide_level=t_lvl, vehicle_type=vehicle_type
+                        ),
                         "path": safe_path_lonlat,
                         "color": [42, 127, 82, 255],
                     }

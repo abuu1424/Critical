@@ -157,10 +157,12 @@ def render_map_layer_picker(map_mode: str) -> tuple:
         for k, (label, hint) in MAP_LAYERS.items():
             states.append(st.toggle(label, value=True, key=f"ui_layer_{k}"))
             st.markdown(f'<div class="layer-hint">{html.escape(hint)}</div>', unsafe_allow_html=True)
-        if map_mode in ("ORS", "DEM3D"):
-            st.caption("Chế độ mặt cắt / địa hình 3D không dùng các lớp này.")
+        if map_mode == "DEM3D":
+            st.caption("Địa hình 3D dùng lớp Vùng nước ngập và Tuyến đường.")
+        elif map_mode == "ORS":
+            st.caption("Mặt cắt cao độ dùng lớp Vùng nước ngập và Tuyến đường.")
         elif map_mode == "2D":
-            st.caption("Bản đồ 2D chỉ dùng lớp tuyến đường.")
+            st.caption("Bản đồ 2D dùng lớp Vùng nước ngập và Tuyến đường.")
     return tuple(bool(v) for v in states)
 
 
@@ -515,6 +517,8 @@ def _render_map_viewport(
             orig_name = trace.intent.origin or st.session_state["origin_input"] or "Điểm đi"
             dest_name = trace.intent.destination or st.session_state["dest_input"] or "Điểm đến"
             hl_mode = st.session_state.get("selected_route_highlight", "both")
+            rain_for_map = getattr(trace.intent, "rain_level", None)
+            tide_for_map = getattr(trace.intent, "tide_level", None)
 
             if map_mode == "3D":
                 render_3d_map(
@@ -522,20 +526,39 @@ def _render_map_viewport(
                     origin_name=orig_name, dest_name=dest_name,
                     show_water=show_water, show_buildings=show_buildings, show_routes=show_routes,
                     selected_route=hl_mode, terrain_mode=False, map_height=target_map_h,
+                    rain_level=rain_for_map, tide_level=tide_for_map, vehicle_type=current_vehicle_enum,
                 )
             elif map_mode == "2D":
+                flood_obs = None
+                if show_water and getattr(orchestrator, "db_manager", None) is not None:
+                    try:
+                        flood_obs = orchestrator.db_manager.get_flood_observations(limit=80)
+                    except Exception:
+                        flood_obs = None
                 render_2d_route_map(
                     computation=c, orig_coords=orig_coords, dest_coords=dest_coords,
                     origin_name=orig_name, dest_name=dest_name,
                     show_routes=show_routes, selected_route=hl_mode, map_height=target_map_h,
+                    show_water=show_water, rain_level=rain_for_map, tide_level=tide_for_map,
+                    vehicle_type=current_vehicle_enum, flood_observations=flood_obs,
                 )
             elif map_mode == "ORS":
                 st.markdown(
                     '<div class="chart-card-title">⛰️ Mặt cắt Địa hình & Độ sâu Ngập dọc Tuyến (Mốc Hòn Dấu)</div>',
                     unsafe_allow_html=True,
                 )
+                ors_height = max(350, target_map_h - 80) if is_full else 350
                 themed_plotly_chart(
-                    build_ors_elevation_chart(c, vehicle_type=current_vehicle_enum),
+                    build_ors_elevation_chart(
+                        c,
+                        vehicle_type=current_vehicle_enum,
+                        rain_level=rain_for_map,
+                        tide_level=tide_for_map,
+                        show_water=show_water,
+                        show_routes=show_routes,
+                        selected_route=hl_mode,
+                        height=ors_height,
+                    ),
                     alt="Biểu đồ mặt cắt: cao độ mặt đường và độ sâu ngập ước tính dọc tuyến đã chọn.",
                     width="stretch",
                     config={"displayModeBar": False},
@@ -543,7 +566,10 @@ def _render_map_viewport(
             else:
                 render_3d_map(
                     computation=c, orig_coords=orig_coords, dest_coords=dest_coords,
-                    origin_name=orig_name, dest_name=dest_name, terrain_mode=True, map_height=target_map_h,
+                    origin_name=orig_name, dest_name=dest_name,
+                    show_water=show_water, show_routes=show_routes, selected_route=hl_mode,
+                    terrain_mode=True, map_height=target_map_h,
+                    rain_level=rain_for_map, tide_level=tide_for_map, vehicle_type=current_vehicle_enum,
                 )
         else:
             render_default_support_map(map_height=target_map_h)

@@ -287,3 +287,16 @@ def test_showers_are_included_in_precipitation_used_for_routing(monkeypatch):
     assert snapshot.mm_per_hour == 4.0
     assert snapshot.rain_level == RainLevel.MEDIUM
 
+
+def test_target_accepts_full_datetime_and_uses_current_near_now():
+    # NOW trong test_live_rain la 2026-11-11 04:30Z = 11:30+07:00
+    assert OpenMeteoRainService._target("2026-11-11 11:38", NOW) is None
+    assert OpenMeteoRainService._target("2026-11-11 11:20:00", NOW) is None
+    assert OpenMeteoRainService._target("bây giờ", NOW) is None
+
+    fut = OpenMeteoRainService._target("2026-11-11 18:24", NOW)
+    assert fut is not None and fut.hour == 18 and fut.minute == 24
+    fut_iso = OpenMeteoRainService._target("2026-11-11T15:00:00", NOW)
+    assert fut_iso is not None and fut_iso.hour == 15
+
+
