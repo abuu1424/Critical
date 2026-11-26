@@ -34,6 +34,26 @@ def _edge_data(graph: Any, u: Any, v: Any) -> Optional[dict]:
     return data
 
 
+def _candidate_graphs(pathfinder: Any) -> list:
+    """Thu thập đồ thị chính và các đồ thị SQLite chi tiết đã cache trên pathfinder."""
+    graphs = []
+    seen = set()
+    main_graph = getattr(pathfinder, "graph", None)
+    if main_graph is not None:
+        graphs.append(main_graph)
+        seen.add(id(main_graph))
+    detail_cache = getattr(type(pathfinder), "_SQLITE_DETAIL_PATHFINDER_CACHE", None)
+    if not isinstance(detail_cache, dict):
+        detail_cache = getattr(pathfinder, "_SQLITE_DETAIL_PATHFINDER_CACHE", None)
+    if isinstance(detail_cache, dict):
+        for cached_pf in detail_cache.values():
+            g = getattr(cached_pf, "graph", None)
+            if g is not None and id(g) not in seen:
+                graphs.append(g)
+                seen.add(id(g))
+    return graphs
+
+
 def path_max_water_depth_cm(
     pathfinder: Any,
     profile: Any,
@@ -42,20 +62,29 @@ def path_max_water_depth_cm(
 ) -> Optional[float]:
     """Độ sâu nước lớn nhất (cm) dọc tuyến theo mô hình của lõi tất định; None nếu không tính được.
 
-    1. Tuyến đi trên đồ thị của pathfinder: tính trên từng cạnh (có cả độ sâu do người dùng báo ngập).
-    2. Tuyến lấy từ đồ thị chi tiết SQLite (mã nút không có trong pathfinder.graph): tính trên từng điểm
-       của mặt cắt dọc, đưa độ trũng của điểm vào cùng hàm ước lượng.
+    1. Ưu tiên dùng `raw_node_ids` để tra cứu đúng cạnh trên đồ thị hành lang lẫn các đồ thị
+       chi tiết SQLite (giữ nguyên độ sâu `water_depth_m` vừa cập nhật từ EWMA cộng đồng).
+    2. Nếu cạnh là nút tách ảo (`__v_...`), dùng độ sâu đã tính lúc định tuyến (`edge_water_depths_m`,
+       nếu khớp tham số hoặc dùng `elevation_profile.sink_depth_m` làm fallback).
     """
     estimate = getattr(pathfinder, "estimate_edge_water_depth_m", None)
     if estimate is None or profile is None:
         return None
     rain = rain_level if rain_level is not None else RainLevel.MEDIUM
     depths = []
-    graph = getattr(pathfinder, "graph", None)
-    node_ids = list(getattr(profile, "node_ids", None) or [])
-    if graph is not None and len(node_ids) >= 2:
-        for u, v in _pairs(node_ids):
-            data = _edge_data(graph, u, v)
+    graphs = _candidate_graphs(pathfinder)
+    raw_ids = list(getattr(profile, "raw_node_ids", None) or [])
+    node_ids = raw_ids or list(getattr(profile, "node_ids", None) or [])
+    elev_points = list(getattr(profile, "elevation_profile", None) or [])
+    if graphs and len(node_ids) >= 2:
+        for idx, (u, v) in enumerate(_pairs(node_ids)):
+            data = None
+            for g in graphs:
+                data = _edge_data(g, u, v)
+                if data is not None:
+                    break
+            if data is None and idx < len(elev_points):
+                data = {"sink_depth_m": float(elev_points[idx].sink_depth_m)}
             if data is None:
                 continue
             try:
@@ -63,7 +92,11 @@ def path_max_water_depth_cm(
             except Exception:
                 continue
     if not depths:
-        for point in getattr(profile, "elevation_profile", None) or []:
+        edge_depths = list(getattr(profile, "edge_water_depths_m", None) or [])
+        if edge_depths and rain_level is None and tide_level is None:
+            depths.extend(float(d) for d in edge_depths)
+    if not depths:
+        for point in elev_points:
             try:
                 depths.append(float(estimate({"sink_depth_m": float(point.sink_depth_m)}, rain, tide_level)))
             except Exception:

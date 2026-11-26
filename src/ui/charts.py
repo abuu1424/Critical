@@ -108,15 +108,132 @@ def _extract_ors_turn_waypoints(
     return markers
 
 
+_CHART_RAIN_GAMMA: Dict[RainLevel, float] = {
+    RainLevel.NONE: 0.0,
+    RainLevel.LIGHT: 0.5,
+    RainLevel.MEDIUM: 1.0,
+    RainLevel.HEAVY: 2.0,
+}
+_HON_DAU_TO_GEOID_OFFSET_M = -0.18
+
+
+def resolve_route_hydrology(
+    computation: Optional[ComputationResult],
+    rain_level: Optional[RainLevel] = None,
+    tide_level: Optional[float] = None,
+) -> Tuple[RainLevel, Optional[float]]:
+    """Lấy cặp (mức mưa, mực triều Hòn Dấu) nhất quán từ tham số truyền vào hoặc provenance của lộ trình."""
+    prov = (getattr(computation, "data_provenance_summary", None) or {}) if computation is not None else {}
+
+    resolved_rain = rain_level
+    if resolved_rain is None:
+        raw_rain = prov.get("rain_level_applied")
+        if isinstance(raw_rain, RainLevel):
+            resolved_rain = raw_rain
+        elif isinstance(raw_rain, str) and raw_rain.strip():
+            try:
+                resolved_rain = RainLevel(raw_rain.strip().lower())
+            except ValueError:
+                resolved_rain = RainLevel.NONE
+        else:
+            resolved_rain = RainLevel.NONE
+
+    resolved_tide = tide_level
+    if resolved_tide is None and prov.get("tide_level_applied") is not None:
+        try:
+            resolved_tide = float(prov["tide_level_applied"])
+        except (TypeError, ValueError):
+            resolved_tide = None
+
+    return resolved_rain, resolved_tide
+
+
+def estimate_route_water_depth_m(
+    sink_depth_m: float,
+    rain_level: RainLevel,
+    tide_level: Optional[float] = None,
+) -> float:
+    """Ước lượng độ sâu nước ngập (m) theo đúng công thức của FloodAwarePathfinder.estimate_edge_water_depth_m."""
+    gamma = _CHART_RAIN_GAMMA.get(rain_level, 1.0)
+    if gamma <= 0.0 and (tide_level is None or tide_level <= 1.35):
+        return 0.0
+    tidal_surge = max(0.0, (float(tide_level) - 1.35) * 0.5) if tide_level else 0.0
+    return round(max(0.0, (max(0.0, float(sink_depth_m)) * 0.25 * gamma) + tidal_surge), 3)
+
+
+def profile_point_water_depths_m(
+    profile: Any,
+    rain_level: RainLevel,
+    tide_level: Optional[float] = None,
+    use_recorded_edge_depths: bool = False,
+) -> List[float]:
+    """Trả về danh sách độ sâu nước (m) tương ứng từng điểm trong `profile.elevation_profile`."""
+    elev_pts = list(getattr(profile, "elevation_profile", None) or [])
+    if not elev_pts:
+        return []
+    recorded = list(getattr(profile, "edge_water_depths_m", None) or [])
+    if use_recorded_edge_depths and len(recorded) == len(elev_pts):
+        return [max(0.0, float(d)) for d in recorded]
+    return [estimate_route_water_depth_m(pt.sink_depth_m, rain_level, tide_level) for pt in elev_pts]
+
+
+def compute_effective_water_surface_m(
+    computation: ComputationResult,
+    rain_level: Optional[RainLevel] = None,
+    tide_level: Optional[float] = None,
+    explicit_water_surface_m: Optional[float] = None,
+) -> Optional[float]:
+    """
+    Tính cao độ mặt nước ngập động (m) từ mưa, mực triều (quy đổi Geoid C = -0.18) và mặt cắt tuyến.
+    Trả về `None` khi điều kiện thủy văn khô ráo / độ sâu nước ước tính < 1 cm để không vẽ ngập giả.
+    """
+    if explicit_water_surface_m is not None:
+        return float(explicit_water_surface_m)
+
+    resolved_rain, resolved_tide = resolve_route_hydrology(computation, rain_level, tide_level)
+    use_recorded = rain_level is None and tide_level is None
+
+    paired_samples: List[Tuple[float, float]] = []
+    for prof in (computation.shortest_path, computation.flood_aware_path):
+        pts = list(getattr(prof, "elevation_profile", None) or [])
+        depths = profile_point_water_depths_m(
+            prof, resolved_rain, resolved_tide, use_recorded_edge_depths=use_recorded
+        )
+        for pt, depth_m in zip(pts, depths):
+            paired_samples.append((float(pt.elevation_m), float(depth_m)))
+
+    max_depth_m = max((d for _, d in paired_samples), default=0.0)
+    tide_active = resolved_tide is not None and resolved_tide > 1.35
+    if max_depth_m < 0.01 and not tide_active:
+        return None
+
+    # Chọn các điểm thực sự đọng nước (>= 3cm nếu có, ngược lại >= 1cm) để xác định cao độ mặt nước ở lòng chảo
+    flooded = [(el, d) for el, d in paired_samples if d >= 0.03] or [
+        (el, d) for el, d in paired_samples if d >= 0.01
+    ]
+    basin_surface_m = max((el + d for el, d in flooded), default=0.0) if flooded else 0.0
+    if tide_active and resolved_tide is not None:
+        tide_geoid_m = float(resolved_tide) + _HON_DAU_TO_GEOID_OFFSET_M
+        return round(max(tide_geoid_m, basin_surface_m), 2)
+    return round(basin_surface_m, 2) if flooded else None
+
+
 def build_ors_elevation_chart(
     computation: ComputationResult,
     vehicle_type: VehicleType = VehicleType.SCOOTER,
-    water_surface_m: float = 1.85,
+    water_surface_m: Optional[float] = None,
+    rain_level: Optional[RainLevel] = None,
+    tide_level: Optional[float] = None,
+    show_water: bool = True,
+    show_routes: bool = True,
+    selected_route: str = "both",
+    height: int = 350,
 ) -> go.Figure:
     """
     Dựng Biểu đồ Mặt cắt Dọc theo phong cách OpenRouteService (ORS):
     - Trục Y ghi rõ: "Cao độ mặt đường (m, mốc Hòn Dấu)" kèm quy đổi độ sâu ngập (cm).
     - Bổ sung các mốc giao lộ / khúc rẽ (Turn/Waypoint Markers) để đối chiếu vị trí rốn trũng.
+    - Tự động ẩn lớp nước ngập khi trời khô ráo (độ sâu nước ước tính bằng 0) hoặc khi tắt `show_water`.
     - Thống nhất bảng màu rủi ro: An toàn (#2A7F52 / #2F7EC1), Nguy hiểm (#C8382E).
     """
     fig = go.Figure()
@@ -124,9 +241,23 @@ def build_ors_elevation_chart(
     short_pts = computation.shortest_path.elevation_profile
     safe_pts = computation.flood_aware_path.elevation_profile
     clearance_cm = vehicle_type.safe_clearance_m * 100.0
+    eff_water_m = (
+        compute_effective_water_surface_m(
+            computation,
+            rain_level=rain_level,
+            tide_level=tide_level,
+            explicit_water_surface_m=water_surface_m,
+        )
+        if show_water
+        else None
+    )
 
     def get_status_desc(elev_m: float, sink_depth_m: float) -> str:
-        depth_cm = max(0.0, (water_surface_m - elev_m) * 100.0)
+        if eff_water_m is None:
+            if sink_depth_m >= 0.15:
+                return f"Đường khô ráo (rốn trũng địa hình {sink_depth_m * 100:.0f} cm, hiện không ngập)"
+            return "Đường khô ráo, an toàn (0 cm)"
+        depth_cm = max(0.0, (eff_water_m - elev_m) * 100.0)
         if depth_cm >= clearance_cm:
             return f"Ngập ~{depth_cm:.0f} cm (Trũng {sink_depth_m * 100:.0f} cm, vượt gầm xe {clearance_cm:.0f} cm - Nguy hiểm!)"
         if depth_cm >= 10.0:
@@ -135,13 +266,16 @@ def build_ors_elevation_chart(
 
     all_elevs = [p.elevation_m for p in short_pts] + [p.elevation_m for p in safe_pts]
     y_min = round(min([0.95] + [e - 0.15 for e in all_elevs]), 2)
-    y_max = round(max([2.65, water_surface_m + 0.25] + [e + 0.20 for e in all_elevs]), 2)
+    y_top_candidates = [2.65] + [e + 0.20 for e in all_elevs]
+    if eff_water_m is not None:
+        y_top_candidates.append(eff_water_m + 0.25)
+    y_max = round(max(y_top_candidates), 2)
 
-    # 1. Lớp nước ngập lấp lòng chảo của Tuyến ngắn nhất
-    if short_pts:
+    # 1. Lớp nước ngập lấp lòng chảo của Tuyến ngắn nhất (chỉ vẽ khi có nước & bật show_water)
+    if show_water and eff_water_m is not None and short_pts:
         x_short = [p.cumulative_distance_m for p in short_pts]
         y_short = [p.elevation_m for p in short_pts]
-        y_water = [max(y, water_surface_m) for y in y_short]
+        y_water = [max(y, eff_water_m) for y in y_short]
 
         fig.add_trace(
             go.Scatter(
@@ -161,13 +295,13 @@ def build_ors_elevation_chart(
                 fill="tonexty",
                 fillcolor="rgba(47, 126, 193, 0.20)",
                 line=dict(color="#2F7EC1", width=1.6, dash="dot"),
-                name=f"💧 Mặt nước ngập ({water_surface_m:.2f} m / {water_surface_m * 100:.0f} cm)",
+                name=f"💧 Mặt nước ngập ({eff_water_m:.2f} m / {eff_water_m * 100:.0f} cm)",
                 hoverinfo="skip",
             )
         )
 
     # 2. Tuyến tránh ngập an toàn (P_safe)
-    if safe_pts:
+    if show_routes and selected_route in ("both", "safe") and safe_pts:
         x_safe = [p.cumulative_distance_m for p in safe_pts]
         y_safe = [p.elevation_m for p in safe_pts]
         custom_safe = [
@@ -194,20 +328,21 @@ def build_ors_elevation_chart(
             )
         )
 
-    # 3. Tuyến ngắn nhất (P_short - Chìm vào lòng chảo ngập)
-    if short_pts:
+    # 3. Tuyến ngắn nhất (P_short)
+    if show_routes and selected_route in ("both", "shortest") and short_pts:
         x_short = [p.cumulative_distance_m for p in short_pts]
         y_short = [p.elevation_m for p in short_pts]
         custom_short = [
             ["Tuyến ngắn nhất (P_short)", get_status_desc(p.elevation_m, p.sink_depth_m), p.elevation_m * 100.0]
             for p in short_pts
         ]
+        short_label = "🔴 Tuyến ngắn nhất" + (" (Qua rốn ngập)" if eff_water_m is not None else "")
         fig.add_trace(
             go.Scatter(
                 x=x_short,
                 y=y_short,
                 mode="lines+markers",
-                name="🔴 Tuyến ngắn nhất (Qua rốn ngập)",
+                name=short_label,
                 line=dict(color="#C8382E", width=2.8, dash="dash"),
                 marker=dict(size=5, color="#C8382E", line=dict(width=1, color="#ffffff")),
                 customdata=custom_short,
@@ -220,12 +355,14 @@ def build_ors_elevation_chart(
             )
         )
 
-        # 4. Dải màu rủi ro dưới đáy biểu đồ
+    # 4. Dải màu rủi ro dưới đáy biểu đồ
+    if short_pts:
         band_top = round(y_min + 0.08, 2)
         for i in range(len(short_pts) - 1):
             p_curr = short_pts[i]
             p_next = short_pts[i + 1]
-            seg_color = "#C8382E" if p_curr.elevation_m < water_surface_m else "#2F7EC1"
+            is_wet_seg = eff_water_m is not None and p_curr.elevation_m < eff_water_m
+            seg_color = "#C8382E" if is_wet_seg else "#2F7EC1"
             fig.add_shape(
                 type="rect",
                 x0=p_curr.cumulative_distance_m,
@@ -295,21 +432,22 @@ def build_ors_elevation_chart(
                 font=dict(size=9.5, color="#1B2430", family=SAAS_FONT_STACK),
             )
 
-    critical_road_elev = round(water_surface_m - vehicle_type.safe_clearance_m, 2)
-    vehicle_labels = {
-        VehicleType.SCOOTER: "Xe tay ga (gầm 15 cm)",
-        VehicleType.MOTORBIKE: "Xe số (gầm 25 cm)",
-        VehicleType.CAR: "Ô tô (gầm 45 cm)",
-    }
-    fig.add_hline(
-        y=critical_road_elev,
-        line_dash="dash",
-        line_color="#C8382E",
-        line_width=1.6,
-        annotation_text=f"Ngưỡng chết máy {vehicle_labels.get(vehicle_type, '')}: cốt đường < {critical_road_elev:.2f} m",
-        annotation_position="bottom right",
-        annotation_font=dict(color="#C8382E", size=11, family=SAAS_FONT_STACK),
-    )
+    if eff_water_m is not None:
+        critical_road_elev = round(eff_water_m - vehicle_type.safe_clearance_m, 2)
+        vehicle_labels = {
+            VehicleType.SCOOTER: "Xe tay ga (gầm 15 cm)",
+            VehicleType.MOTORBIKE: "Xe số (gầm 25 cm)",
+            VehicleType.CAR: "Ô tô (gầm 45 cm)",
+        }
+        fig.add_hline(
+            y=critical_road_elev,
+            line_dash="dash",
+            line_color="#C8382E",
+            line_width=1.6,
+            annotation_text=f"Ngưỡng chết máy {vehicle_labels.get(vehicle_type, '')}: cốt đường < {critical_road_elev:.2f} m",
+            annotation_position="bottom right",
+            annotation_font=dict(color="#C8382E", size=11, family=SAAS_FONT_STACK),
+        )
 
     fig.update_layout(
         title=dict(text=""),
@@ -327,7 +465,7 @@ def build_ors_elevation_chart(
         paper_bgcolor="#FFFFFF",
         plot_bgcolor="#FAF9F6",
         font=dict(family=SAAS_FONT_STACK, color="#1B2430"),
-        height=350,
+        height=height,
         margin=dict(t=20, r=20, b=90, l=60),
         legend=dict(
             orientation="h",
@@ -573,17 +711,32 @@ def _build_3d_terrain_surface_figure(
     origin_name: str,
     dest_name: str,
     camera_eye: Optional[Dict[str, float]] = None,
-    water_surface_m: float = 1.85,
+    water_surface_m: Optional[float] = None,
+    rain_level: Optional[RainLevel] = None,
+    tide_level: Optional[float] = None,
+    show_water: bool = True,
+    show_routes: bool = True,
+    selected_route: str = "both",
+    height: int = 380,
 ) -> go.Figure:
     """
     Dựng Mô hình Địa hình 3D bám sát hình học thật (3D True-Geometry Route & Terrain Surface):
     - X = Đông–Tây (m), Y = Bắc–Nam (m) lấy origin làm gốc (0, 0), Z = Cao độ DEM (m).
-    - Hai tuyến P_short (đỏ) và P_safe (xanh lá) uốn lượn đúng từng khúc cua thực tế của lộ trình
-      (không còn ép cứng đường thẳng song song s_y=-110 / f_y=+120).
-    - Bề mặt địa hình 3D được nội suy IDW quanh chính các điểm cao độ thật của khu vực tuyến đường đi qua,
-      kèm lớp mặt nước ngập trong suốt tại những ô địa hình thấp dưới `water_surface_m`.
+    - Hai tuyến P_short (đỏ) và P_safe (xanh lá) uốn lượn đúng từng khúc cua thực tế của lộ trình.
+    - Lớp mặt nước ngập 3D tính động theo điều kiện mưa/triều thực tế và tự ẩn khi khô ráo hoặc tắt `show_water`.
     """
     fig3d = go.Figure()
+
+    eff_water_m = (
+        compute_effective_water_surface_m(
+            computation,
+            rain_level=rain_level,
+            tide_level=tide_level,
+            explicit_water_surface_m=water_surface_m,
+        )
+        if show_water
+        else None
+    )
 
     short_coords = list(computation.shortest_path.coordinates or [])
     safe_coords = list(computation.flood_aware_path.coordinates or [])
@@ -668,15 +821,16 @@ def _build_3d_terrain_surface_figure(
 
     water_surface: List[List[Optional[float]]] = []
     has_flooded_cell = False
-    for row in z_surface_arr:
-        w_row: List[Optional[float]] = []
-        for z_val in row:
-            if float(z_val) < water_surface_m:
-                w_row.append(round(water_surface_m, 2))
-                has_flooded_cell = True
-            else:
-                w_row.append(None)
-        water_surface.append(w_row)
+    if eff_water_m is not None:
+        for row in z_surface_arr:
+            w_row: List[Optional[float]] = []
+            for z_val in row:
+                if float(z_val) < eff_water_m:
+                    w_row.append(round(eff_water_m, 2))
+                    has_flooded_cell = True
+                else:
+                    w_row.append(None)
+            water_surface.append(w_row)
 
     custom_surf = np.stack([lat_grid, lon_grid], axis=-1).round(5).tolist()
     fig3d.add_trace(
@@ -702,7 +856,7 @@ def _build_3d_terrain_surface_figure(
         )
     )
 
-    if has_flooded_cell:
+    if show_water and eff_water_m is not None and has_flooded_cell:
         fig3d.add_trace(
             go.Surface(
                 x=x_grid,
@@ -711,13 +865,14 @@ def _build_3d_terrain_surface_figure(
                 colorscale=[[0.0, "rgba(47, 126, 193, 0.72)"], [1.0, "rgba(43, 123, 185, 0.72)"]],
                 opacity=0.72,
                 showscale=False,
-                name=f"Mặt nước ngập ({water_surface_m:.2f}m)",
-                hovertemplate=f"🌊 Vùng ngập<br>Mực nước: <b>{water_surface_m:.2f}m</b><extra></extra>",
+                name=f"Mặt nước ngập ({eff_water_m:.2f}m)",
+                hovertemplate=f"🌊 Vùng ngập<br>Mực nước: <b>{eff_water_m:.2f}m</b><extra></extra>",
             )
         )
 
-    if s_x:
+    if show_routes and selected_route in ("both", "shortest") and s_x:
         s_z = [round(z + 0.04, 3) for z in s_z_raw]
+        short_3d_name = "🔴 Tuyến ngắn (Ngập)" if eff_water_m is not None else "🔴 Tuyến ngắn nhất"
         fig3d.add_trace(
             go.Scatter3d(
                 x=s_x,
@@ -725,7 +880,7 @@ def _build_3d_terrain_surface_figure(
                 z=s_z,
                 customdata=[[lat, lon] for lat, lon in s_ll],
                 mode="lines+markers",
-                name="🔴 Tuyến ngắn (Ngập)",
+                name=short_3d_name,
                 line=dict(color="#C8382E", width=7),
                 marker=dict(size=3.0, color="#C8382E"),
                 hovertemplate=(
@@ -736,7 +891,7 @@ def _build_3d_terrain_surface_figure(
             )
         )
 
-    if f_x:
+    if show_routes and selected_route in ("both", "safe") and f_x:
         f_z = [round(z + 0.07, 3) for z in f_z_raw]
         fig3d.add_trace(
             go.Scatter3d(
@@ -778,7 +933,10 @@ def _build_3d_terrain_surface_figure(
 
     z_all = [float(z) for z in sample_z] + [float(z_surface_arr.min()), float(z_surface_arr.max())]
     z_lo = round(min([1.05] + [z - 0.18 for z in z_all]), 2)
-    z_hi = round(max([2.95, water_surface_m + 0.45] + [z + 0.35 for z in z_all]), 2)
+    z_hi_candidates = [2.95] + [z + 0.35 for z in z_all]
+    if eff_water_m is not None:
+        z_hi_candidates.append(eff_water_m + 0.45)
+    z_hi = round(max(z_hi_candidates), 2)
 
     eye_cfg = camera_eye or {"x": 1.6, "y": 1.6, "z": 0.9}
     aspect_x = max(0.55, round(1.35 * (x_span / max(x_span, y_span)), 2))
@@ -812,7 +970,7 @@ def _build_3d_terrain_surface_figure(
         ),
         paper_bgcolor="#FFFFFF",
         font=dict(family=SAAS_FONT_STACK, color="#1B2430"),
-        height=380,
+        height=height,
         margin=dict(t=20, r=20, b=90, l=60),
         legend=dict(
             orientation="h",

@@ -67,17 +67,36 @@ class OpenMeteoRainService:
 
     @staticmethod
     def _target(departure_time: Optional[str], now: datetime) -> Optional[datetime]:
-        if not departure_time or departure_time.strip().lower() == "now":
+        if not departure_time:
             return None
-        try:
-            hour, minute = map(int, departure_time.strip().split(":"))
-            if hour > 23 or minute > 59:
-                raise ValueError
-        except (ValueError, TypeError):
-            raise ValueError("Unsupported departure time") from None
-        target = now.astimezone(SAIGON).replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if target < now.astimezone(SAIGON):
-            target += timedelta(days=1)
+        cleaned = departure_time.strip()
+        if not cleaned or cleaned.lower() in {"now", "bây giờ", "hiện tại"}:
+            return None
+
+        now_local = now.astimezone(SAIGON)
+        target: Optional[datetime] = None
+
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"):
+            try:
+                parsed = datetime.strptime(cleaned, fmt)
+                target = parsed.replace(tzinfo=SAIGON)
+                break
+            except ValueError:
+                continue
+
+        if target is None:
+            try:
+                hour, minute = map(int, cleaned.split(":"))
+                if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                    raise ValueError
+            except (ValueError, TypeError):
+                raise ValueError("Unsupported departure time") from None
+            target = now_local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if target < now_local - timedelta(minutes=15):
+                target += timedelta(days=1)
+
+        if abs((target - now_local).total_seconds()) <= 900:
+            return None
         return target
 
     def fetch(self, latitude: float, longitude: float, departure_time: Optional[str] = None,

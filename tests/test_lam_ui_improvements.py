@@ -133,3 +133,121 @@ def test_no_deprecated_use_container_width():
             if "use_container_width" in line and "st_folium(" not in line and "getattr(" not in line:
                 offenders.append(f"{p.relative_to(root)}:{no}")
     assert offenders == []
+
+
+def test_dry_weather_hides_fake_flood_and_respects_layers_zoom_xss(orchestrator, monkeypatch):
+    """Kiểm thử Bug 2 & 3:
+    - Trời khô (RainLevel.NONE, tide=None) không vẽ mặt nước giả trên ORS, DEM3D, hay PyDeck 3D.
+    - reference_only trên PyDeck 3D không gắn nhãn 'Cốt nền cao an toàn (P_safe)'.
+    - 2D escape HTML chống XSS, fit_bounds ôm trọn tuyến và hỗ trợ show_water + height.
+    """
+    from src.schemas.pipeline_schemas import RouteStatus
+    from src.ui.charts import _build_3d_terrain_surface_figure, build_ors_elevation_chart
+    from src.ui.maps import render_2d_route_map, render_3d_map
+
+    dry = _run(orchestrator, "Từ Lotte Mart Quận 7 đến ĐH Tôn Đức Thắng", RainLevel.NONE, tide=None)
+    comp_dry = dry.computation
+
+    fig_ors_dry = build_ors_elevation_chart(comp_dry, VehicleType.SCOOTER, rain_level=RainLevel.NONE, tide_level=None)
+    assert all("Mặt nước" not in (tr.name or "") for tr in fig_ors_dry.data)
+
+    fig_dem_dry = _build_3d_terrain_surface_figure(comp_dry, "A", "B", rain_level=RainLevel.NONE, tide_level=None, height=640)
+    assert all("Mặt nước" not in (tr.name or "") for tr in fig_dem_dry.data)
+    assert fig_dem_dry.layout.height == 640
+
+    fig_dem_no_routes = _build_3d_terrain_surface_figure(
+        comp_dry, "A", "B", rain_level=RainLevel.HEAVY, tide_level=1.70, show_routes=False
+    )
+    assert all("Tuyến" not in (tr.name or "") for tr in fig_dem_no_routes.data)
+
+    fig_ors_wet = build_ors_elevation_chart(
+        comp_dry, VehicleType.SCOOTER, rain_level=RainLevel.HEAVY, tide_level=1.70, height=660
+    )
+    assert fig_ors_wet.layout.height == 660
+    assert any("Mặt nước" in (tr.name or "") for tr in fig_ors_wet.data)
+
+    captured_decks = []
+    monkeypatch.setattr(st, "pydeck_chart", lambda deck, **kw: captured_decks.append((deck, kw)))
+    monkeypatch.setattr(st, "markdown", lambda *a, **kw: None)
+
+    comp_dry_ref = comp_dry.model_copy(deep=True, update={"route_status": RouteStatus.REFERENCE_ONLY})
+    render_3d_map(
+        comp_dry_ref,
+        dry.decision.resolved_origin_coords,
+        dry.decision.resolved_dest_coords,
+        "Lotte Mart",
+        "ĐH Tôn Đức Thắng",
+        rain_level=RainLevel.NONE,
+        tide_level=None,
+    )
+    deck = captured_decks[-1][0]
+    col_layers = [lyr for lyr in deck.layers if lyr.type == "ColumnLayer"]
+    assert col_layers[1].data == []  # Không có cột ngập giả trên PyDeck khi trời khô
+    assert all("Cốt nền cao an toàn" not in str(row.get("name", "")) for row in col_layers[0].data)
+
+    captured_html = []
+    monkeypatch.setattr("src.ui.maps.st_folium", None)
+    monkeypatch.setattr("src.ui.maps.embed_html", lambda html_str, height, **kw: captured_html.append((html_str, height)))
+    render_2d_route_map(
+        comp_dry,
+        dry.decision.resolved_origin_coords,
+        dry.decision.resolved_dest_coords,
+        '<script>alert("x")</script>',
+        "ĐH Tôn Đức Thắng",
+        map_height=740,
+        show_water=True,
+        rain_level=RainLevel.NONE,
+        tide_level=None,
+        flood_observations=[{
+            "lat": dry.decision.resolved_origin_coords[0],
+            "lon": dry.decision.resolved_origin_coords[1],
+            "road_name": "Nguyễn Hữu Thọ",
+            "segment_desc": "Đoạn gần Lotte",
+            "max_depth_cm": 35.0,
+        }],
+    )
+    import html as _html
+
+    html_out, h_out = captured_html[-1]
+    assert h_out == 740
+    inner_dom = _html.unescape(html_out)
+    assert '<script>alert("x")</script>' not in html_out
+    assert '<script>alert("x")</script>' not in inner_dom
+    assert "&lt;script&gt;alert" in inner_dom
+    assert "fitBounds" in inner_dom
+    assert "Nguyễn Hữu Thọ" in inner_dom
+
+
+def test_raw_node_ids_and_ewma_depth_sync_in_ui(orchestrator):
+    """Kiểm thử Bug 4: raw_node_ids không bị băm lệch và path_max_water_depth_cm đọc được cập nhật EWMA."""
+    trace = _run(orchestrator, "Từ Lotte Mart Quận 7 đến ĐH Tôn Đức Thắng", RainLevel.NONE, tide=None)
+    sp = trace.computation.shortest_path
+    assert len(sp.raw_node_ids) == len(sp.node_ids)
+    assert all(isinstance(nid, str) and nid for nid in sp.raw_node_ids)
+    assert sp.elevation_profile
+
+    # Cập nhật EWMA giả lập trực tiếp lên cạnh đầu tiên tìm thấy trên đồ thị chi tiết SQLite / chính
+    pf = orchestrator.pathfinder
+    target_graphs = [pf.graph] + [c.graph for c in type(pf)._SQLITE_DETAIL_PATHFINDER_CACHE.values() if c.graph is not None]
+    updated_edge = None
+    for u, v in zip(sp.raw_node_ids[:-1], sp.raw_node_ids[1:]):
+        for g in target_graphs:
+            data = g.get_edge_data(u, v)
+            if data:
+                d = next(iter(data.values())) if g.is_multigraph() else data
+                updated_edge = (d, d.get("water_depth_m"))
+                d["water_depth_m"] = 0.42
+                break
+        if updated_edge is not None:
+            break
+    assert updated_edge is not None
+    try:
+        depth_cm = path_max_water_depth_cm(pf, sp, RainLevel.NONE, None)
+        assert depth_cm is not None and depth_cm >= 41.9
+    finally:
+        orig_dict, old_val = updated_edge
+        if old_val is None:
+            orig_dict.pop("water_depth_m", None)
+        else:
+            orig_dict["water_depth_m"] = old_val
+
