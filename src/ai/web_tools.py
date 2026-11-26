@@ -14,6 +14,7 @@ import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -1190,12 +1191,98 @@ class WebMasterToolkit:
                 break
         return rows
 
+    @staticmethod
+    def _parse_duckduckgo_lite_html(body: str) -> List[Tuple[str, str, str]]:
+        """Trích (title, href, snippet) từ HTML DuckDuckGo Lite bằng stdlib HTMLParser."""
+        class _DDGLiteParser(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.items: List[List[str]] = []
+                self._in_link = False
+                self._link_href = ""
+                self._link_parts: List[str] = []
+                self._in_snippet = False
+                self._snippet_parts: List[str] = []
+
+            def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+                attr_map = {k.lower(): (v or "") for k, v in attrs}
+                classes = attr_map.get("class", "").split()
+                if tag == "a" and "result-link" in classes:
+                    self._in_link = True
+                    self._link_href = attr_map.get("href", "").strip()
+                    self._link_parts = []
+                elif tag == "td" and "result-snippet" in classes:
+                    self._in_snippet = True
+                    self._snippet_parts = []
+
+            def handle_endtag(self, tag: str) -> None:
+                if tag == "a" and self._in_link:
+                    title = " ".join("".join(self._link_parts).split())
+                    self.items.append([title, self._link_href, ""])
+                    self._in_link = False
+                elif tag == "td" and self._in_snippet:
+                    snippet = " ".join("".join(self._snippet_parts).split())
+                    if self.items and not self.items[-1][2]:
+                        self.items[-1][2] = snippet
+                    self._in_snippet = False
+
+            def handle_data(self, data: str) -> None:
+                if self._in_link:
+                    self._link_parts.append(data)
+                elif self._in_snippet:
+                    self._snippet_parts.append(data)
+
+        parser = _DDGLiteParser()
+        parser.feed(body)
+        return [(t, u, s) for t, u, s in parser.items]
+
+    @staticmethod
+    def _parse_article_meta_and_paragraphs(body: str) -> Tuple[Dict[str, str], List[str]]:
+        """Trích thẻ meta (og:image, published_time, description) và các đoạn <p> bằng stdlib HTMLParser."""
+        class _ArticleParser(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.meta: Dict[str, str] = {}
+                self.paragraphs: List[str] = []
+                self._in_p = False
+                self._skip_depth = 0
+                self._p_parts: List[str] = []
+
+            def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+                t = tag.lower()
+                if t in ("script", "style", "noscript"):
+                    self._skip_depth += 1
+                    return
+                if t == "meta":
+                    attr_map = {k.lower(): (v or "") for k, v in attrs}
+                    key = (attr_map.get("property") or attr_map.get("name") or "").strip().lower()
+                    val = attr_map.get("content", "").strip()
+                    if key and val and key not in self.meta:
+                        self.meta[key] = val
+                elif t == "p" and self._skip_depth == 0:
+                    self._in_p = True
+                    self._p_parts = []
+
+            def handle_endtag(self, tag: str) -> None:
+                t = tag.lower()
+                if t in ("script", "style", "noscript") and self._skip_depth > 0:
+                    self._skip_depth -= 1
+                elif t == "p" and self._in_p:
+                    txt = " ".join("".join(self._p_parts).split())
+                    if txt:
+                        self.paragraphs.append(txt)
+                    self._in_p = False
+
+            def handle_data(self, data: str) -> None:
+                if self._in_p and self._skip_depth == 0:
+                    self._p_parts.append(data)
+
+        parser = _ArticleParser()
+        parser.feed(body)
+        return parser.meta, parser.paragraphs
+
     def _search_duckduckgo_lite(self, query: str, focus: str, limit: int) -> List[Dict[str, Any]]:
         if requests.post is _ORIG_REQUESTS_POST and os.environ.get("PYTHON_DOTENV_DISABLED") == "1":
-            return []
-        try:
-            from bs4 import BeautifulSoup
-        except ImportError:
             return []
         try:
             resp = requests.post(
@@ -1205,28 +1292,18 @@ class WebMasterToolkit:
                 timeout=3.5,
             )
             resp.raise_for_status()
-            soup = BeautifulSoup(resp.text, "html.parser")
+            parsed_items = self._parse_duckduckgo_lite_html(resp.text or "")
         except Exception:
             return []
 
         raw_rows: List[Dict[str, Any]] = []
-        for link_el in soup.select("a.result-link"):
-            title_raw = link_el.get_text(" ", strip=True)
-            href = str(link_el.get("href") or "").strip()
+        for title_raw, href, snippet_txt in parsed_items:
             if "duckduckgo.com/l/?" in href:
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
                 if qs.get("uddg"):
                     href = qs["uddg"][0]
             if not title_raw or not href.startswith(("https://", "http://")):
                 continue
-            snippet_txt = ""
-            row_tr = link_el.find_parent("tr")
-            if row_tr is not None:
-                next_tr = row_tr.find_next_sibling("tr")
-                if next_tr is not None:
-                    snip_td = next_tr.select_one("td.result-snippet")
-                    if snip_td is not None:
-                        snippet_txt = snip_td.get_text(" ", strip=True)
             if detect_prompt_injection(title_raw) or detect_prompt_injection(snippet_txt):
                 continue
             pub = self._publisher_from_url(href)
@@ -1306,8 +1383,8 @@ class WebMasterToolkit:
                 break
         return live_articles
 
-    @staticmethod
-    def _enrich_live_article(article: Dict[str, Any]) -> Dict[str, Any]:
+    @classmethod
+    def _enrich_live_article(cls, article: Dict[str, Any]) -> Dict[str, Any]:
         """Đọc nhanh HTML bài báo chính thống để trích ảnh `og:image`, ngày đăng và đoạn mở đầu."""
         url = str(article.get("article_url") or "").strip()
         if not url.startswith(("https://", "http://")) or "news.google.com/" in url.lower():
@@ -1323,33 +1400,24 @@ class WebMasterToolkit:
             low_body = body.lower()
             if "<html" not in low_body and "<meta" not in low_body:
                 return article
-            from bs4 import BeautifulSoup
-
-            soup = BeautifulSoup(body, "html.parser")
+            meta_map, raw_paras = cls._parse_article_meta_and_paragraphs(body)
         except Exception:
             return article
 
         updated = dict(article)
         if not updated.get("live_image_url"):
-            og_img = soup.find("meta", attrs={"property": "og:image"}) or soup.find("meta", attrs={"name": "og:image"})
-            img_u = str(og_img.get("content") or "").strip() if og_img else ""
+            img_u = meta_map.get("og:image", "").strip()
             if img_u.startswith("https://") and not detect_prompt_injection(img_u):
                 updated["live_image_url"] = img_u
                 updated["photo_credit"] = f"{updated.get('publisher', 'Báo chí')} (ảnh bài viết trực tuyến)"
 
-        pub_meta = (
-            soup.find("meta", attrs={"property": "article:published_time"})
-            or soup.find("meta", attrs={"name": "pubdate"})
-        )
-        if pub_meta and pub_meta.get("content"):
-            pub_raw = str(pub_meta["content"]).strip()
-            if len(pub_raw) >= 10:
-                updated["published_date"] = pub_raw[:10]
+        pub_raw = (meta_map.get("article:published_time") or meta_map.get("pubdate") or "").strip()
+        if len(pub_raw) >= 10:
+            updated["published_date"] = pub_raw[:10]
 
         if not updated.get("article_excerpt"):
             paras: List[str] = []
-            for p_el in soup.find_all("p"):
-                txt = p_el.get_text(" ", strip=True)
+            for txt in raw_paras:
                 if len(txt) < 45 or detect_prompt_injection(txt):
                     continue
                 if any(noise in txt.lower() for noise in ("đăng nhập", "bản quyền", "tòa soạn", "quảng cáo", "theo dõi chúng tôi")):
@@ -1357,8 +1425,7 @@ class WebMasterToolkit:
                 paras.append(txt)
                 if len(paras) >= 2:
                     break
-            og_desc = soup.find("meta", attrs={"property": "og:description"}) or soup.find("meta", attrs={"name": "description"})
-            desc_txt = str(og_desc.get("content") or "").strip() if og_desc else ""
+            desc_txt = (meta_map.get("og:description") or meta_map.get("description") or "").strip()
             excerpt = " ".join(paras) if paras else desc_txt
             if excerpt and not detect_prompt_injection(excerpt):
                 updated["article_excerpt"] = excerpt[:480]
