@@ -16,6 +16,19 @@ from src.schemas.pipeline_schemas import (
 
 _UNSET = object()
 
+_RAIN_LEVEL_VN = {"none": "không mưa", "light": "mưa nhỏ", "medium": "mưa vừa", "heavy": "mưa lớn"}
+
+
+def _clock(stamp: Any) -> str:
+    """'2026-11-27T14:00:00+07:00' → '14:00 27/11'; chuỗi không đọc được thì trả nguyên."""
+    from datetime import datetime
+
+    try:
+        moment = stamp if isinstance(stamp, datetime) else datetime.fromisoformat(str(stamp))
+    except (TypeError, ValueError):
+        return str(stamp)
+    return moment.strftime("%H:%M %d/%m")
+
 
 class ResponseGenerator:
     """Render verified facts and optionally add a tightly limited Gemini sentence."""
@@ -66,11 +79,12 @@ class ResponseGenerator:
             return answer
         rain = rain_context or {}
         if rain.get("source") == "Open-Meteo":
+            # Trình bày cho người đọc: giờ:phút thay chuỗi ISO, tên mức mưa tiếng Việt thay mã enum,
+            # bỏ tọa độ và đường dẫn thô (số liệu mm/giờ và nguồn giữ nguyên để kiểm chứng).
+            level = _RAIN_LEVEL_VN.get(str(rain.get("rain_level")), str(rain.get("rain_level")))
             note = (
-                f"Mưa {rain['mm_per_hour']:.1f} mm/giờ ({rain['rain_level']}); "
-                f"{rain['label']}. Dữ liệu cho {rain['latitude']:.3f}, {rain['longitude']:.3f} "
-                f"lúc {rain['valid_at']}; truy xuất {rain['fetched_at']}. "
-                f"Nguồn: {rain['source_url']}"
+                f"Mưa {rain['mm_per_hour']:.1f} mm/giờ ({level}) lúc {_clock(rain.get('valid_at'))} "
+                f"tại điểm giữa tuyến. {rain['label']}. Nguồn: Open-Meteo."
             )
         else:
             note = rain.get("label", "Mức mưa mặc định của mô hình; chưa có dữ liệu mưa hiện tại")
