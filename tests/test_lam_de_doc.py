@@ -136,3 +136,25 @@ def test_route_answer_does_not_print_zero_detour_for_identical_routes():
     assert "dài hơn 0m" not in same and "giảm điểm rủi ro 0.0%" not in same
     diff = generate_response_fallback(decision, _comp(same=False), "A", "B")
     assert "dài hơn 90m (30.0%)" in diff and "giảm điểm rủi ro 88.0%" in diff
+
+
+# ---- điện thoại: tab 2×2 và tự cuộn tới bản đồ sau khi tìm đường
+
+def test_phone_tabs_use_two_by_two_grid_on_one_line():
+    from pathlib import Path
+
+    css = Path(__file__).resolve().parents[1].joinpath("assets", "ui_v2.css").read_text(encoding="utf-8")
+    block = css[css.index("@media (max-width: 520px)"):]
+    assert "grid-template-columns: repeat(2, minmax(0, 1fr))" in block
+    assert "white-space: nowrap" in block and "flex-direction: row" in block
+
+
+def test_route_search_scrolls_to_map_once_on_phones_only(monkeypatch):
+    src = inspect.getsource(map_page.render_page_map)
+    # cờ được đặt ngay trước st.rerun() của lượt tìm đường, và được pop (chỉ cuộn một lần)
+    assert "st.session_state[SCROLL_TO_MAP_FLAG] = True\n                st.rerun()" in src
+    assert "st.session_state.pop(SCROLL_TO_MAP_FLAG, False)" in src
+    js = map_page._SCROLL_TO_MAP_JS
+    assert "w.innerWidth >= 768) return" in js            # máy tính không cuộn
+    assert ".st-key-map_panel" in js and ".fa-header" in js  # chừa chỗ cho đầu trang được ghim
+    assert "prefers-reduced-motion" in js

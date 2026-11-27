@@ -24,6 +24,7 @@ from src.ui.address_autocomplete import AddressSuggestion, get_autocomplete_serv
 from src.ui.address_searchbox import HAS_SEARCHBOX, render_address_searchbox, reset_searchbox
 from src.ui.charts import build_ors_elevation_chart
 from src.ui.copy_button import copy_button
+from src.ui.embed import embed_hidden_script
 from src.ui.flood_data_explainer import render_flood_data_explainer
 from src.ui.liquid_glass_theme import render_route_results_cards
 from src.ui.maps import render_2d_route_map, render_3d_map, render_default_support_map
@@ -262,6 +263,33 @@ def render_map_ai_fab(
                                 user_text=f_prompt, orchestrator=orchestrator, force_offline=force_offline
                             )
                             st.rerun()
+
+
+# Điện thoại: cột tìm đường xếp trên bản đồ nên sau khi tìm đường phải cuộn ~1.500px mới thấy bản đồ.
+# Sau mỗi lần tính tuyến, màn hình hẹp (< 768px) tự cuộn tới khung bản đồ; máy tính không cuộn.
+SCROLL_TO_MAP_FLAG = "scroll_to_map_pending"
+_SCROLL_TO_MAP_JS = """
+<script>
+(function () {
+  const w = window.parent;
+  if (!w || w.innerWidth >= 768) return;
+  const reduce = w.matchMedia && w.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let tries = 0;
+  const go = () => {
+    const el = w.document.querySelector('.st-key-map_panel');
+    if (el) {
+      // Đầu trang (.fa-header) được ghim ở đỉnh màn hình: chừa đúng chiều cao của nó để không che nút bản đồ.
+      const head = w.document.querySelector('.fa-header');
+      const offset = head ? Math.max(0, Math.round(head.getBoundingClientRect().bottom)) + 8 : 8;
+      el.style.scrollMarginTop = offset + 'px';
+      el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    }
+    else if (tries++ < 30) setTimeout(go, 100);
+  };
+  setTimeout(go, 200);
+})();
+</script>
+"""
 
 
 # ----------------------------------------------------------------------------- cột trái: các khối của form
@@ -810,6 +838,7 @@ def render_page_map(
                     tide_level=preset_tide_level,
                     departure_time=preset_dep_time,
                 )
+                st.session_state[SCROLL_TO_MAP_FLAG] = True
                 st.rerun()
 
             # Lên kế hoạch theo dự báo mưa/triều (khối thu gọn; kết quả hiện cạnh hoặc phía trên bản đồ)
@@ -830,3 +859,5 @@ def render_page_map(
             render_trip_plan_results(*plan_args)
         _render_map_viewport(orchestrator, trace, current_vehicle_enum, is_full, handle_chat_submit_fn)
         _render_turn_by_turn_timeline(trace)
+    if st.session_state.pop(SCROLL_TO_MAP_FLAG, False):
+        embed_hidden_script(_SCROLL_TO_MAP_JS, key="fa_hidden_js_scroll_map")
