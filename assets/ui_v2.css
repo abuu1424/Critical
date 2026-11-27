@@ -1195,3 +1195,26 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 .st-key-trip_plan_results [data-testid="stElementToolbar"] {
     display: none !important;
 }
+
+/* ---------------------------------------------------------------- điện thoại hẹp (≤ 520px): tab xếp lưới 2×2
+   Bốn cột chỉ còn ~88px mỗi tab nên tên tab bị ngắt hai dòng ("Bản đồ & Tìm / đường"). Lưới 2×2 cho mỗi tab
+   ~170px: biểu tượng nằm cạnh chữ, tên đủ trên một dòng. */
+@media (max-width: 520px) {
+    .st-key-ui_top_page_nav div[role="radiogroup"] {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 4px !important;
+    }
+    .st-key-ui_top_page_nav label[data-testid="stRadioOption"] {
+        min-height: 40px !important;
+        padding: 4px 8px !important;
+    }
+    .st-key-ui_top_page_nav label[data-testid="stRadioOption"] p {
+        flex-direction: row !important;
+        gap: 6px !important;
+        font-size: 13px !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        overflow-wrap: normal !important;
+    }
+}

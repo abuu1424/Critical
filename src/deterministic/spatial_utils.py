@@ -22,6 +22,8 @@ from shapely import wkt
 from shapely.geometry import LineString, MultiLineString, Point
 from shapely.ops import nearest_points
 
+from src.deterministic.coordinate_input import parse_coordinates
+
 
 _WS_RE = re.compile(r"\s+")
 _DASH_RE = re.compile(r"\s*[—–]\s*")
@@ -1202,6 +1204,11 @@ class SpatialService:
         """
         if not location_name or not location_name.strip():
             return None
+
+        # Tọa độ GPS viết sẵn (nút "Vị trí của tôi" hoặc người dùng dán vào) thì dùng thẳng, không tra tên.
+        gps_coords = parse_coordinates(location_name)
+        if gps_coords is not None:
+            return GeocodeResult(coords=gps_coords, confidence="exact_poi", matched_name=location_name, source="gps")
 
         offline_res = cls.geocode_offline_with_metadata(location_name)
         if offline_res is not None and offline_res.confidence in ("exact_poi", "exact_housenumber"):

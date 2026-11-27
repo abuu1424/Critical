@@ -81,7 +81,7 @@ def test_route_card_no_longer_invents_flood_depth(orchestrator, monkeypatch):
     liquid_glass_theme.render_route_results_cards(trace.computation, VehicleType.SCOOTER,
                                                   short_water_cm=0.0, safe_water_cm=0.0)
     html = "".join(shown)
-    assert "Gần như khô ráo" in html
+    assert "Dự kiến: gần như khô ráo" in html
     assert "Ngập ~" not in html and "Ngập &lt;" not in html
     assert "#C8382E; border" not in html  # chữ đỏ trên nền hồng phải dùng #A52D25 (5,6:1)
 
