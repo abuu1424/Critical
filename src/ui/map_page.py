@@ -25,6 +25,7 @@ from src.ui.charts import build_ors_elevation_chart
 from src.ui.flood_data_explainer import render_flood_data_explainer
 from src.ui.liquid_glass_theme import render_route_results_cards
 from src.ui.maps import render_2d_route_map, render_3d_map, render_default_support_map
+from src.ui.rain_sensitivity_panel import render_rain_sensitivity
 from src.ui.route_depth import path_max_water_depth_cm
 from src.ui.route_warnings import snap_gap_warnings
 from src.ui.session_actions import handle_user_chat_submit, run_route_search_from_form
@@ -782,6 +783,7 @@ def render_page_map(
             )
 
             _render_route_comparison_and_rain_caption(orchestrator, trace, current_vehicle_enum, max_detour_val)
+            render_rain_sensitivity(orchestrator, trace, current_vehicle_enum)
 
     plan_args = (orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"])
     if plan_slot is not None:

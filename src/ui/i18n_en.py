@@ -577,3 +577,27 @@ for _vi_r, _gamma, _en_r in (("Mưa lớn", "2", "Heavy rain"), ("Mưa nhỏ", "
         f"{_en_r} (factor {_gamma}): for each segment, road low-spot depth × 0,25 × {_gamma}; there is no tide figure for the departure time, so tide is not added."
     )
 
+
+# ---- khối "Nếu mưa to hơn thì sao?" (src/ui/rain_sensitivity_panel.py)
+EN.update({
+    "Nếu mưa to hơn thì sao?": "What if it rains harder?",
+    "Giữ nguyên điểm đi, điểm đến, xe và triều, chỉ đổi mức mưa để xem tuyến thay đổi thế nào.": "Keeps the same start, destination, vehicle and tide, and changes only the rain level to show how the route changes.",
+    "So sánh {0} mức mưa": "Compare {0} rain levels",
+    "Đang tính {0} mức mưa...": "Calculating {0} rain levels...",
+    "Kết quả cũ thuộc tuyến hoặc loại xe khác. Bấm lại để cập nhật.": "These results are for a different route or vehicle. Press the button again to update.",
+    "Mức mưa": "Rain level",
+    "Tuyến ngắn nhất": "Shortest route",
+    "Kết luận": "Verdict",
+    "đang chọn": "selected",
+    "Không tìm được tuyến": "No route found",
+    "Không tìm được tuyến ở mức mưa nào. Hãy thử điểm đi, điểm đến khác.": "No route was found at any rain level. Try a different start or destination.",
+    "Tuyến ngắn nhất vẫn dưới ngưỡng an toàn của xe ở cả {0} mức mưa.": "The shortest route stays below the vehicle's safe water level at all {0} rain levels.",
+    "Tuyến ngắn nhất có chỗ nước vượt ngưỡng xe": "The shortest route has water above the vehicle's limit",
+    "từ mức": "starting at",
+    "Tuyến an toàn đi được ở mọi mức mưa.": "The safe route is passable at every rain level.",
+    "Từ mức": "From",
+    "cả tuyến an toàn cũng không đạt: nên đổi giờ đi hoặc dùng xe gầm cao hơn.": "even the safe route fails: change the departure time or use a vehicle with higher clearance.",
+    "Số trong bảng là nước sâu nhất dọc tuyến theo mô hình; dấu ⚠ là vượt ngưỡng an toàn của xe.": "Figures are the deepest water along each route according to the model; ⚠ means above the vehicle's safe level.",
+    "Ước lượng từ độ trũng địa hình, mức mưa và triều; không phải số đo thực tế.": "Estimated from terrain low spots, rain level and tide; not a real measurement.",
+    "Không mưa": "No rain",
+})
