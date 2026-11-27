@@ -12,6 +12,7 @@ from typing import Any, Callable, List, Optional, Tuple
 
 import streamlit as st
 
+from src.deterministic.coordinate_input import parse_coordinates
 from src.database.demo_scenarios import (
     SCENARIO_1_DRY_WEATHER,
     SCENARIO_2_HEAVY_RAIN,
@@ -25,6 +26,8 @@ from src.ui.charts import build_ors_elevation_chart
 from src.ui.flood_data_explainer import render_flood_data_explainer
 from src.ui.liquid_glass_theme import render_route_results_cards
 from src.ui.maps import render_2d_route_map, render_3d_map, render_default_support_map
+from src.ui.i18n import current_lang, t
+from src.ui.my_location import ERROR_MESSAGES, accuracy_note, location_from_payload, render_my_location_button
 from src.ui.rain_sensitivity_panel import render_rain_sensitivity
 from src.ui.route_depth import path_max_water_depth_cm
 from src.ui.route_warnings import snap_gap_warnings
@@ -261,6 +264,25 @@ def render_map_ai_fab(
 
 
 # ----------------------------------------------------------------------------- cột trái: các khối của form
+def _render_my_location() -> None:
+    """Nút "Dùng vị trí của tôi": điền GPS vào Điểm xuất phát; đã có Điểm đến thì tự tính lại tuyến."""
+    payload = render_my_location_button()
+    if payload is None:
+        return
+    label, error = location_from_payload(payload)
+    if error is not None:
+        st.warning(t(ERROR_MESSAGES[error], current_lang()), icon=":material/location_off:")
+        return
+    st.session_state["origin_input"] = label
+    _sync_route_field("ui_origin_field")
+    st.session_state["ui_directory_notice"] = (
+        t("Đã đặt Điểm xuất phát theo vị trí của bạn", current_lang()) + accuracy_note(payload)
+    )
+    if st.session_state.get("dest_input", "").strip():
+        st.session_state["dir_route_refresh_pending"] = True  # đủ hai điểm: tính lại tuyến
+    st.rerun()
+
+
 def _render_route_inputs() -> None:
     """Khối nhập Điểm xuất phát / Điểm đến kèm nút đổi chiều, xóa nhanh và gợi ý địa chỉ."""
     # Khung có key (CSS .st-key-route_inputs vẽ đường nối dọc). Trước đây khung mở/đóng bằng hai st.markdown
@@ -287,6 +309,8 @@ def _render_route_inputs() -> None:
                 st.session_state["origin_input"] = ""
                 _sync_route_field("ui_origin_field")
                 st.rerun()
+
+        _render_my_location()
 
         render_address_autocomplete_suggestions(
             st.session_state["origin_input"], "origin_input", "ui_origin_field", "orig"
@@ -591,14 +615,27 @@ def _render_map_viewport(
         render_map_ai_fab(orchestrator, handle_chat_submit_fn=handle_chat_submit_fn)
 
 
+def _gmaps_place(text: str) -> str:
+    """Tham số điểm cho Google Maps: tọa độ GPS thì gửi "lat,lon", tên địa điểm thì kèm ", TP. Hồ Chí Minh"."""
+    coords = parse_coordinates(text)
+    if coords is not None:
+        return f"{coords[0]:.5f},{coords[1]:.5f}"
+    return f"{text}, TP. Hồ Chí Minh"
+
+
+def google_maps_dir_url(origin: str, dest: str) -> str:
+    """Liên kết chỉ đường Google Maps (xe hai bánh) cho cặp điểm đang xem."""
+    orig_q = urllib.parse.quote_plus(_gmaps_place(origin))
+    dest_q = urllib.parse.quote_plus(_gmaps_place(dest))
+    return f"https://www.google.com/maps/dir/?api=1&origin={orig_q}&destination={dest_q}&travelmode=two-wheeler"
+
+
 def _render_turn_by_turn_timeline(trace: Any) -> None:
     """Timeline chỉ đường từng chặng và nút mở/sao chép liên kết Google Maps."""
     if not (trace and trace.computation):
         return
     c = trace.computation
-    orig_q = urllib.parse.quote_plus(f"{st.session_state['origin_input']}, TP. Hồ Chí Minh")
-    dest_q = urllib.parse.quote_plus(f"{st.session_state['dest_input']}, TP. Hồ Chí Minh")
-    gmaps_url = f"https://www.google.com/maps/dir/?api=1&origin={orig_q}&destination={dest_q}&travelmode=two-wheeler"
+    gmaps_url = google_maps_dir_url(st.session_state["origin_input"], st.session_state["dest_input"])
 
     with st.container(border=True):
         head_l, head_r1, head_r2 = st.columns([1.8, 0.85, 0.75], vertical_alignment="center")

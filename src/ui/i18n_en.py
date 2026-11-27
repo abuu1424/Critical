@@ -601,3 +601,18 @@ EN.update({
     "Ước lượng từ độ trũng địa hình, mức mưa và triều; không phải số đo thực tế.": "Estimated from terrain low spots, rain level and tide; not a real measurement.",
     "Không mưa": "No rain",
 })
+
+# ---- nút "Vị trí của tôi" (src/ui/my_location.py)
+EN.update({
+    "Dùng vị trí của tôi": "Use my location",
+    "Đang lấy vị trí...": "Getting your location...",
+    "Lấy vị trí hiện tại từ trình duyệt làm Điểm xuất phát": "Use your current location from the browser as the starting point",
+    "Đã đặt Điểm xuất phát theo vị trí của bạn": "Starting point set to your location",
+    "sai số khoảng": "accuracy about",
+    "Trình duyệt chưa cho phép lấy vị trí. Hãy bật quyền vị trí cho trang này (app cần chạy trên HTTPS hoặc localhost).": "The browser has not allowed location access. Turn on location permission for this page (the app must run on HTTPS or localhost).",
+    "Lấy vị trí quá lâu. Hãy thử lại ở nơi thoáng hoặc bật GPS.": "Getting your location took too long. Try again in an open area or turn on GPS.",
+    "Thiết bị chưa xác định được vị trí. Hãy bật GPS hoặc định vị rồi thử lại.": "Your device could not determine its location. Turn on GPS or location services and try again.",
+    "Trình duyệt này không hỗ trợ lấy vị trí.": "This browser does not support location access.",
+    "Vị trí trả về không hợp lệ. Hãy thử lại.": "The location returned was not valid. Please try again.",
+    "Vị trí hiện tại của bạn nằm ngoài vùng có dữ liệu (Quận {0}, Quận {1}, Nhà Bè), nên chưa tìm đường từ đây được.": "Your current location is outside the area with data (District {0}, District {1}, Nha Be), so routes cannot start from here yet.",
+})
