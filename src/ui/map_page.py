@@ -23,6 +23,7 @@ from src.schemas.pipeline_schemas import RainLevel, VehicleType
 from src.ui.address_autocomplete import AddressSuggestion, get_autocomplete_service
 from src.ui.address_searchbox import HAS_SEARCHBOX, render_address_searchbox, reset_searchbox
 from src.ui.charts import build_ors_elevation_chart
+from src.ui.copy_button import copy_button
 from src.ui.flood_data_explainer import render_flood_data_explainer
 from src.ui.liquid_glass_theme import render_route_results_cards
 from src.ui.maps import render_2d_route_map, render_3d_map, render_default_support_map
@@ -641,10 +642,9 @@ def _render_turn_by_turn_timeline(trace: Any) -> None:
         head_l, head_r1, head_r2 = st.columns([1.8, 0.85, 0.75], vertical_alignment="center")
         with head_l:
             st.markdown(
-                f"""
+                """
                 <div class="saas-section-title" style="margin:0;">
                     <span>Chỉ đường từng chặng</span>
-                    <span class="chat-badge-pill">{sum(trace.final_response.execution_time_ms.values()):.1f} ms</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -652,9 +652,7 @@ def _render_turn_by_turn_timeline(trace: Any) -> None:
         with head_r1:
             st.link_button("Mở trong Google Maps", url=gmaps_url, icon=":material/open_in_new:", width="stretch")
         with head_r2:
-            if st.button("Sao chép link", key="btn_copy_gmaps_link", icon=":material/link:", width="stretch"):
-                st.toast(f"Đã tạo link lộ trình: {gmaps_url}", icon="🔗")
-                st.code(gmaps_url, language=None)
+            copy_button(gmaps_url, "Sao chép link", key="btn_copy_gmaps_link")
 
         steps = c.flood_aware_path.turn_by_turn_steps or [trace.final_response.natural_language_answer]
         timeline_items = [

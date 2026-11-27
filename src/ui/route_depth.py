@@ -118,7 +118,7 @@ def depth_badge(depth_cm: Optional[float], clearance_cm: float, sink_cm: float) 
     if depth_cm is None:
         return "mid", f"Rốn trũng sâu nhất ~{sink_cm:.0f} cm"
     if depth_cm >= clearance_cm:
-        return "high", f"⚠️ Nước ~{depth_cm:.0f} cm, vượt ngưỡng xe {clearance_cm:.0f} cm"
+        return "high", f"Nước ~{depth_cm:.0f} cm, vượt ngưỡng xe {clearance_cm:.0f} cm"
     if depth_cm >= 1.0:
         return "mid", f"Nước sâu nhất ~{depth_cm:.0f} cm"
     return "safe", "Gần như khô ráo"

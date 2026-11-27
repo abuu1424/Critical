@@ -64,7 +64,7 @@ def init_session_state(st_module: Any = st) -> None:
         "map_fullscreen": False,
         "max_detour_pct": 50,
         "report_road_input": "",
-        "selected_report_status": "deep",
+        "selected_report_status": None,  # chưa chọn mức nước (trước đây mặc định "Ngập sâu")
         "selected_pipeline_step": 4,
         "camera_reset_counter": 0,
         "last_trace": None,

@@ -194,8 +194,11 @@ def test_route_cards_name_the_model_risk_score_not_a_probability():
     from src.ui import liquid_glass_theme
 
     src = inspect.getsource(liquid_glass_theme.render_route_results_cards)
-    assert "• Rủi ro:" not in src and src.count("Điểm rủi ro mô hình:") == 3 and "/100</b>" in src
+    line = liquid_glass_theme._risk_line(85.0)
+    assert "• Rủi ro:" not in src and "_risk_line(" in src
+    assert "Mức dễ ngập:" in line and "85/100</b>" in line
     assert "không phải xác suất ngập" in liquid_glass_theme._RISK_TIP
+    assert "không phụ thuộc trời đang mưa" in liquid_glass_theme._RISK_TIP
 
 
 def test_tide_chart_axis_follows_today_not_a_fixed_date():
