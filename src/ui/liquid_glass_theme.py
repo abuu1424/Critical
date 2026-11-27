@@ -150,7 +150,16 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         from src.ui.flood_data_explainer import _fmt_int, flood_data_summary
 
         flood_info = flood_data_summary()
-        if flood_info.get("segments_with_history"):
+        flood_pts = flood_info.get("flood_points")
+        risk_segs = flood_info.get("risk_segments") or flood_info.get("segments_with_history")
+        if flood_pts is not None and risk_segs:
+            flood_chip_html = (
+                '<span class="chip fa-header-chip" title="Tổng điểm ngập lịch sử (2022–2026) & số phân đoạn rủi ro trong mô hình" '
+                'style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">'
+                f'🌊 {_fmt_int(flood_pts)} điểm ngập / {_fmt_int(risk_segs)} phân đoạn rủi ro'
+                f' · {_fmt_int(flood_info.get("roads_with_history"))} đường</span>'
+            )
+        elif flood_info.get("segments_with_history"):
             flood_chip_html = (
                 '<span class="chip fa-header-chip" title="Số đoạn đường có ghi nhận ngập trong dữ liệu" '
                 'style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">'

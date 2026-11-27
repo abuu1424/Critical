@@ -159,3 +159,14 @@ def test_directory_assignment_recomputes_the_route(map_view: AppTest) -> None:
     assert map_view.session_state["last_trace"] == (
         "Cầu Kênh Tẻ", "Crescent Mall",
     ), "The directory changed the form but left the old route displayed"
+
+
+def test_directory_selection_auto_fills_and_recomputes_without_button(map_view: AppTest) -> None:
+    """Selecting an item from the directory dropdown must immediately fill Destination and recompute."""
+    picker = map_view.selectbox(key="ui_directory_picker")
+    entry = next(option for option in picker.options if option.startswith("Crescent Mall ("))
+    picker.select(entry).run()
+    assert not map_view.exception
+    assert map_view.session_state["dest_input"] == "Crescent Mall"
+    assert map_view.text_input(key="ui_dest_field").value == "Crescent Mall"
+    assert map_view.session_state["last_trace"] == ("Cầu Kênh Tẻ", "Crescent Mall")

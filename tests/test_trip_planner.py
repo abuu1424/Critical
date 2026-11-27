@@ -152,3 +152,34 @@ def test_window_is_capped_at_48_hours_and_clipped_to_now():
 
 def test_nearest_area_picks_closest_ward():
     assert tp.nearest_area(10.6240, 106.7550).key == "hiep_phuoc"
+
+
+def test_compare_departure_times_evaluates_half_hour_peak_windows(tmp_path):
+    b_csv = tmp_path / "bulletin.csv"
+    b_csv.write_text(
+        "thoi_diem,muc_nuoc_hon_dau,ghi_chu\n2026-11-25 17:30:00,1.72,Dinh chieu\n",
+        encoding="utf-8",
+    )
+    pf = _Pathfinder()
+    orch = NS(pathfinder=pf, db_manager=None)
+    hourly = [
+        NS(time=NOW + timedelta(hours=i), precipitation_mm=(0.0 if i < 10 else 10.0), precipitation_probability=40)
+        for i in range(24)
+    ]
+    res = tp.compare_departure_times(
+        orch,
+        "A",
+        "B",
+        VehicleType.SCOOTER,
+        ("07:00", "17:30"),
+        include_tide=True,
+        now=NOW,
+        geocode=lambda t: (10.74, 106.70),
+        get_forecast=lambda a: NS(forecast=NS(hourly=hourly), message="ok"),
+        bulletin_path=str(b_csv),
+    )
+    assert res.status == "ok" and len(res.slots) == 2
+    assert res.slots[0].start.strftime("%H:%M") == "07:00"
+    assert res.slots[1].start.strftime("%H:%M") == "17:30"
+    assert res.slots[1].tide_source == tp.TIDE_BULLETIN and res.slots[1].tide_m == pytest.approx(1.72, abs=0.01)
+    assert res.best is not None and res.best.start.strftime("%H:%M") == "07:00"

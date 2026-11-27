@@ -321,6 +321,35 @@ def _render_route_inputs() -> None:
         render_address_autocomplete_suggestions(st.session_state["dest_input"], "dest_input", "ui_dest_field", "dest")
 
 
+def _on_directory_picker_change() -> None:
+    """Tự điền Điểm đến (hoặc Điểm đi) và hẹn tính lại tuyến ngay khi đổi mục trong danh bạ."""
+    picked_entry = str(st.session_state.get("ui_directory_picker") or "").strip()
+    if not picked_entry:
+        return
+    clean_picked = picked_entry.split(" (")[0].split(" — ")[0].strip()
+    if not clean_picked:
+        return
+
+    target_mode = st.session_state.get("ui_directory_target", "dest")
+    if not st.session_state.get("origin_input", "").strip() and not st.session_state.get("dest_input", "").strip():
+        target_mode = "orig"
+
+    if target_mode == "orig":
+        state_key, widget_key, other_key, notice_lbl = "origin_input", "ui_origin_field", "dest_input", "Điểm đi"
+    else:
+        state_key, widget_key, other_key, notice_lbl = "dest_input", "ui_dest_field", "origin_input", "Điểm đến"
+
+    st.session_state["_dir_auto_assigned"] = (
+        state_key, widget_key, st.session_state.get(state_key, ""), clean_picked,
+    )
+    st.session_state[state_key] = clean_picked
+    _sync_route_field(widget_key)
+    st.session_state["ui_directory_just_used"] = True
+    st.session_state["ui_directory_notice"] = f"Đã tự điền {notice_lbl}: {clean_picked}"
+    if st.session_state.get(other_key, "").strip():
+        st.session_state["dir_route_refresh_pending"] = True
+
+
 def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str], Optional[VehicleType]]:
     """Mục thu gọn "Tuyến mẫu & danh bạ": tuyến mẫu, kịch bản demo và danh bạ đường.
 
@@ -371,7 +400,8 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
             "Tra cứu danh bạ đường:",
             options=ac_svc.directory_labels(),
             key="ui_directory_picker",
-            help="Gõ để lọc trong toàn bộ danh bạ rồi bấm Đặt Điểm đi / Điểm đến.",
+            on_change=_on_directory_picker_change,
+            help="Chọn xong sẽ tự điền & tính lại tuyến ngay (hoặc bấm nút dưới để đổi sang Điểm đi / Điểm đến).",
         )
         clean_picked = picked_entry.split(" (")[0].split(" — ")[0].strip()
         d_col1, d_col2 = st.columns(2)
@@ -386,6 +416,10 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
         ):
             with col:
                 if st.button(btn_label, width="stretch", key=btn_key):
+                    auto_info = st.session_state.pop("_dir_auto_assigned", None)
+                    if auto_info and auto_info[3] == clean_picked and auto_info[0] != state_key:
+                        st.session_state[auto_info[0]] = auto_info[2]
+                        _sync_route_field(auto_info[1])
                     st.session_state[state_key] = clean_picked
                     _sync_route_field(widget_key)
                     st.session_state["ui_directory_just_used"] = True

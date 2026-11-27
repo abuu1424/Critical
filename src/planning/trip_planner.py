@@ -36,6 +36,8 @@ TIDAL_PERIOD_H = 12.42
 MAX_HORIZON_H = 48
 MAX_SLOTS = 48
 HIGH_TIDE_M = 1.50  # từ Báo động II trở lên
+PEAK_COMPARE_TIMES: Tuple[str, ...] = ("07:00", "17:30")
+DEFAULT_QUICK_SWEEP_TIMES: Tuple[str, ...] = ("07:00", "12:00", "17:30", "20:00")
 
 _RAIN_ORDER = {RainLevel.NONE: 0, RainLevel.LIGHT: 1, RainLevel.MEDIUM: 2, RainLevel.HEAVY: 3}
 
@@ -238,6 +240,113 @@ def hour_points_in_window(hourly: Sequence[Any], start: datetime, end: datetime)
     return out
 
 
+def _prepare_plan_context(
+    origin_text: str,
+    dest_text: str,
+    now: Optional[datetime],
+    geocode: Optional[Callable[[str], Optional[Tuple[float, float]]]],
+    get_forecast: Optional[Callable[[Area], Any]],
+) -> Tuple[datetime, Optional[Tuple[float, float]], Optional[Tuple[float, float]], Optional[Area], Any, str, Optional[PlanResult]]:
+    """Định vị hai đầu tuyến và lấy dự báo mưa khu vực dùng chung cho lập kế hoạch & quét khung giờ."""
+    from src.ui.vn_time import now_vn
+
+    now_dt = now or now_vn()
+    if geocode is None:
+        from src.deterministic.spatial_utils import SpatialService
+        geocode = SpatialService.geocode
+    origin = geocode(origin_text)
+    dest = geocode(dest_text)
+    if origin is None or dest is None:
+        return now_dt, None, None, None, None, "", PlanResult(
+            [], None, None, "no_route", "Không định vị được điểm đi hoặc điểm đến."
+        )
+
+    area = nearest_area((origin[0] + dest[0]) / 2, (origin[1] + dest[1]) / 2)
+    if get_forecast is None:
+        from src.weather.forecast_service import get_forecast_with_fallback
+
+        def _fetch_forecast(a: Area) -> Any:
+            return get_forecast_with_fallback(a)
+
+        get_forecast = _fetch_forecast
+
+    result = get_forecast(area)
+    forecast = getattr(result, "forecast", result)
+    if forecast is None:
+        return now_dt, origin, dest, area, None, "", PlanResult(
+            [], None, area, "no_forecast", getattr(result, "message", "") or "Chưa có dự báo mưa."
+        )
+    note = getattr(result, "message", "") or ""
+    return now_dt, origin, dest, area, forecast, note, None
+
+
+def _evaluate_slots(
+    orchestrator: Any,
+    origin: Tuple[float, float],
+    dest: Tuple[float, float],
+    area: Area,
+    vehicle: VehicleType,
+    moment_points: Sequence[Tuple[datetime, Any, List[Optional[float]]]],
+    note: str,
+    *,
+    include_tide: bool,
+    now: datetime,
+    bulletin_path: str,
+) -> PlanResult:
+    """Chấm điểm từng mốc thời gian (mưa + tích lũy + triều tại phút chính xác + tìm đường)."""
+    if not moment_points:
+        return PlanResult([], None, area, "no_slots", "Khung giờ đã chọn không có dự báo.", note)
+
+    peaks = load_bulletin_peaks(bulletin_path) if include_tide else []
+    db = getattr(orchestrator, "db_manager", None)
+
+    def table_lookup(moment: datetime) -> Optional[float]:
+        from src.ui.vn_time import tide_now
+        row = tide_now(db, when=moment) if db is not None else None
+        return float(row["muc_nuoc_hon_dau"]) if row else None
+
+    pathfinder = orchestrator.pathfinder
+    clearance_cm = vehicle.safe_clearance_m * 100.0
+    cache: Dict[Tuple[str, Optional[float]], Any] = {}
+    slots: List[SlotPlan] = []
+    for target_dt, h, prev in moment_points:
+        level = rain_level_for_slot(h.precipitation_mm, prev)
+        if include_tide:
+            tide_m, source = tide_at(target_dt, peaks, table_lookup)
+            tide_key: Optional[float] = round(tide_m, 2)
+        else:
+            tide_m, source, tide_key = None, TIDE_OFF, None
+        key = (level.value, tide_key)
+        if key not in cache:
+            try:
+                cache[key] = pathfinder.compute_routes(origin, dest, level, vehicle, tide_key)
+            except Exception:
+                cache[key] = None
+        comp = cache[key]
+        if comp is None:
+            slots.append(SlotPlan(target_dt, float(h.precipitation_mm or 0.0), h.precipitation_probability, level,
+                                  tide_m, source, None, None, 0.0, False, False,
+                                  confidence_for_lead((target_dt - now).total_seconds() / 3600.0),
+                                  score=slot_score(None, 0.0, level, False), reasons=["no_route"]))
+            continue
+        safe_cm = path_max_water_depth_cm(pathfinder, comp.flood_aware_path, level, tide_key)
+        short_cm = path_max_water_depth_cm(pathfinder, comp.shortest_path, level, tide_key)
+        verified = comp.route_status == RouteStatus.MEETS_THRESHOLD
+        passable = verified and (safe_cm is None or safe_cm < clearance_cm)
+        slot = SlotPlan(
+            start=target_dt, rain_mm_h=float(h.precipitation_mm or 0.0), rain_probability=h.precipitation_probability,
+            rain_level=level, tide_m=tide_m, tide_source=source, safe_depth_cm=safe_cm, short_depth_cm=short_cm,
+            detour_pct=round(float(comp.distance_overhead_percent), 1), passable=passable, verified=verified,
+            confidence=confidence_for_lead((target_dt - now).total_seconds() / 3600.0),
+        )
+        slot.score = slot_score(safe_cm, slot.detour_pct, level, passable)
+        slot.reasons = _reasons(slot, clearance_cm)
+        slots.append(slot)
+
+    best = pick_best(slots)
+    return PlanResult(slots, best, area, "ok", "", note)
+
+
 def plan_trip(
     orchestrator: Any,
     origin_text: str,
@@ -253,81 +362,64 @@ def plan_trip(
     bulletin_path: str = DEFAULT_BULLETIN_PATH,
 ) -> PlanResult:
     """So sánh các giờ đi trong [start, end] (tối đa 48 giờ tới, mỗi giờ một mốc)."""
-    from src.ui.vn_time import now_vn
+    now_dt, origin, dest, area, forecast, note, err = _prepare_plan_context(
+        origin_text, dest_text, now, geocode, get_forecast
+    )
+    if err is not None:
+        return err
 
-    now = now or now_vn()
-    if geocode is None:
-        from src.deterministic.spatial_utils import SpatialService
-        geocode = SpatialService.geocode
-    origin = geocode(origin_text)
-    dest = geocode(dest_text)
-    if origin is None or dest is None:
-        return PlanResult([], None, None, "no_route", "Không định vị được điểm đi hoặc điểm đến.")
+    start_win = max(start, now_dt.replace(minute=0, second=0, microsecond=0))
+    end_win = min(end, now_dt + timedelta(hours=MAX_HORIZON_H))
+    points = hour_points_in_window(forecast.hourly, start_win, end_win)[:MAX_SLOTS]
+    moment_points = [(h.time, h, prev) for h, prev in points]
+    return _evaluate_slots(
+        orchestrator, origin, dest, area, vehicle, moment_points, note,
+        include_tide=include_tide, now=now_dt, bulletin_path=bulletin_path,
+    )
 
-    area = nearest_area((origin[0] + dest[0]) / 2, (origin[1] + dest[1]) / 2)
-    if get_forecast is None:
-        from src.weather.forecast_service import get_forecast_with_fallback
 
-        def get_forecast(a: Area) -> Any:  # noqa: E306
-            return get_forecast_with_fallback(a)
+def compare_departure_times(
+    orchestrator: Any,
+    origin_text: str,
+    dest_text: str,
+    vehicle: VehicleType,
+    clock_times: Sequence[str] = PEAK_COMPARE_TIMES,
+    *,
+    include_tide: bool = True,
+    now: Optional[datetime] = None,
+    geocode: Optional[Callable[[str], Optional[Tuple[float, float]]]] = None,
+    get_forecast: Optional[Callable[[Area], Any]] = None,
+    bulletin_path: str = DEFAULT_BULLETIN_PATH,
+) -> PlanResult:
+    """Quét nhanh nhiều khung giờ xuất phát tiêu biểu (VD: 07:00 vs 17:30) trong một lần bấm."""
+    now_dt, origin, dest, area, forecast, note, err = _prepare_plan_context(
+        origin_text, dest_text, now, geocode, get_forecast
+    )
+    if err is not None:
+        return err
 
-    result = get_forecast(area)
-    forecast = getattr(result, "forecast", result)
-    if forecast is None:
-        return PlanResult([], None, area, "no_forecast", getattr(result, "message", "") or "Chưa có dự báo mưa.")
-    note = getattr(result, "message", "") or ""
-
-    start = max(start, now.replace(minute=0, second=0, microsecond=0))
-    end = min(end, now + timedelta(hours=MAX_HORIZON_H))
-    points = hour_points_in_window(forecast.hourly, start, end)[:MAX_SLOTS]
-    if not points:
+    ordered = sorted(forecast.hourly, key=lambda h: h.time)
+    if not ordered:
         return PlanResult([], None, area, "no_slots", "Khung giờ đã chọn không có dự báo.", note)
 
-    peaks = load_bulletin_peaks(bulletin_path) if include_tide else []
-    db = getattr(orchestrator, "db_manager", None)
-
-    def table_lookup(moment: datetime) -> Optional[float]:
-        from src.ui.vn_time import tide_now
-        row = tide_now(db, when=moment) if db is not None else None
-        return float(row["muc_nuoc_hon_dau"]) if row else None
-
-    pathfinder = orchestrator.pathfinder
-    clearance_cm = vehicle.safe_clearance_m * 100.0
-    cache: Dict[Tuple[str, Optional[float]], Any] = {}
-    slots: List[SlotPlan] = []
-    for h, prev in points:
-        level = rain_level_for_slot(h.precipitation_mm, prev)
-        if include_tide:
-            tide_m, source = tide_at(h.time, peaks, table_lookup)
-            tide_key: Optional[float] = round(tide_m, 2)
-        else:
-            tide_m, source, tide_key = None, TIDE_OFF, None
-        key = (level.value, tide_key)
-        if key not in cache:
-            try:
-                cache[key] = pathfinder.compute_routes(origin, dest, level, vehicle, tide_key)
-            except Exception:
-                cache[key] = None
-        comp = cache[key]
-        if comp is None:
-            slots.append(SlotPlan(h.time, float(h.precipitation_mm or 0.0), h.precipitation_probability, level,
-                                  tide_m, source, None, None, 0.0, False, False,
-                                  confidence_for_lead((h.time - now).total_seconds() / 3600.0),
-                                  score=slot_score(None, 0.0, level, False), reasons=["no_route"]))
+    horizon_end = now_dt + timedelta(hours=MAX_HORIZON_H)
+    moment_points: List[Tuple[datetime, Any, List[Optional[float]]]] = []
+    for raw_t in clock_times:
+        try:
+            hh, mm = (int(p) for p in str(raw_t).strip()[:5].split(":"))
+            candidate = now_dt.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        except (TypeError, ValueError):
             continue
-        safe_cm = path_max_water_depth_cm(pathfinder, comp.flood_aware_path, level, tide_key)
-        short_cm = path_max_water_depth_cm(pathfinder, comp.shortest_path, level, tide_key)
-        verified = comp.route_status == RouteStatus.MEETS_THRESHOLD
-        passable = verified and (safe_cm is None or safe_cm < clearance_cm)
-        slot = SlotPlan(
-            start=h.time, rain_mm_h=float(h.precipitation_mm or 0.0), rain_probability=h.precipitation_probability,
-            rain_level=level, tide_m=tide_m, tide_source=source, safe_depth_cm=safe_cm, short_depth_cm=short_cm,
-            detour_pct=round(float(comp.distance_overhead_percent), 1), passable=passable, verified=verified,
-            confidence=confidence_for_lead((h.time - now).total_seconds() / 3600.0),
-        )
-        slot.score = slot_score(safe_cm, slot.detour_pct, level, passable)
-        slot.reasons = _reasons(slot, clearance_cm)
-        slots.append(slot)
+        if candidate < now_dt - timedelta(minutes=30):
+            candidate += timedelta(days=1)
+        if candidate > horizon_end:
+            continue
+        nearest_idx = min(range(len(ordered)), key=lambda i: abs((ordered[i].time - candidate).total_seconds()))
+        prev = [p.precipitation_mm for p in ordered[max(0, nearest_idx - CARRYOVER_HOURS):nearest_idx]]
+        moment_points.append((candidate, ordered[nearest_idx], prev))
 
-    best = pick_best(slots)
-    return PlanResult(slots, best, area, "ok", "", note)
+    moment_points.sort(key=lambda item: item[0])
+    return _evaluate_slots(
+        orchestrator, origin, dest, area, vehicle, moment_points, note,
+        include_tide=include_tide, now=now_dt, bulletin_path=bulletin_path,
+    )

@@ -1267,7 +1267,7 @@ def test_osm_places_ingestor_fts5_and_linear_house_interpolation(tmp_path, monke
 
     assert OSMPlacesIngestor.load_csv_to_sqlite(db_mgr, str(tmp_path / "missing.csv")) == 0
     reloaded = OSMPlacesIngestor.load_csv_to_sqlite(db_mgr)
-    assert reloaded == 16333
+    assert reloaded == 16605
 
     class _FakeResp:
         def __init__(self, payload_dict: dict) -> None:
@@ -1343,7 +1343,7 @@ def test_data_provenance_json_completeness():
         "Quan 8": 35,
         "Huyen Nha Be": 25,
     }
-    assert records["osm_places_and_addresses"]["record_count"] == 16333
+    assert records["osm_places_and_addresses"]["record_count"] == 16605
     assert records["osm_places_and_addresses"]["sqlite_table"] == "places"
     assert records["tidal_forecast"]["record_count"] == 768
 

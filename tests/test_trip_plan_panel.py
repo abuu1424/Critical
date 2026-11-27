@@ -68,5 +68,15 @@ def test_hour_options_cover_48_hours_and_label_days():
 
 def test_english_labels_exist_for_every_planner_string():
     from src.ui import i18n
-    for text in ("Lên kế hoạch theo dự báo", "Nên xuất phát lúc", "Đi được", "Không an toàn", "Nước sâu nhất", "Tốt nhất", "khoảng"):
+    for text in (
+        "Lên kế hoạch theo dự báo",
+        "Quét nhanh 07:00 vs 17:30",
+        "Đang quét nhanh các khung giờ...",
+        "Nên xuất phát lúc",
+        "Đi được",
+        "Không an toàn",
+        "Nước sâu nhất",
+        "Tốt nhất",
+        "khoảng",
+    ):
         assert i18n.t(text, "en") != text

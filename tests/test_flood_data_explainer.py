@@ -25,6 +25,8 @@ def test_summary_counts_come_from_database(tmp_path):
     s = _summary(tmp_path)
     assert s["segments"] and s["segments"] > 1000
     assert s["segments_with_history"] is not None and 0 < s["segments_with_history"] < s["segments"]
+    assert s["flood_points"] == 100
+    assert s["risk_segments"] == 23230
     assert s["roads_with_history"] and s["roads_with_history"] > 0
     assert s["reports"] is not None
     assert s["tide_start"] and s["tide_end"]
@@ -50,6 +52,17 @@ def test_explainer_says_numbers_are_estimates(tmp_path):
     assert "~60 cm" in out and "~5 cm" in out
     assert "không phải xác suất" in out
     assert "3 báo cáo" in out
+    assert "100" in out and "23.230" in out
+
+
+def test_flood_history_svg_coverage():
+    from src.ai.flood_history_service import FloodHistoryService
+
+    svc = FloodHistoryService()
+    records = svc.all_records()
+    unique_imgs = {r.image_file for r in records if r.image_file}
+    assert len(unique_imgs) == 28
+    assert all((ROOT / p).exists() for p in unique_imgs)
 
 
 def test_tide_warning_after_table_end():
