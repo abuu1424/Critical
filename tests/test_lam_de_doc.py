@@ -102,3 +102,37 @@ def test_timeline_header_has_no_ms_badge_and_copies_for_real():
     src = inspect.getsource(map_page._render_turn_by_turn_timeline)
     assert " ms</span>" not in src
     assert 'copy_button(gmaps_url, "Sao chép link"' in src
+
+
+# ---- câu trả lời tìm đường trong chat (src/ai: chỉ đổi cách trình bày, số liệu giữ nguyên)
+
+def test_route_answer_rain_line_is_readable():
+    from src.ai.response_generator import ResponseGenerator
+
+    gen = ResponseGenerator(api_key=None)
+    comp = _comp(same=False)
+    decision = mock.MagicMock(branch="COMPUTE", warning_messages=[])
+    rain = {
+        "source": "Open-Meteo", "mm_per_hour": 0.4, "rain_level": "light",
+        "label": "Ước tính/dự báo mưa Open-Meteo, không phải đo tại mặt đường",
+        "latitude": 10.737, "longitude": 106.7, "valid_at": "2026-11-27T14:00:00+07:00",
+        "fetched_at": "2026-11-27T14:08:04.400631+07:00", "source_url": "https://open-meteo.com/en/docs",
+    }
+    with mock.patch("src.ai.response_generator.generate_response_fallback", return_value="Tuyến."):
+        answer = gen.generate(decision=decision, computation=comp, rain_context=rain, force_fallback=True)
+    assert "Mưa 0.4 mm/giờ (mưa nhỏ) lúc 14:00 27/11 tại điểm giữa tuyến." in answer
+    assert "Nguồn: Open-Meteo." in answer
+    for raw in ("2026-11-27T", "(light)", "https://", "10.737", "truy xuất"):
+        assert raw not in answer, raw
+
+
+def test_route_answer_does_not_print_zero_detour_for_identical_routes():
+    from src.ai.fallback_rules import generate_response_fallback
+
+    decision = mock.MagicMock(warning_messages=[])
+    decision.branch = __import__("src.schemas.pipeline_schemas", fromlist=["RouteBranch"]).RouteBranch.COMPUTE
+    same = generate_response_fallback(decision, _comp(same=True), "A", "B")
+    assert "trùng tuyến ngắn nhất, không cần đi vòng" in same
+    assert "dài hơn 0m" not in same and "giảm điểm rủi ro 0.0%" not in same
+    diff = generate_response_fallback(decision, _comp(same=False), "A", "B")
+    assert "dài hơn 90m (30.0%)" in diff and "giảm điểm rủi ro 88.0%" in diff

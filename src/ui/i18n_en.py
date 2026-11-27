@@ -674,3 +674,12 @@ EN.update({
     "Địa hình 3D quanh tuyến": "3D terrain around the route",
     "Đặt lại góc nhìn": "Reset view",
 })
+
+# ---- câu trả lời tìm đường trong chat (dòng mưa gọn, tuyến trùng) — 27/11
+EN.update({
+    "trùng tuyến ngắn nhất, không cần đi vòng.": "same as the shortest route, no detour needed.",
+    "Mưa {0} mm/giờ (không mưa) lúc {1}:{2} {3}/{4} tại điểm giữa tuyến.": "Rain {0} mm/h (no rain) at {1}:{2} {3}/{4} at the route midpoint.",
+    "Mưa {0} mm/giờ (mưa nhỏ) lúc {1}:{2} {3}/{4} tại điểm giữa tuyến.": "Rain {0} mm/h (light rain) at {1}:{2} {3}/{4} at the route midpoint.",
+    "Mưa {0} mm/giờ (mưa vừa) lúc {1}:{2} {3}/{4} tại điểm giữa tuyến.": "Rain {0} mm/h (moderate rain) at {1}:{2} {3}/{4} at the route midpoint.",
+    "Mưa {0} mm/giờ (mưa lớn) lúc {1}:{2} {3}/{4} tại điểm giữa tuyến.": "Rain {0} mm/h (heavy rain) at {1}:{2} {3}/{4} at the route midpoint.",
+})
