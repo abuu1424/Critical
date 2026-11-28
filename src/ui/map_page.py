@@ -547,26 +547,37 @@ def _render_map_viewport(
     handle_chat_submit_fn: Callable[..., None],
 ) -> None:
     """Khung điều khiển chế độ bản đồ 3D/2D/ORS/DEM3D, lớp hiển thị và nút Hỏi AI nổi."""
+    has_route = bool(trace and getattr(trace, "computation", None))
     with st.container(border=True, key="map_panel"):
         ctrl_left, ctrl_mid, ctrl_right = st.columns([1.35, 1.0, 0.75], vertical_alignment="bottom")
-        with ctrl_left:
-            map_mode_options = ["3D", "2D", "ORS", "DEM3D"]
-            map_mode = st.selectbox(
-                "Chế độ bản đồ",
-                options=map_mode_options,
-                index=map_mode_options.index(st.session_state.get("active_map_mode", "3D")),
-                format_func=lambda m: {
-                    "3D": "Bản đồ 3D đô thị",
-                    "2D": "Bản đồ 2D lộ trình",
-                    "ORS": "Mặt cắt cao độ",
-                    "DEM3D": "Địa hình 3D",
-                }[m],
-                label_visibility="collapsed",
-                key="ui_map_mode_radio",
-            )
-            st.session_state["active_map_mode"] = map_mode
-        with ctrl_mid:
-            show_water, show_buildings, show_routes = render_map_layer_picker(map_mode)
+        if not has_route:
+            # Chưa có tuyến: bản đồ luôn là bản đồ tình hình ngập 2D. Trước đây vẫn hiện ô "Bản đồ 3D đô thị" và
+            # "Lớp hiển thị", người xem tưởng đang xem 3D và bấm đổi chế độ mà không có tác dụng.
+            with ctrl_left:
+                st.markdown(
+                    '<div class="map-empty-title"><b>Bản đồ tình hình ngập</b></div>', unsafe_allow_html=True,
+                )
+            with ctrl_mid:
+                st.caption("Tìm đường để xem 3D, mặt cắt và địa hình dọc tuyến.")
+        else:
+            with ctrl_left:
+                map_mode_options = ["3D", "2D", "ORS", "DEM3D"]
+                map_mode = st.selectbox(
+                    "Chế độ bản đồ",
+                    options=map_mode_options,
+                    index=map_mode_options.index(st.session_state.get("active_map_mode", "3D")),
+                    format_func=lambda m: {
+                        "3D": "Bản đồ 3D đô thị",
+                        "2D": "Bản đồ 2D lộ trình",
+                        "ORS": "Mặt cắt cao độ",
+                        "DEM3D": "Địa hình 3D",
+                    }[m],
+                    label_visibility="collapsed",
+                    key="ui_map_mode_radio",
+                )
+                st.session_state["active_map_mode"] = map_mode
+            with ctrl_mid:
+                show_water, show_buildings, show_routes = render_map_layer_picker(map_mode)
         with ctrl_right:
             if st.button(
                 "Thu gọn" if is_full else "Toàn màn hình",

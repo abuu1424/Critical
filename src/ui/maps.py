@@ -44,7 +44,9 @@ def _render_folium_component(m: folium.Map, height: int = 580, map_key: str = "f
             "</style>"
         ))
     if hasattr(st, "iframe") or st_folium is None:
-        raw_html = m._repr_html_()
+        # Dùng trang HTML đầy đủ của bản đồ thay cho `_repr_html_()` (dành cho Jupyter): bản kia bọc thêm một iframe
+        # cao bằng 60% chiều rộng, nên trên điện thoại (khung rộng 340px) bản đồ chỉ cao ~204px, phần dưới trống.
+        raw_html = m.get_root().render()
         clean_iframe_css = (
             "<style>"
             "html, body { margin: 0 !important; padding: 0 !important; overflow: hidden !important; background: transparent !important; }"

@@ -486,11 +486,28 @@ Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL
         results.sort(key=lambda item: (-item[0], len(item[1].primary_label)))
         unique_suggestions: List[AddressSuggestion] = []
         seen_display = set()
+        street_norms = {entry[2] for entry in self._street_catalog}
+        curated_names = {entry[0] for entry in self._landmark_catalog}
         for _, sug, needs_interp in results:
             key_lower = sug.display_text.lower()
             if key_lower in seen_display:
                 continue
             seen_display.add(key_lower)
+            if sug.confidence == "exact_poi" and sug.display_text not in curated_names:
+                # Tên phụ không dấu của bộ định vị (VD "Nguyen Huu Tho" trỏ về Lotte Mart) lọt vào bảng places:
+                # trùng tên một con đường thì bỏ, gợi ý đường thật đã có ở mục 🛣️.
+                label_norm = re.sub(r"^(?:duong|pho|dai lo)\s+", "", strip_vietnamese_accents(sug.display_text)).strip()
+                if label_norm in street_norms:
+                    continue
+            if sug.confidence == "exact_poi":
+                # Nhiều tên cho cùng một chỗ (VD "Lotte", "Lotte Quan 7", "Lotte Mart Q7"): gộp thành một mục,
+                # giữ tên trong danh mục chuẩn, rồi tới tên có dấu tiếng Việt.
+                twin = next((i for i, kept in enumerate(unique_suggestions)
+                             if kept.confidence == "exact_poi" and _same_spot(kept, sug)), None)
+                if twin is not None:
+                    if _better_label(sug, unique_suggestions[twin], curated_names):
+                        unique_suggestions[twin] = sug
+                    continue
             if needs_interp:
                 r_lat, r_lon, r_conf = self._resolve_house_number_suggestion(
                     sug.display_text, sug.lat, sug.lon
@@ -509,6 +526,22 @@ Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL
                 break
 
         return unique_suggestions
+
+
+def _same_spot(a: "AddressSuggestion", b: "AddressSuggestion", max_m: float = 30.0) -> bool:
+    """Hai gợi ý chỉ cùng một chỗ (cách nhau dưới `max_m` mét)."""
+    dy = (a.lat - b.lat) * 111_320.0
+    dx = (a.lon - b.lon) * 111_320.0 * 0.982  # cos(10,7°)
+    return (dx * dx + dy * dy) ** 0.5 < max_m
+
+
+def _better_label(new: "AddressSuggestion", old: "AddressSuggestion", curated: set) -> bool:
+    """Tên trong danh mục chuẩn hơn tên phụ; tên có dấu tiếng Việt hơn tên không dấu."""
+    if (new.display_text in curated) != (old.display_text in curated):
+        return new.display_text in curated
+    def accented(text: str) -> bool:
+        return strip_vietnamese_accents(text) != text.lower()
+    return accented(new.display_text) and not accented(old.display_text)
 
 
 _AUTOCOMPLETE_SINGLETON: Optional[AddressAutocompleteService] = None
