@@ -26,6 +26,7 @@ from src.ui.charts import build_ors_elevation_chart
 from src.ui.copy_button import copy_button
 from src.ui.embed import embed_hidden_script
 from src.ui.flood_data_explainer import render_flood_data_explainer
+from src.ui.flood_overview import load_flood_overview
 from src.ui.liquid_glass_theme import render_route_results_cards
 from src.ui.maps import render_2d_route_map, render_3d_map, render_default_support_map
 from src.ui.i18n import current_lang, t
@@ -639,7 +640,7 @@ def _render_map_viewport(
                     rain_level=rain_for_map, tide_level=tide_for_map, vehicle_type=current_vehicle_enum,
                 )
         else:
-            render_default_support_map(map_height=target_map_h)
+            render_default_support_map(map_height=target_map_h, overview=load_flood_overview(orchestrator))
 
         render_map_ai_fab(orchestrator, handle_chat_submit_fn=handle_chat_submit_fn)
 

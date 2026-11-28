@@ -691,3 +691,9 @@ EN.update({
     "Không có đoạn đường nào trong khoảng {0} m quanh bạn. Hãy gõ tên đường hoặc số nhà.": "No road segment within {0} m of you. Please type a street name or house number.",
     "Chưa xác định được đoạn đường cụ thể: báo cáo được lưu để mọi người cùng xem nhưng chưa dùng để đổi tuyến. Gõ số nhà hoặc bấm Báo tại vị trí của tôi để gắn đúng đoạn.": "No specific road segment identified: the report is saved for everyone to see but not used to change routes. Type a house number or press Report at my location to attach it to the right segment.",
 })
+
+# ---- lớp tình hình ngập trên bản đồ mặc định (src/ui/flood_overview.py) — 28/11
+EN.update({
+    "Bản đồ đang hiện {0} nơi hay ngập (vòng tròn, theo dữ liệu thoát nước và báo chí {1}–{2}); chưa có báo cáo nào trong {3} giờ qua. Bấm vào từng điểm để xem chi tiết.": "The map shows {0} flood-prone spots (circles, from drainage and news data {1}–{2}); no reports in the last {3} hours. Click a spot for details.",
+    "Bản đồ đang hiện {0} nơi hay ngập (vòng tròn, theo dữ liệu thoát nước và báo chí {1}–{2}); {3} báo cáo của người dùng trong {4} giờ qua (chấm tròn). Bấm vào từng điểm để xem chi tiết.": "The map shows {0} flood-prone spots (circles, from drainage and news data {1}–{2}); {3} user reports in the last {4} hours (dots). Click a spot for details.",
+})
