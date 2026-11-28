@@ -483,14 +483,29 @@ def build_ors_elevation_chart(
     return fig
 
 
-def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> go.Figure:
+def _simulation_month_label(now: datetime) -> str:
+    """Tiêu đề trục ngày của biểu đồ triều mô phỏng: các tháng mà trục đang phủ (9 ngày trước → 4 ngày sau)."""
+    first, last = (now + timedelta(days=-9)).month, (now + timedelta(days=4)).month
+    return f"Ngày mô phỏng (Tháng {first})" if first == last else f"Ngày mô phỏng (Tháng {first}–{last})"
+
+
+def build_flood_hub_forecast_chart(
+    rain_level: RainLevel = RainLevel.MEDIUM, now: Optional[datetime] = None
+) -> go.Figure:
     """
     Dựng Biểu đồ Mực nước / Triều tại trạm Phú An (Sông Sài Gòn):
     - Bổ sung dải sai số mờ (±0.06 m) quanh đường dự báo thủy triều & mưa.
     - Thống nhất 4 màu rủi ro: Nhẹ (#C9A227), Cảnh báo (#DD7A2B), Nguy hiểm (#C8382E).
     - Không dùng title nội bộ Plotly để tránh đè legend (`title=dict(text="")`).
+
+    `now`: mốc "hiện tại" của trục ngày (mặc định: giờ Việt Nam lúc vẽ). Trước đây mốc viết cứng là 30/10/2026
+    nên sau vài tuần trục ngày trông như số liệu cũ bị treo. Đường mực nước là mô phỏng (hàm cos), không phải
+    số đo, nên dời mốc không làm sai số liệu nào.
     """
-    now = datetime(2026, 10, 30, 17, 0)
+    if now is None:
+        from src.ui.vn_time import now_vn
+
+        now = now_vn().replace(minute=0, second=0, microsecond=0)
     rain_surge = {
         RainLevel.NONE: 0.0,
         RainLevel.LIGHT: 0.06,
@@ -611,7 +626,7 @@ def build_flood_hub_forecast_chart(rain_level: RainLevel = RainLevel.MEDIUM) -> 
     fig.update_layout(
         title=dict(text=""),
         xaxis=dict(
-            title=dict(text="Ngày mô phỏng (Tháng 10–11)", font=dict(color="#5B6573", size=12)),
+            title=dict(text=_simulation_month_label(now), font=dict(color="#5B6573", size=12)),
             gridcolor="#F1EFEA",
             tickfont=dict(color="#3A4350", size=11),
         ),

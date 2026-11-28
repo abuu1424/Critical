@@ -150,9 +150,18 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         from src.ui.flood_data_explainer import _fmt_int, flood_data_summary
 
         flood_info = flood_data_summary()
-        if flood_info.get("segments_with_history"):
+        flood_pts = flood_info.get("flood_points")
+        risk_segs = flood_info.get("risk_segments") or flood_info.get("segments_with_history")
+        if flood_pts is not None and risk_segs:
             flood_chip_html = (
-                '<span class="chip fa-header-chip" title="Số đoạn đường có ghi nhận ngập trong dữ liệu" '
+                '<span class="chip fa-header-chip" title="Tổng điểm ngập lịch sử (2022–2026) & số phân đoạn rủi ro trong mô hình" '
+                'style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">'
+                f'🌊 {_fmt_int(flood_pts)} điểm ngập / {_fmt_int(risk_segs)} phân đoạn rủi ro'
+                f' · {_fmt_int(flood_info.get("roads_with_history"))} đường</span>'
+            )
+        elif flood_info.get("segments_with_history"):
+            flood_chip_html = (
+                '<span class="chip fa-header-chip fa-chip-stat" title="Số đoạn đường có ghi nhận ngập trong dữ liệu" '
                 'style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">'
                 f'🌊 {_fmt_int(flood_info["segments_with_history"])} đoạn có ghi nhận ngập'
                 f' · {_fmt_int(flood_info.get("roads_with_history"))} đường</span>'
@@ -169,7 +178,7 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         f'<span class="fa-brand-subtitle" style="color:#3A4350; font-weight:600;">Tìm đường tránh ngập · Quận 7, Quận 8, Nhà Bè</span>'
         f'</div>'
         f'<div class="fa-header-right">'
-        f'<span class="chip fa-header-chip" style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">📍 Quận 7, Quận 8 &amp; Nhà Bè{street_chip_suffix}</span>'
+        f'<span class="chip fa-header-chip fa-chip-stat" style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">📍 Quận 7, Quận 8 &amp; Nhà Bè{street_chip_suffix}</span>'
         f'{flood_chip_html}'
         f'<span class="chip active fa-header-chip" style="background:#1F5F99; color:#FFFFFF; border:1px solid #1F5F99;">{w_icon} {w_text}</span>'
         f'</div>'
@@ -193,6 +202,58 @@ def _estimate_travel_minutes(length_m: float, vehicle: VehicleType) -> int:
         VehicleType.CAR: 300.0,
     }.get(vehicle, 330.0)
     return max(2, round(length_m / speed_m_per_min))
+
+
+# Trước đây ghi "Rủi ro: 85%" cạnh nhãn "Gần như khô ráo": người xem hiểu là 85% khả năng ngập.
+# Đây là điểm so sánh của mô hình (0–100), nên ghi đúng tên và thang điểm, giải thích khi rê chuột.
+_RISK_TIP = (
+    'title="Tính từ độ trũng mặt đường và báo ngập của cộng đồng, không phụ thuộc trời đang mưa hay không. '
+    '0 là cao ráo, 100 là rất dễ ngập; không phải xác suất ngập."'
+)
+
+
+def _expected_badge(water_cm: Optional[float], text: str) -> str:
+    """Nhãn độ sâu là ước lượng theo mức mưa đang dùng, nên ghi "Dự kiến: …" (trừ khi chỉ có độ trũng)."""
+    if water_cm is None:
+        return text
+    return "Dự kiến: " + text[:1].lower() + text[1:]
+
+
+def _risk_line(score: float, suffix: str = "") -> str:
+    return (
+        f'• <span {_RISK_TIP}>Mức dễ ngập:</span> <b style="color:#1B2430;">{score:.0f}/100</b>{suffix}<br>'
+    )
+
+
+def _route_card_html(
+    kind: str, title: str, length_m: float, minutes: int, level: str, badge: str, badge_css: str, lines: str,
+    *, recommend: bool = False,
+) -> str:
+    """Một thẻ tuyến: tên, thời gian, quãng đường (số chạy), nhãn độ sâu dự kiến, các dòng chi tiết."""
+    palette = {
+        "shortest": ("#FFFCFB", "#E9A49D", "#A52D25", "stagger-1"),
+        "safe": ("#EDF5EF", "#A9D6B9", "#236B46", "stagger-2"),
+    }
+    bg, border, title_color, stagger = palette[kind]
+    is_km = length_m >= 1000
+    target = f"{length_m / 1000.0:.2f}" if is_km else f"{length_m:.0f}"
+    tag = '<span class="route-recommend-badge">Đề xuất</span>' if recommend else ""
+    return (
+        f'<div class="route-compact-box {kind} {stagger}" style="background:{bg}; border:1.5px solid {border}; '
+        f'border-radius:10px; padding:10px 14px; color:#1B2430;">'
+        f'<div class="route-card-top">'
+        f'<span class="route-card-label" style="color:{title_color}; font-weight:700;">{title} {tag}</span>'
+        f'<span class="route-time-meta" style="color:#545E6B;">~{minutes} phút</span>'
+        f'</div>'
+        f'<div class="route-distance-big" style="color:#1B2430; font-weight:800;">'
+        f'<span class="count-up-num" data-target="{target}" data-decimals="{2 if is_km else 0}" '
+        f'data-comma-dec="{1 if is_km else 0}" data-suffix="{" km" if is_km else " m"}" style="color:#1B2430;">'
+        f'{_format_distance(length_m)}</span>'
+        f'</div>'
+        f'<div style="margin-bottom:6px;"><span class="badge-risk-{level}" style="{badge_css}">{html.escape(badge)}</span></div>'
+        f'<div class="route-meta-detail" style="color:#3A4350;">{lines}</div>'
+        f'</div>'
+    )
 
 
 def render_route_results_cards(
@@ -254,68 +315,47 @@ def render_route_results_cards(
     within_tolerance = actual_detour_pct <= float(max_detour_pct)
     tol_badge_cls = "badge-risk-safe" if within_tolerance else "badge-risk-mid"
     tol_status_txt = (
-        f"Đạt ngưỡng cho phép (≤ {max_detour_pct}%)"
+        f"Trong mức bạn chấp nhận (≤ {max_detour_pct}%)"
         if within_tolerance
-        else f"Vượt ngưỡng {max_detour_pct}% (Cần đi vòng xa để tránh chết máy)"
+        else f"Xa hơn mức bạn chấp nhận ({max_detour_pct}%)"
     )
 
+    short_badge = _expected_badge(short_water_cm, short_badge)
+    safe_badge = _expected_badge(safe_water_cm, safe_badge)
+    clearance_line = f'• Xe chịu được: nước dưới <b style="color:#1B2430;">{clearance_cm:.0f} cm</b>'
+
     if same_route:
-        safe_risk_line = f'• Rủi ro: <b style="color:#1B2430;">{safe_risk:.0f}%</b> (trùng tuyến ngắn nhất)<br>'
-        safe_detour_line = '• Đi vòng: <b style="color:#1B2430;">không cần</b>'
-        footer_html = (
-            '<span>✅ Tuyến ngắn nhất cũng là tuyến ít rủi ro nhất, không cần đi vòng.</span>'
+        # Hai tuyến là một: một thẻ duy nhất thay vì hai thẻ giống hệt nhau.
+        cards_html = (
+            _route_card_html(
+                "safe", "Tuyến đề xuất", safe_len, safe_min, safe_level, safe_badge, badge_style[safe_level],
+                f'{_risk_line(safe_risk)}{clearance_line}', recommend=False,
+            )
+            + '<div class="route-detour-footer stagger-3" style="background:#FFFFFF; border:1px solid #E3E0D8; color:#1B2430;">'
+            '<span>Tuyến ngắn nhất cũng là tuyến ít ngập nhất, không cần đi vòng.</span></div>'
         )
-    else:
-        safe_risk_line = (
-            f'• Rủi ro: <b style="color:#1B2430;">{safe_risk:.0f}%</b> '
-            f'(Giảm <b style="color:#1B2430;">{c.risk_reduction_percent:.1f}%</b>)<br>'
-        )
-        safe_detour_line = f'• Đi vòng: <b style="color:#1B2430;">+{detour_str}</b> ({diff_min_txt})'
-        footer_html = (
-            f'<span>↔️ Đi vòng thực tế: <b style="color:#1B2430;">+{detour_str} (+{actual_detour_pct:.0f}%)</b></span>'
-            f'<span class="{tol_badge_cls}">{tol_status_txt}</span>'
-        )
+        st.markdown(cards_html, unsafe_allow_html=True)
+        return
 
-    short_is_km = short_len >= 1000
-    safe_is_km = safe_len >= 1000
-    short_target = f"{short_len / 1000.0:.2f}" if short_is_km else f"{short_len:.0f}"
-    safe_target = f"{safe_len / 1000.0:.2f}" if safe_is_km else f"{safe_len:.0f}"
-
+    safe_lines = (
+        f'{_risk_line(safe_risk, f" (Giảm {c.risk_reduction_percent:.0f}%)")}'
+        f'• Đi vòng: <b style="color:#1B2430;">+{detour_str}</b> ({diff_min_txt})'
+    )
+    footer_html = (
+        f'<span>Đi vòng thực tế: <b style="color:#1B2430;">+{detour_str} (+{actual_detour_pct:.0f}%)</b></span>'
+        f'<span class="{tol_badge_cls}">{tol_status_txt}</span>'
+    )
     cards_html = (
-        f'<div class="route-compare-grid">'
-        f'<div class="route-compact-box shortest stagger-1" style="background:#FFFCFB; border:1.5px solid #E9A49D; border-radius:10px; padding:10px 14px; color:#1B2430;">'
-        f'<div class="route-card-top">'
-        f'<span class="route-card-label" style="color:#C8382E; font-weight:700;">🔴 Ngắn nhất</span>'
-        f'<span class="route-time-meta" style="color:#545E6B;">~{short_min} phút</span>'
-        f'</div>'
-        f'<div class="route-distance-big" style="color:#1B2430; font-weight:800;">'
-        f'<span class="count-up-num" data-target="{short_target}" data-decimals="{2 if short_is_km else 0}" data-comma-dec="{1 if short_is_km else 0}" data-suffix="{" km" if short_is_km else " m"}" style="color:#1B2430;">{_format_distance(short_len)}</span>'
-        f'</div>'
-        f'<div style="margin-bottom:6px;">'
-        f'<span class="badge-risk-{short_level}" style="{badge_style[short_level]}">{html.escape(short_badge)}</span>'
-        f'</div>'
-        f'<div class="route-meta-detail" style="color:#3A4350;">'
-        f'• Rủi ro: <b style="color:#1B2430;">{short_risk:.0f}%</b><br>'
-        f'• Gầm xe: <span class="count-up-num" data-target="{clearance_cm:.0f}" data-decimals="0" data-suffix=" cm" style="color:#1B2430; font-weight:700;">{clearance_cm:.0f} cm</span> (Chết máy)'
-        f'</div>'
-        f'</div>'
-        f'<div class="route-compact-box safe stagger-2" style="background:#EDF5EF; border:1.5px solid #A9D6B9; border-radius:10px; padding:10px 14px; color:#1B2430;">'
-        f'<div class="route-card-top">'
-        f'<span class="route-card-label" style="color:#236B46; font-weight:700;">🟢 An toàn <span class="route-recommend-badge">★ Khuyến nghị</span></span>'
-        f'<span class="route-time-meta" style="color:#545E6B;">~{safe_min} phút</span>'
-        f'</div>'
-        f'<div class="route-distance-big" style="color:#1B2430; font-weight:800;">'
-        f'<span class="count-up-num" data-target="{safe_target}" data-decimals="{2 if safe_is_km else 0}" data-comma-dec="{1 if safe_is_km else 0}" data-suffix="{" km" if safe_is_km else " m"}" style="color:#1B2430;">{_format_distance(safe_len)}</span>'
-        f'</div>'
-        f'<div style="margin-bottom:6px;">'
-        f'<span class="badge-risk-{safe_level}" style="{badge_style[safe_level]}">{html.escape(safe_badge)}</span>'
-        f'</div>'
-        f'<div class="route-meta-detail" style="color:#3A4350;">'
-        f'{safe_risk_line}'
-        f'{safe_detour_line}'
-        f'</div>'
-        f'</div>'
-        f'</div>'
+        '<div class="route-compare-grid">'
+        + _route_card_html(
+            "shortest", "Ngắn nhất", short_len, short_min, short_level, short_badge, badge_style[short_level],
+            f'{_risk_line(short_risk)}{clearance_line}',
+        )
+        + _route_card_html(
+            "safe", "Ít ngập nhất", safe_len, safe_min, safe_level, safe_badge, badge_style[safe_level],
+            safe_lines, recommend=True,
+        )
+        + '</div>'
         f'<div class="route-detour-footer stagger-3" style="background:#FFFFFF; border:1px solid #E3E0D8; color:#1B2430;">'
         f'{footer_html}'
         f'</div>'
@@ -684,7 +724,7 @@ def render_chat_history(
                     'background:rgba(27,36,48,0.04); border:1px solid rgba(140,147,156,0.3); '
                     'font-size:12.5px; color:#232D3A;">'
                     '<div style="font-weight:700; color:#1B2430; margin-bottom:4px;">'
-                    '🧠 Phân tích lộ trình &amp; Rủi ro từ Agent</div>'
+                    'Phân tích lộ trình và mức ngập</div>'
                     f'<div class="chat-answer">{safe_analysis}</div>'
                     '</div>'
                 )
@@ -695,7 +735,7 @@ def render_chat_history(
                 clarify_html = (
                     '<div style="margin-top:8px; padding:8px 10px; border-left:3px solid #2F7EC1; '
                     'background:rgba(47,126,193,0.08); border-radius:0 8px 8px 0; font-size:12.5px; color:var(--body-text);">'
-                    f'💡 <b>Agent gợi ý hỏi thêm:</b> {html.escape(str(clarify_q))}'
+                    f'<b>Gợi ý hỏi thêm:</b> {html.escape(str(clarify_q))}'
                     '</div>'
                 )
 
@@ -776,14 +816,14 @@ def render_flood_risk_legend_card() -> None:
     legend_html = (
         '<div>'
         '<div class="saas-section-title" style="font-size:15px; margin-bottom:8px;">'
-        '<span>🌊 Thang Mức độ Rủi ro Ngập (Chuẩn hóa Toàn App)</span>'
+        '<span>Các mức ngập dùng trong app</span>'
         '</div>'
         '<div class="risk-tier-list">'
         '<div class="risk-tier-item">'
         '<div class="risk-tier-left">'
         '<span class="risk-dot" style="background:var(--risk-high);"></span>'
         '<div>'
-        '<div class="risk-tier-name">🟥 Nguy hiểm (Ngập sâu)</div>'
+        '<div class="risk-tier-name">Nguy hiểm (Ngập sâu)</div>'
         '<div class="risk-tier-desc">Ngập lút ống pô/gầm xe, tuyệt đối tránh</div>'
         '</div>'
         '</div>'
@@ -793,7 +833,7 @@ def render_flood_risk_legend_card() -> None:
         '<div class="risk-tier-left">'
         '<span class="risk-dot" style="background:var(--risk-mid);"></span>'
         '<div>'
-        '<div class="risk-tier-name">🟧 Cảnh báo (Ngập trung bình)</div>'
+        '<div class="risk-tier-name">Cảnh báo (Ngập trung bình)</div>'
         '<div class="risk-tier-desc">Nguy cơ chết máy với xe tay ga/xe số</div>'
         '</div>'
         '</div>'
@@ -803,7 +843,7 @@ def render_flood_risk_legend_card() -> None:
         '<div class="risk-tier-left">'
         '<span class="risk-dot" style="background:var(--risk-low);"></span>'
         '<div>'
-        '<div class="risk-tier-name">🟨 Nhẹ (Đọng nước mặt đường)</div>'
+        '<div class="risk-tier-name">Nhẹ (Đọng nước mặt đường)</div>'
         '<div class="risk-tier-desc">Có thể di chuyển chậm, chú ý quan sát</div>'
         '</div>'
         '</div>'
@@ -813,7 +853,7 @@ def render_flood_risk_legend_card() -> None:
         '<div class="risk-tier-left">'
         '<span class="risk-dot" style="background:var(--risk-safe);"></span>'
         '<div>'
-        '<div class="risk-tier-name">🟦 An toàn (Cốt nền cao)</div>'
+        '<div class="risk-tier-name">An toàn (Cốt nền cao)</div>'
         '<div class="risk-tier-desc">Đường khô ráo hoặc nước dưới cổ pô xe</div>'
         '</div>'
         '</div>'

@@ -725,10 +725,15 @@ def generate_response_fallback(
         f"- Tuyến ngắn nhất: **{short_len:.0f}m**, điểm rủi ro mô hình "
         f"{computation.shortest_path.average_risk_score * 100:.1f}/100.\n"
         f"- **{label}: {candidate.total_length_m:.0f}m**, điểm rủi ro mô hình "
-        f"{candidate.average_risk_score * 100:.1f}/100; dài hơn "
-        f"{computation.distance_overhead_m:.0f}m ({computation.distance_overhead_percent:.1f}%), "
-        f"giảm điểm rủi ro {computation.risk_reduction_percent:.1f}%.\n"
-        "Số liệu là ước lượng theo mô hình, không cam kết 100% không ngập."
+        f"{candidate.average_risk_score * 100:.1f}/100; "
+        + (
+            # Hai tuyến trùng nhau: không viết "dài hơn 0m (0.0%), giảm điểm rủi ro 0.0%".
+            "trùng tuyến ngắn nhất, không cần đi vòng.\n"
+            if computation.distance_overhead_m < 1.0 else
+            f"dài hơn {computation.distance_overhead_m:.0f}m ({computation.distance_overhead_percent:.1f}%), "
+            f"giảm điểm rủi ro {computation.risk_reduction_percent:.1f}%.\n"
+        )
+        + "Số liệu là ước lượng theo mô hình, không cam kết 100% không ngập."
     )
     if meets and candidate.turn_by_turn_steps:
         body += "\nChỉ dẫn từng chặng:\n" + "\n".join(candidate.turn_by_turn_steps)

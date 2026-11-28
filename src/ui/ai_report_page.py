@@ -2,16 +2,23 @@
 
 import html
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 import streamlit as st
 
 from src.ai.conversation_context import ChatContext
 from src.ai.question_bank import get_question_categories
+from src.database.db_manager import DEFAULT_DB_PATH
 from src.database.firebase_service import FirebaseCommunityService
+from src.database.report_locator import nearest_road
+from src.deterministic.coordinate_input import parse_coordinates
+from src.deterministic.spatial_utils import SpatialService
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 from src.ui.liquid_glass_theme import render_chat_history
+from src.ui.my_location import ERROR_MESSAGES as LOCATION_ERRORS, coords_from_payload, render_my_location_button
+from src.ui.report_location import ReportPlace, place_caption, resolve_report_place
 from src.ui.session_actions import (
     handle_user_chat_submit,
     render_address_autocomplete_suggestions,
@@ -86,7 +93,7 @@ def _sync_browser_route_memory() -> None:
         <div class="ai-panel-header">
             <div class="ai-title-left">
                 <span class="ai-icon-badge">💬</span>
-                <span>{html.escape(tr("Trợ lý AI Hội thoại Đa Lượt"))}</span>
+                <span>{html.escape(tr("Hỏi trợ lý"))}</span>
             </div>
         </div>
         """,
@@ -110,7 +117,7 @@ def _render_agent_ui_actions(last_assistant_msg: Any, msg_count: int) -> None:
     ui_actions = (getattr(last_assistant_msg, "ui_actions", None) or [])[:3] if last_assistant_msg else []
     if not ui_actions:
         return
-    st.caption("⚡ Điều hướng & Thao tác nhanh trên Web:")
+    st.caption("Mở nhanh:")
     act_cols = st.columns(len(ui_actions), gap="small")
     for a_idx, act in enumerate(ui_actions):
         with act_cols[a_idx]:
@@ -125,7 +132,7 @@ def _render_agent_ui_actions(last_assistant_msg: Any, msg_count: int) -> None:
                     st.session_state.pop("ui_wx_area", None)
                 if act_type == "prefill_report" and act.get("report_road"):
                     st.session_state["report_road_input"] = act["report_road"]
-                    st.session_state.pop("ui_report_road_field", None)
+                    st.session_state[REPORT_FIELD_SYNC] = True
                 if target_page and target_page != st.session_state.get("active_page"):
                     st.session_state["page_pending"] = target_page
                 st.rerun()
@@ -136,7 +143,7 @@ def _render_followups_and_question_bank(last_assistant_msg: Any, msg_count: int)
     quick_chat_prompt: Optional[str] = None
     follow_ups = (getattr(last_assistant_msg, "follow_up_prompts", None) or [])[:4] if last_assistant_msg else []
     if follow_ups:
-        st.caption("💡 Gợi ý hỏi tiếp từ Agent (1 chạm):")
+        st.caption("Bạn có thể hỏi tiếp:")
         fu_col1, fu_col2 = st.columns(2, gap="small")
         for fu_idx, fu_text in enumerate(follow_ups):
             target_col = fu_col1 if fu_idx % 2 == 0 else fu_col2
@@ -152,22 +159,22 @@ def _render_quick_topics_and_qbank() -> tuple:
     qa1, qa2, qa3 = st.columns(3, vertical_alignment="center")
     quick_chat_topic: Optional[str] = None
     with qa1:
-        if st.button("🧭 Tìm đường", width="stretch"):
+        if st.button("Tìm đường", icon=":material/directions:", width="stretch"):
             quick_chat_topic = "route"
     with qa2:
-        if st.button("🌦️ Kiểm tra mưa", width="stretch"):
+        if st.button("Kiểm tra mưa", icon=":material/rainy:", width="stretch"):
             quick_chat_topic = "weather"
     with qa3:
-        if st.button("📍 Cách báo ngập", width="stretch"):
+        if st.button("Cách báo ngập", icon=":material/campaign:", width="stretch"):
             quick_chat_topic = "report"
 
     qbank_prompt: Optional[str] = None
-    with st.expander("📚 Ngân hàng 42 Câu hỏi Gợi ý Chi tiết (6 Chủ đề)", expanded=False):
+    with st.expander("Câu hỏi mẫu theo chủ đề", icon=":material/help:", expanded=False):
         categories = get_question_categories()
         cat_names = list(categories.keys())
         chosen_cat = st.selectbox("Chọn nhóm câu hỏi:", options=cat_names, key="ui_question_bank_cat")
         for q_idx, q_text in enumerate(categories.get(chosen_cat, [])):
-            if st.button(f"💬 {q_text}", key=f"btn_qbank_{cat_names.index(chosen_cat)}_{q_idx}", width="stretch"):
+            if st.button(q_text, key=f"btn_qbank_{cat_names.index(chosen_cat)}_{q_idx}", width="stretch"):
                 qbank_prompt = q_text
 
     return quick_chat_topic, qbank_prompt
@@ -178,13 +185,10 @@ def _render_firebase_auth_and_sync_panel() -> FirebaseCommunityService:
     fb_svc = FirebaseCommunityService()
     fb_user = st.session_state.get("firebase_user")
 
-    with st.expander(f"🔐 {tr('Tài khoản Firebase & Đồng bộ Cloud (Lab 07)')}", expanded=bool(fb_user)):
-        if not fb_svc.is_configured():
-            st.info(
-                "Chưa cấu hình biến `FIREBASE_*` trong `.env`. "
-                "Hệ thống đang chạy chế độ lưu cục bộ SQLite (Offline)."
-            )
-            return fb_svc
+    if not fb_svc.is_configured():
+        # Chưa cấu hình Firebase (.env thiếu FIREBASE_*): người dùng không làm được gì ở khối này nên không hiện.
+        return fb_svc
+    with st.expander(tr("Đăng nhập để đồng bộ báo cáo (tùy chọn)"), icon=":material/cloud_sync:", expanded=bool(fb_user)):
 
         if not fb_user:
             tab_in, tab_up, tab_adv = st.tabs(["Đăng nhập", "Đăng ký", "Google / Ẩn danh"])
@@ -313,14 +317,80 @@ def _render_firebase_auth_and_sync_panel() -> FirebaseCommunityService:
     return fb_svc
 
 
+REPORT_FIELD = "ui_report_road_field"
+REPORT_FIELD_SYNC = "report_field_sync_pending"
+
+
+def apply_report_field_sync(state: Any) -> None:
+    """Gọi trước khi vẽ ô địa điểm báo ngập: chép `report_road_input` vào ô nếu có hẹn cập nhật.
+
+    Xóa khóa của ô rồi st.rerun() không đủ: trình duyệt gửi lại giá trị cũ nên ô vẫn trống (lỗi tab Bản đồ đã
+    gặp, xem `map_page._sync_route_field`). Hẹn bằng cờ riêng, hoặc bằng `_route_field_sync` khi người dùng bấm
+    một gợi ý địa chỉ (hàm gợi ý dùng chung với tab Bản đồ).
+    """
+    pending = list(state.get("_route_field_sync", []) or [])
+    if REPORT_FIELD in pending:
+        state["_route_field_sync"] = [k for k in pending if k != REPORT_FIELD]
+        state[REPORT_FIELD_SYNC] = True
+    if state.pop(REPORT_FIELD_SYNC, False) or REPORT_FIELD not in state:
+        state[REPORT_FIELD] = state.get("report_road_input", "")
+
+
+REPORT_GPS_KEY = "report_gps_location"  # {"label": tên đường đã điền, "lat": ..., "lon": ...}
+
+
+def _db_path(orchestrator: Any) -> str:
+    return getattr(getattr(orchestrator, "db_manager", None), "db_path", None) or DEFAULT_DB_PATH
+
+
+def _resolve_place(orchestrator: Any, text: str) -> ReportPlace:
+    """Đoạn đường báo cáo sẽ được gắn vào (chỉ dùng bộ định vị ngoại tuyến, không gọi mạng)."""
+    db_path = _db_path(orchestrator)
+
+    def geocode(query: str) -> Any:
+        coords = parse_coordinates(query)
+        if coords is not None:
+            return SimpleNamespace(coords=coords, confidence="exact_poi")
+        return SpatialService.geocode_offline_with_metadata(query)
+
+    return resolve_report_place(
+        text, st.session_state.get(REPORT_GPS_KEY),
+        geocode=geocode, locate=lambda lat, lon: nearest_road(lat, lon, db_path=db_path),
+    )
+
+
+def _render_report_gps_button(orchestrator: Any) -> None:
+    """Nút "Báo tại vị trí của tôi": điền tên đường gần nhất và nhớ tọa độ để gắn báo cáo đúng đoạn."""
+    payload = render_my_location_button(
+        key="floodaware-report-location",
+        label="Báo tại vị trí của tôi",
+        help_text="Lấy vị trí hiện tại để gắn báo cáo vào đúng đoạn đường bạn đang đứng",
+    )
+    if payload is None:
+        return
+    coords, error = coords_from_payload(payload)
+    if error is not None:
+        st.warning(tr(LOCATION_ERRORS[error]), icon=":material/location_off:")
+        return
+    road = nearest_road(coords[0], coords[1], db_path=_db_path(orchestrator))
+    if road is None:
+        st.warning(tr("Không có đoạn đường nào trong khoảng 60 m quanh bạn. Hãy gõ tên đường hoặc số nhà."),
+                   icon=":material/location_off:")
+        return
+    st.session_state[REPORT_GPS_KEY] = {"label": road.road_name, "lat": coords[0], "lon": coords[1]}
+    st.session_state["report_road_input"] = road.road_name
+    st.session_state[REPORT_FIELD_SYNC] = True
+    st.rerun()
+
+
 def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list:
     """Render form báo ngập cộng đồng (Autocomplete + mức ngập + đồng thuận EWMA) và trả về log gần đây."""
-    fb_svc = _render_firebase_auth_and_sync_panel()
+    fb_svc = FirebaseCommunityService()
 
     st.markdown(
         f"""
         <div class="saas-section-title">
-            <span>📡 {html.escape(tr("Báo ngập Cộng đồng (Crowdsourcing)"))}</span>
+            <span>{html.escape(tr("Báo ngập"))}</span>
         </div>
         <div class="saas-section-subtitle" title="Mô hình EWMA (α = 0.35) kết hợp chốt chặn Đồng thuận ≥ 3 báo cáo trong 60 phút">
             Một đoạn đường chỉ được xác nhận ngập khi có từ 3 báo cáo trong 60 phút; báo cáo mới được tính nặng hơn báo cáo cũ.
@@ -329,9 +399,9 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
         unsafe_allow_html=True,
     )
 
+    apply_report_field_sync(st.session_state)
     rep_road = st.text_input(
-        "🛣️ Tuyến đường hoặc địa điểm ghi nhận (hỗ trợ Autocomplete):",
-        value=st.session_state.get("report_road_input", ""),
+        "Đường hoặc địa điểm bạn thấy",
         placeholder="Gõ số nhà, tên đường (VD: 15 trần xuân, Huỳnh Tấn Phát)...",
         key="ui_report_road_field",
     )
@@ -343,42 +413,53 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
         widget_key="ui_report_road_field",
         prefix_id="report",
     )
+    _render_report_gps_button(orchestrator)
 
     recent_logs = orchestrator.db_manager.get_recent_user_feedback(limit=20)
 
     report_levels = {
-        "dry": "🟦 Khô ráo · 0 cm (an toàn)",
-        "shallow": "🟨 Ngập nhẹ · khoảng 20 cm (đi chậm)",
-        "deep": "🟥 Ngập sâu · trên 50 cm (nguy hiểm)",
+        "dry": "Khô ráo · 0 cm",
+        "shallow": "Ngập nhẹ · khoảng 20 cm",
+        "deep": "Ngập sâu · trên 50 cm",
     }
     level_keys = list(report_levels.keys())
     sel_status = st.selectbox(
         "Mức ngập bạn thấy",
         options=level_keys,
-        index=level_keys.index(st.session_state.get("selected_report_status", "deep")),
+        # Không chọn sẵn mức nào: trước đây mặc định "Ngập sâu", dễ gửi nhầm báo động.
+        index=level_keys.index(st.session_state["selected_report_status"])
+        if st.session_state.get("selected_report_status") in level_keys else None,
+        placeholder="Chọn mức nước",
         format_func=lambda k: report_levels[k],
         key="ui_report_level",
     )
     st.session_state["selected_report_status"] = sel_status
 
     depth_map = {"dry": 0.0, "shallow": 20.0, "deep": 55.0}
-    label_map = {"dry": "Khô ráo (0cm)", "shallow": "Ngập nhẹ (20cm)", "deep": "Ngập sâu (55cm)"}
     fb_target_road = st.session_state["report_road_input"].strip()
+    place = _resolve_place(orchestrator, fb_target_road)
     if fb_target_road:
-        st.caption("Chỉ có tên đường: báo cáo sẽ được lưu là chưa rõ đoạn, không đổi rủi ro định tuyến.")
+        st.caption(place_caption(place))
 
     if st.button(
-        f"📤 Gửi báo cáo: {label_map[sel_status]} tại {fb_target_road}",
+        "Gửi báo cáo",
+        icon=":material/send:",
         type="primary",
         width="stretch",
         key="btn_submit_flood_report",
-        disabled=not fb_target_road,
+        disabled=not (fb_target_road and sel_status),
     ):
+        # Có tọa độ (GPS hoặc địa chỉ chính xác) thì gửi kèm tên đường của đoạn gần nhất để máy chủ gắn đúng đoạn,
+        # nhờ đó báo cáo được tính vào luật đồng thuận ≥ 3 báo cáo / 60 phút. Trước đây chỉ gửi tên đường.
         res_fb = orchestrator.record_community_feedback(
-            edge_or_road_name=fb_target_road,
+            edge_or_road_name=place.road_name,
             reported_status=sel_status,
             water_depth_cm=depth_map[sel_status],
+            latitude=place.latitude,
+            longitude=place.longitude,
+            location_source=place.source,
         )
+        st.session_state.pop(REPORT_GPS_KEY, None)
         fb_user = st.session_state.get("firebase_user")
         cloud_synced = False
         if fb_user and fb_user.get("idToken") and fb_svc.is_configured():
@@ -423,7 +504,7 @@ def _render_feedback_timeline(recent_logs: list) -> None:
     st.markdown(
         f"""
         <div class="saas-section-title" style="font-size:14.5px; margin-top:12px; margin-bottom:4px;">
-            <span>📋 {html.escape(tr("Nhật ký Báo cáo Cộng đồng (Timeline Mới nhất)"))}</span>
+            <span>{html.escape(tr("Báo cáo gần đây"))}</span>
         </div>
         """,
         unsafe_allow_html=True,
@@ -432,9 +513,8 @@ def _render_feedback_timeline(recent_logs: list) -> None:
         st.markdown(
             """
             <div class="empty-state-box">
-                <div style="font-size:22px; margin-bottom:4px;">🌤️</div>
-                <b>Chưa có báo cáo ngập nào gần đây</b><br>
-                Hãy là người đầu tiên gửi cập nhật tình trạng mặt đường để hỗ trợ cộng đồng!
+                <b>Chưa có báo cáo nào gần đây</b><br>
+                Thấy đường ngập hay khô ráo, bạn có thể báo ở form phía trên.
             </div>
             """,
             unsafe_allow_html=True,
@@ -442,8 +522,8 @@ def _render_feedback_timeline(recent_logs: list) -> None:
         return
 
     badge_styles = {
-        "deep": ("var(--risk-high)", lambda d: f'<span class="badge-risk-high">🟥 Ngập sâu ({d:.0f} cm)</span>'),
-        "shallow": ("var(--risk-low)", lambda d: f'<span class="badge-risk-low">🟨 Ngập nhẹ ({d:.0f} cm)</span>'),
+        "deep": ("var(--risk-high)", lambda d: f'<span class="badge-risk-high">Ngập sâu · {d:.0f} cm</span>'),
+        "shallow": ("var(--risk-low)", lambda d: f'<span class="badge-risk-low">Ngập nhẹ · {d:.0f} cm</span>'),
     }
     visible_logs = recent_logs[:6]
     active_lang = st.session_state.get("ui_lang", "vi")
@@ -460,10 +540,10 @@ def _render_feedback_timeline(recent_logs: list) -> None:
         depth_cm_val = float(row.get("water_depth_cm") or 0.0)
         dot_color, badge_fn = badge_styles.get(
             status_code,
-            ("var(--risk-safe)", lambda _d: '<span class="badge-risk-safe">🟦 Khô ráo (0 cm)</span>'),
+            ("var(--risk-safe)", lambda _d: '<span class="badge-risk-safe">Khô ráo</span>'),
         )
-        src_badge = "☁️ Firebase Cloud" if row.get("source") == "firebase_cloud" else (
-            "📍 Điểm do người dùng chọn" if row.get("routing_eligible") else "Chưa rõ đoạn"
+        src_badge = "từ tài khoản đồng bộ" if row.get("source") == "firebase_cloud" else (
+            "đúng đoạn đường" if row.get("routing_eligible") else "theo tên đường"
         )
         tl_html.append(
             f'<div class="feedback-timeline-item">'
@@ -473,7 +553,7 @@ def _render_feedback_timeline(recent_logs: list) -> None:
             f'#{row.get("feedback_id")} • {html.escape(road_display)}'
             f"</div>"
             f'<div style="font-size:12px; color:var(--muted-text); margin-top:2px;">'
-            f"🕒 {html.escape(rel_time)} · {html.escape(src_badge)}"
+            f"{html.escape(rel_time)} · {html.escape(src_badge)}"
             f"</div>"
             f"</div>"
             f"{badge_fn(depth_cm_val)}"
@@ -534,3 +614,4 @@ def render_page_ai_and_crowdsourcing(
         with st.container(border=True):
             recent_logs = _render_feedback_submission(orchestrator)
             _render_feedback_timeline(recent_logs)
+            _render_firebase_auth_and_sync_panel()

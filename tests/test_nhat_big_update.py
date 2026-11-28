@@ -100,6 +100,7 @@ def _copy_real_db_and_patch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     SpatialService._SQLITE_ALLEY_ANCHORS_CACHE.clear()
     SpatialService._SQLITE_PLACES_CACHE.clear()
     SpatialService._SQLITE_BACKBONE_CACHE.clear()
+    SpatialService._SQLITE_PARITY_ANCHORS_CACHE.clear()
     SpatialService._SQLITE_ROAD_GEOM_CACHE.clear()
     return test_db
 
@@ -245,6 +246,34 @@ def test_geocode_with_metadata_online_fallback_mocked(monkeypatch: pytest.Monkey
     assert res is not None
     assert res.source == "nominatim" and res.confidence == "exact_poi"
     assert res.coords == (10.7391, 106.7011)
+
+
+def test_geocode_with_metadata_upgrades_interpolated_and_rejects_far_online(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """111 Nguyễn Văn Linh phải là mốc verified; nội suy được nâng cấp nếu online nằm gần trục đường."""
+    _copy_real_db_and_patch(tmp_path, monkeypatch)
+    res_111 = SpatialService.geocode_offline_with_metadata("111 Nguyễn Văn Linh")
+    assert res_111 is not None and res_111.confidence == "exact_housenumber"
+    assert SpatialService.haversine_distance_m(res_111.coords, (10.745775, 106.721618)) <= 40.0
+
+    offline_15 = SpatialService.geocode_offline_with_metadata("15 Trần Xuân Soạn")
+    assert offline_15 is not None and offline_15.confidence == "interpolated_along_street"
+
+    monkeypatch.delenv("GOOGLE_MAPS_API_KEY", raising=False)
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
+
+    # 1. Online hợp lệ gần điểm nội suy (cách ~50m) -> nâng cấp lên nominatim
+    near_pt = (offline_15.coords[0] + 0.0004, offline_15.coords[1])
+    monkeypatch.setattr(SpatialService, "_geocode_nominatim_bounded", classmethod(lambda cls, q: near_pt))
+    upgraded = SpatialService.geocode_with_metadata("15 Trần Xuân Soạn")
+    assert upgraded is not None and upgraded.source == "nominatim" and upgraded.coords == near_pt
+
+    # 2. Online trả điểm lệch quá xa (> 2.5km) -> từ chối, giữ điểm nội suy nội vùng
+    far_pt = (10.695228, 106.612781)
+    monkeypatch.setattr(SpatialService, "_geocode_nominatim_bounded", classmethod(lambda cls, q: far_pt))
+    kept = SpatialService.geocode_with_metadata("15 Trần Xuân Soạn")
+    assert kept is not None and kept.source == "offline" and kept.coords == offline_15.coords
 
 
 # =====================================================================

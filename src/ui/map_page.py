@@ -6,11 +6,13 @@ dài ~530 dòng và hai bản lệch nhau dần). Các hàm con được tách r
 
 import html
 import inspect
+import re
 import urllib.parse
 from typing import Any, Callable, List, Optional, Tuple
 
 import streamlit as st
 
+from src.deterministic.coordinate_input import parse_coordinates
 from src.database.demo_scenarios import (
     SCENARIO_1_DRY_WEATHER,
     SCENARIO_2_HEAVY_RAIN,
@@ -21,9 +23,15 @@ from src.schemas.pipeline_schemas import RainLevel, VehicleType
 from src.ui.address_autocomplete import AddressSuggestion, get_autocomplete_service
 from src.ui.address_searchbox import HAS_SEARCHBOX, render_address_searchbox, reset_searchbox
 from src.ui.charts import build_ors_elevation_chart
+from src.ui.copy_button import copy_button
+from src.ui.embed import embed_hidden_script
 from src.ui.flood_data_explainer import render_flood_data_explainer
+from src.ui.flood_overview import load_flood_overview
 from src.ui.liquid_glass_theme import render_route_results_cards
 from src.ui.maps import render_2d_route_map, render_3d_map, render_default_support_map
+from src.ui.i18n import current_lang, t
+from src.ui.my_location import ERROR_MESSAGES, accuracy_note, location_from_payload, render_my_location_button
+from src.ui.rain_sensitivity_panel import render_rain_sensitivity
 from src.ui.route_depth import path_max_water_depth_cm
 from src.ui.route_warnings import snap_gap_warnings
 from src.ui.session_actions import handle_user_chat_submit, run_route_search_from_form
@@ -106,6 +114,18 @@ def infer_turn_step_icon(step_text: str, idx: int, total: int) -> str:
     if "rẽ phải" in low or "quẹo phải" in low:
         return "↱"
     return "↑"
+
+
+_STEP_EMOJI = re.compile(r"^(\d+\.\s*)(?:[^\w\s.,:;()\-–→]\ufe0f?\s*)+")
+
+
+def strip_step_emoji(step_text: str) -> str:
+    """Bỏ emoji ngay sau số thứ tự ("1. 🏁 Chặng 1…" → "1. Chặng 1…").
+
+    Timeline đã có cột biểu tượng riêng (`infer_turn_step_icon`), nên emoji trong chữ làm mỗi bước có hai biểu
+    tượng chồng nhau (🚩 cạnh 🏁). Chỉ sửa phần hiển thị, chuỗi chỉ đường gốc giữ nguyên.
+    """
+    return _STEP_EMOJI.sub(lambda m: m.group(1), step_text, count=1)
 
 
 def render_address_autocomplete_suggestions(
@@ -246,7 +266,53 @@ def render_map_ai_fab(
                             st.rerun()
 
 
+# Điện thoại: cột tìm đường xếp trên bản đồ nên sau khi tìm đường phải cuộn ~1.500px mới thấy bản đồ.
+# Sau mỗi lần tính tuyến, màn hình hẹp (< 768px) tự cuộn tới khung bản đồ; máy tính không cuộn.
+SCROLL_TO_MAP_FLAG = "scroll_to_map_pending"
+_SCROLL_TO_MAP_JS = """
+<script>
+(function () {
+  const w = window.parent;
+  if (!w || w.innerWidth >= 768) return;
+  const reduce = w.matchMedia && w.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let tries = 0;
+  const go = () => {
+    const el = w.document.querySelector('.st-key-map_panel');
+    if (el) {
+      // Đầu trang (.fa-header) được ghim ở đỉnh màn hình: chừa đúng chiều cao của nó để không che nút bản đồ.
+      const head = w.document.querySelector('.fa-header');
+      const offset = head ? Math.max(0, Math.round(head.getBoundingClientRect().bottom)) + 8 : 8;
+      el.style.scrollMarginTop = offset + 'px';
+      el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    }
+    else if (tries++ < 30) setTimeout(go, 100);
+  };
+  setTimeout(go, 200);
+})();
+</script>
+"""
+
+
 # ----------------------------------------------------------------------------- cột trái: các khối của form
+def _render_my_location() -> None:
+    """Nút "Dùng vị trí của tôi": điền GPS vào Điểm xuất phát; đã có Điểm đến thì tự tính lại tuyến."""
+    payload = render_my_location_button()
+    if payload is None:
+        return
+    label, error = location_from_payload(payload)
+    if error is not None:
+        st.warning(t(ERROR_MESSAGES[error], current_lang()), icon=":material/location_off:")
+        return
+    st.session_state["origin_input"] = label
+    _sync_route_field("ui_origin_field")
+    st.session_state["ui_directory_notice"] = (
+        t("Đã đặt Điểm xuất phát theo vị trí của bạn", current_lang()) + accuracy_note(payload)
+    )
+    if st.session_state.get("dest_input", "").strip():
+        st.session_state["dir_route_refresh_pending"] = True  # đủ hai điểm: tính lại tuyến
+    st.rerun()
+
+
 def _render_route_inputs() -> None:
     """Khối nhập Điểm xuất phát / Điểm đến kèm nút đổi chiều, xóa nhanh và gợi ý địa chỉ."""
     # Khung có key (CSS .st-key-route_inputs vẽ đường nối dọc). Trước đây khung mở/đóng bằng hai st.markdown
@@ -273,6 +339,8 @@ def _render_route_inputs() -> None:
                 st.session_state["origin_input"] = ""
                 _sync_route_field("ui_origin_field")
                 st.rerun()
+
+        _render_my_location()
 
         render_address_autocomplete_suggestions(
             st.session_state["origin_input"], "origin_input", "ui_origin_field", "orig"
@@ -306,6 +374,35 @@ def _render_route_inputs() -> None:
                 st.rerun()
 
         render_address_autocomplete_suggestions(st.session_state["dest_input"], "dest_input", "ui_dest_field", "dest")
+
+
+def _on_directory_picker_change() -> None:
+    """Tự điền Điểm đến (hoặc Điểm đi) và hẹn tính lại tuyến ngay khi đổi mục trong danh bạ."""
+    picked_entry = str(st.session_state.get("ui_directory_picker") or "").strip()
+    if not picked_entry:
+        return
+    clean_picked = picked_entry.split(" (")[0].split(" — ")[0].strip()
+    if not clean_picked:
+        return
+
+    target_mode = st.session_state.get("ui_directory_target", "dest")
+    if not st.session_state.get("origin_input", "").strip() and not st.session_state.get("dest_input", "").strip():
+        target_mode = "orig"
+
+    if target_mode == "orig":
+        state_key, widget_key, other_key, notice_lbl = "origin_input", "ui_origin_field", "dest_input", "Điểm đi"
+    else:
+        state_key, widget_key, other_key, notice_lbl = "dest_input", "ui_dest_field", "origin_input", "Điểm đến"
+
+    st.session_state["_dir_auto_assigned"] = (
+        state_key, widget_key, st.session_state.get(state_key, ""), clean_picked,
+    )
+    st.session_state[state_key] = clean_picked
+    _sync_route_field(widget_key)
+    st.session_state["ui_directory_just_used"] = True
+    st.session_state["ui_directory_notice"] = f"Đã tự điền {notice_lbl}: {clean_picked}"
+    if st.session_state.get(other_key, "").strip():
+        st.session_state["dir_route_refresh_pending"] = True
 
 
 def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str], Optional[VehicleType]]:
@@ -358,7 +455,8 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
             "Tra cứu danh bạ đường:",
             options=ac_svc.directory_labels(),
             key="ui_directory_picker",
-            help="Gõ để lọc trong toàn bộ danh bạ rồi bấm Đặt Điểm đi / Điểm đến.",
+            on_change=_on_directory_picker_change,
+            help="Chọn xong sẽ tự điền & tính lại tuyến ngay (hoặc bấm nút dưới để đổi sang Điểm đi / Điểm đến).",
         )
         clean_picked = picked_entry.split(" (")[0].split(" — ")[0].strip()
         d_col1, d_col2 = st.columns(2)
@@ -373,6 +471,10 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
         ):
             with col:
                 if st.button(btn_label, width="stretch", key=btn_key):
+                    auto_info = st.session_state.pop("_dir_auto_assigned", None)
+                    if auto_info and auto_info[3] == clean_picked and auto_info[0] != state_key:
+                        st.session_state[auto_info[0]] = auto_info[2]
+                        _sync_route_field(auto_info[1])
                     st.session_state[state_key] = clean_picked
                     _sync_route_field(widget_key)
                     st.session_state["ui_directory_just_used"] = True
@@ -479,26 +581,37 @@ def _render_map_viewport(
     handle_chat_submit_fn: Callable[..., None],
 ) -> None:
     """Khung điều khiển chế độ bản đồ 3D/2D/ORS/DEM3D, lớp hiển thị và nút Hỏi AI nổi."""
+    has_route = bool(trace and getattr(trace, "computation", None))
     with st.container(border=True, key="map_panel"):
         ctrl_left, ctrl_mid, ctrl_right = st.columns([1.35, 1.0, 0.75], vertical_alignment="bottom")
-        with ctrl_left:
-            map_mode_options = ["3D", "2D", "ORS", "DEM3D"]
-            map_mode = st.selectbox(
-                "Chế độ bản đồ",
-                options=map_mode_options,
-                index=map_mode_options.index(st.session_state.get("active_map_mode", "3D")),
-                format_func=lambda m: {
-                    "3D": "Bản đồ 3D đô thị",
-                    "2D": "Bản đồ 2D lộ trình",
-                    "ORS": "Mặt cắt cao độ",
-                    "DEM3D": "Địa hình 3D",
-                }[m],
-                label_visibility="collapsed",
-                key="ui_map_mode_radio",
-            )
-            st.session_state["active_map_mode"] = map_mode
-        with ctrl_mid:
-            show_water, show_buildings, show_routes = render_map_layer_picker(map_mode)
+        if not has_route:
+            # Chưa có tuyến: bản đồ luôn là bản đồ tình hình ngập 2D. Trước đây vẫn hiện ô "Bản đồ 3D đô thị" và
+            # "Lớp hiển thị", người xem tưởng đang xem 3D và bấm đổi chế độ mà không có tác dụng.
+            with ctrl_left:
+                st.markdown(
+                    '<div class="map-empty-title"><b>Bản đồ tình hình ngập</b></div>', unsafe_allow_html=True,
+                )
+            with ctrl_mid:
+                st.caption("Tìm đường để xem 3D, mặt cắt và địa hình dọc tuyến.")
+        else:
+            with ctrl_left:
+                map_mode_options = ["3D", "2D", "ORS", "DEM3D"]
+                map_mode = st.selectbox(
+                    "Chế độ bản đồ",
+                    options=map_mode_options,
+                    index=map_mode_options.index(st.session_state.get("active_map_mode", "3D")),
+                    format_func=lambda m: {
+                        "3D": "Bản đồ 3D đô thị",
+                        "2D": "Bản đồ 2D lộ trình",
+                        "ORS": "Mặt cắt cao độ",
+                        "DEM3D": "Địa hình 3D",
+                    }[m],
+                    label_visibility="collapsed",
+                    key="ui_map_mode_radio",
+                )
+                st.session_state["active_map_mode"] = map_mode
+            with ctrl_mid:
+                show_water, show_buildings, show_routes = render_map_layer_picker(map_mode)
         with ctrl_right:
             if st.button(
                 "Thu gọn" if is_full else "Toàn màn hình",
@@ -572,9 +685,24 @@ def _render_map_viewport(
                     rain_level=rain_for_map, tide_level=tide_for_map, vehicle_type=current_vehicle_enum,
                 )
         else:
-            render_default_support_map(map_height=target_map_h)
+            render_default_support_map(map_height=target_map_h, overview=load_flood_overview(orchestrator))
 
         render_map_ai_fab(orchestrator, handle_chat_submit_fn=handle_chat_submit_fn)
+
+
+def _gmaps_place(text: str) -> str:
+    """Tham số điểm cho Google Maps: tọa độ GPS thì gửi "lat,lon", tên địa điểm thì kèm ", TP. Hồ Chí Minh"."""
+    coords = parse_coordinates(text)
+    if coords is not None:
+        return f"{coords[0]:.5f},{coords[1]:.5f}"
+    return f"{text}, TP. Hồ Chí Minh"
+
+
+def google_maps_dir_url(origin: str, dest: str) -> str:
+    """Liên kết chỉ đường Google Maps (xe hai bánh) cho cặp điểm đang xem."""
+    orig_q = urllib.parse.quote_plus(_gmaps_place(origin))
+    dest_q = urllib.parse.quote_plus(_gmaps_place(dest))
+    return f"https://www.google.com/maps/dir/?api=1&origin={orig_q}&destination={dest_q}&travelmode=two-wheeler"
 
 
 def _render_turn_by_turn_timeline(trace: Any) -> None:
@@ -582,18 +710,15 @@ def _render_turn_by_turn_timeline(trace: Any) -> None:
     if not (trace and trace.computation):
         return
     c = trace.computation
-    orig_q = urllib.parse.quote_plus(f"{st.session_state['origin_input']}, TP. Hồ Chí Minh")
-    dest_q = urllib.parse.quote_plus(f"{st.session_state['dest_input']}, TP. Hồ Chí Minh")
-    gmaps_url = f"https://www.google.com/maps/dir/?api=1&origin={orig_q}&destination={dest_q}&travelmode=two-wheeler"
+    gmaps_url = google_maps_dir_url(st.session_state["origin_input"], st.session_state["dest_input"])
 
     with st.container(border=True):
         head_l, head_r1, head_r2 = st.columns([1.8, 0.85, 0.75], vertical_alignment="center")
         with head_l:
             st.markdown(
-                f"""
+                """
                 <div class="saas-section-title" style="margin:0;">
                     <span>Chỉ đường từng chặng</span>
-                    <span class="chat-badge-pill">{sum(trace.final_response.execution_time_ms.values()):.1f} ms</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -601,14 +726,12 @@ def _render_turn_by_turn_timeline(trace: Any) -> None:
         with head_r1:
             st.link_button("Mở trong Google Maps", url=gmaps_url, icon=":material/open_in_new:", width="stretch")
         with head_r2:
-            if st.button("Sao chép link", key="btn_copy_gmaps_link", icon=":material/link:", width="stretch"):
-                st.toast(f"Đã tạo link lộ trình: {gmaps_url}", icon="🔗")
-                st.code(gmaps_url, language=None)
+            copy_button(gmaps_url, "Sao chép link", key="btn_copy_gmaps_link")
 
         steps = c.flood_aware_path.turn_by_turn_steps or [trace.final_response.natural_language_answer]
         timeline_items = [
             f'<div class="turn-step-item"><span class="turn-step-icon">{infer_turn_step_icon(s, i, len(steps))}</span>'
-            f"<div>{html.escape(s)}</div></div>"
+            f"<div>{html.escape(strip_step_emoji(s))}</div></div>"
             for i, s in enumerate(steps)
         ]
         st.markdown(f'<div class="turn-timeline">{"".join(timeline_items)}</div>', unsafe_allow_html=True)
@@ -713,10 +836,21 @@ def render_page_map(
                 disabled=is_invalid_input,
                 key="btn_main_route_cta",
             )
+            quick_demo = False
             if is_invalid_input:
                 st.caption("Nhập đủ Điểm xuất phát và Điểm đến để bật nút tìm đường.")
+                if trace is None:
+                    # Người mới vào (chưa tìm tuyến nào): một nút thử ngay, khỏi phải tìm mục "Tuyến mẫu".
+                    quick_demo = st.button(
+                        "Thử nhanh: Lotte Mart Q7 → ĐH Tôn Đức Thắng",
+                        icon=":material/bolt:", type="tertiary", key="btn_quick_demo",
+                    )
+                    if quick_demo:
+                        st.session_state["origin_input"] = "Lotte Mart Quận 7"
+                        st.session_state["dest_input"] = "ĐH Tôn Đức Thắng"
 
             preset_triggered, preset_tide_level, preset_dep_time, override_vehicle = _render_presets_and_directory()
+            preset_triggered = preset_triggered or quick_demo
             if override_vehicle is not None:
                 current_vehicle_enum = override_vehicle
 
@@ -750,6 +884,7 @@ def render_page_map(
                     tide_level=preset_tide_level,
                     departure_time=preset_dep_time,
                 )
+                st.session_state[SCROLL_TO_MAP_FLAG] = True
                 st.rerun()
 
             # Lên kế hoạch theo dự báo mưa/triều (khối thu gọn; kết quả hiện cạnh hoặc phía trên bản đồ)
@@ -758,6 +893,7 @@ def render_page_map(
             )
 
             _render_route_comparison_and_rain_caption(orchestrator, trace, current_vehicle_enum, max_detour_val)
+            render_rain_sensitivity(orchestrator, trace, current_vehicle_enum)
 
     plan_args = (orchestrator, current_vehicle_enum, st.session_state["origin_input"], st.session_state["dest_input"])
     if plan_slot is not None:
@@ -769,3 +905,5 @@ def render_page_map(
             render_trip_plan_results(*plan_args)
         _render_map_viewport(orchestrator, trace, current_vehicle_enum, is_full, handle_chat_submit_fn)
         _render_turn_by_turn_timeline(trace)
+    if st.session_state.pop(SCROLL_TO_MAP_FLAG, False):
+        embed_hidden_script(_SCROLL_TO_MAP_JS, key="fa_hidden_js_scroll_map")

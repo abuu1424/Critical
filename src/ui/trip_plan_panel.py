@@ -14,10 +14,12 @@ import streamlit as st
 
 from src.planning.trip_planner import (
     MAX_HORIZON_H,
+    PEAK_COMPARE_TIMES,
     TIDE_BULLETIN,
     TIDE_OFF,
     PlanResult,
     SlotPlan,
+    compare_departure_times,
     plan_trip,
 )
 from src.schemas.pipeline_schemas import RainLevel, VehicleType
@@ -109,17 +111,35 @@ def render_trip_plan_form(orchestrator: Any, vehicle: VehicleType, origin: str, 
         order_ok = options.index(end_val) >= options.index(start_val)
         if not order_ok:
             st.caption(tr("Giờ kết thúc phải sau hoặc bằng giờ bắt đầu."))
-        can_run = bool(origin.strip() and dest.strip()) and order_ok
-        if st.button(
-            tr("Lên kế hoạch"), icon=":material/event_available:", type="primary", width="stretch",
-            disabled=not can_run, key="btn_plan_run",
-        ):
-            with st.spinner(tr("Đang lấy dự báo và tính từng giờ...")):
-                result = plan_trip(
-                    orchestrator, origin, dest, vehicle,
-                    datetime.strptime(start_val, "%Y-%m-%d %H:%M"), datetime.strptime(end_val, "%Y-%m-%d %H:%M"),
-                    include_tide=include_tide, now=now,
-                )
+        has_endpoints = bool(origin.strip() and dest.strip())
+        can_run = has_endpoints and order_ok
+        btn_col1, btn_col2 = st.columns(2, gap="small")
+        with btn_col1:
+            run_range = st.button(
+                tr("Lên kế hoạch"), icon=":material/event_available:", type="primary", width="stretch",
+                disabled=not can_run, key="btn_plan_run",
+            )
+        with btn_col2:
+            run_sweep = st.button(
+                tr("Quét nhanh 07:00 vs 17:30"), icon=":material/bolt:", width="stretch",
+                disabled=not has_endpoints, key="btn_plan_quick_sweep",
+                help=tr("So sánh nhanh hai khung giờ cao điểm sáng (07:00) và chiều triều cường (17:30)."),
+            )
+
+        if run_range or run_sweep:
+            spinner_txt = tr("Đang quét nhanh các khung giờ...") if run_sweep else tr("Đang lấy dự báo và tính từng giờ...")
+            with st.spinner(spinner_txt):
+                if run_sweep:
+                    result = compare_departure_times(
+                        orchestrator, origin, dest, vehicle, PEAK_COMPARE_TIMES,
+                        include_tide=include_tide, now=now,
+                    )
+                else:
+                    result = plan_trip(
+                        orchestrator, origin, dest, vehicle,
+                        datetime.strptime(start_val, "%Y-%m-%d %H:%M"), datetime.strptime(end_val, "%Y-%m-%d %H:%M"),
+                        include_tide=include_tide, now=now,
+                    )
             st.session_state[_PLAN_KEY] = {
                 "result": result, "origin": origin.strip(), "dest": dest.strip(),
                 "vehicle": vehicle, "tide": include_tide, "token": int(now_vn().timestamp()),
@@ -267,10 +287,11 @@ def applied_route_summary(slot: SlotPlan, computation: Any) -> Optional[str]:
     safe_m = float(getattr(safe, "total_length_m", 0.0) or 0.0)
     short_m = float(getattr(short, "total_length_m", 0.0) or 0.0)
     detour_m = max(0.0, safe_m - short_m)
-    parts = [f"{tr('Tuyến đang xem')} {slot.start:%H:%M}", f"{_num(safe_m / 1000.0, 2)} km"]
-    parts.append(f"{tr('đi vòng')} +{detour_m:.0f} m" if detour_m >= 1 else tr("trùng tuyến ngắn nhất"))
+    nb = " "  # khoảng trắng không ngắt dòng: số và đơn vị không bị tách sang hai dòng ("~0" / "cm")
+    parts = [f"{tr('Tuyến đang xem')} {slot.start:%H:%M}", f"{_num(safe_m / 1000.0, 2)}{nb}km"]
+    parts.append(f"{tr('đi vòng')} +{detour_m:.0f}{nb}m" if detour_m >= 1 else tr("trùng tuyến ngắn nhất"))
     if slot.safe_depth_cm is not None:
-        parts.append(f"{tr('nước sâu nhất')} ~{slot.safe_depth_cm:.0f} cm")
+        parts.append(f"{tr('nước sâu nhất')} ~{slot.safe_depth_cm:.0f}{nb}cm")
     return " · ".join(parts)
 
 

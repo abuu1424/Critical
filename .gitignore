@@ -58,3 +58,6 @@ data/runtime/
 
 # Bộ nhớ đệm bản dịch giao diện (src/ui/i18n.py), tự tạo khi chạy
 data/cache/
+
+# Bản sao cục bộ của repo (có venv riêng), không đưa lên git
+critical/

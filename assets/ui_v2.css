@@ -1189,3 +1189,55 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     border-radius: 6px;
     margin: 4px 0 2px;
 }
+
+/* Bảng các mốc giờ của kế hoạch: thanh công cụ nổi của bảng (xem / tải / tìm / phóng to) đè lên dòng cuối
+   của thẻ "Nên xuất phát lúc…" ngay phía trên. Bảng tối đa 48 dòng, cuộn bên trong, nên ẩn thanh này. */
+.st-key-trip_plan_results [data-testid="stElementToolbar"] {
+    display: none !important;
+}
+
+/* ---------------------------------------------------------------- điện thoại hẹp (≤ 520px): tab xếp lưới 2×2
+   Bốn cột chỉ còn ~88px mỗi tab nên tên tab bị ngắt hai dòng ("Bản đồ & Tìm / đường"). Lưới 2×2 cho mỗi tab
+   ~170px: biểu tượng nằm cạnh chữ, tên đủ trên một dòng. */
+@media (max-width: 520px) {
+    .st-key-ui_top_page_nav div[role="radiogroup"] {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 4px !important;
+    }
+    .st-key-ui_top_page_nav label[data-testid="stRadioOption"] {
+        min-height: 40px !important;
+        padding: 4px 8px !important;
+    }
+    .st-key-ui_top_page_nav label[data-testid="stRadioOption"] p {
+        flex-direction: row !important;
+        gap: 6px !important;
+        font-size: 13px !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        overflow-wrap: normal !important;
+    }
+}
+
+/* Tiêu đề khung bản đồ khi chưa có tuyến (thay ô chọn chế độ 3D/2D vốn không có tác dụng lúc này) */
+.map-empty-title { display: flex; align-items: center; min-height: 2.5rem; font-size: 1rem; color: var(--heading, #1B2430); }
+
+/* ---------------------------------------------------------------- điện thoại: đầu trang một dòng
+   Trước đây 3 nhãn (khu vực, số đoạn ngập, thời tiết) xuống thành 3 dòng, đầu trang cao ~150px (gần 1/5 màn hình)
+   và luôn ghim ở đỉnh. Trên điện thoại chỉ giữ logo + nhãn thời tiết trên một dòng; hai nhãn thống kê vẫn hiện
+   trên máy tính. */
+@media (max-width: 767px) {
+    .stApp .fa-header {
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+        padding: 6px 10px !important;
+    }
+    .stApp .fa-header-right {
+        width: auto !important;
+        margin-left: auto !important;
+        flex-wrap: nowrap !important;
+        justify-content: flex-end !important;
+    }
+    .stApp .fa-header .fa-chip-stat { display: none !important; }
+    .stApp .fa-header-chip { white-space: nowrap !important; }
+}

@@ -170,7 +170,7 @@ def test_render_chat_history_renders_multimodal_flood_cards_and_images(monkeypat
     assert "Hồ sơ điểm ngập lịch sử" in markup
     assert "Huỳnh Tấn Phát" in markup
     assert "<img src=\"data:image/svg+xml;base64," in markup
-    assert "Agent gợi ý hỏi thêm" in markup
+    assert "Gợi ý hỏi thêm" in markup and "Agent" not in markup
 
 
 @pytest.mark.parametrize(

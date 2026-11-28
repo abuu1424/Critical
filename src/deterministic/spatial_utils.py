@@ -22,6 +22,8 @@ from shapely import wkt
 from shapely.geometry import LineString, MultiLineString, Point
 from shapely.ops import nearest_points
 
+from src.deterministic.coordinate_input import parse_coordinates
+
 
 _WS_RE = re.compile(r"\s+")
 _DASH_RE = re.compile(r"\s*[—–]\s*")
@@ -575,6 +577,11 @@ KNOWN_HOUSE_NUMBER_ADDRESSES: Dict[Tuple[str, str], Tuple[Tuple[float, float], s
     ("1058", "nguyen van linh"): ((10.730250, 106.703250), "SC VivoCity (1058 Nguyễn Văn Linh)"),
     ("799", "nguyen van linh"): ((10.731800, 106.723800), "SECC (799 Nguyễn Văn Linh)"),
     ("107", "nguyen van linh"): ((10.748500, 106.718500), "Eco Green Sài Gòn (107 Nguyễn Văn Linh)"),
+    ("111", "nguyen van linh"): ((10.745775, 106.721618), "Mốc 111 Đại lộ Nguyễn Văn Linh (Quận 7)"),
+    ("501", "nguyen van linh"): ((10.732200, 106.718900), "Mốc 501 Đại lộ Nguyễn Văn Linh (Quận 7)"),
+    ("801", "nguyen van linh"): ((10.731550, 106.722950), "Mốc 801 Đại lộ Nguyễn Văn Linh (Quận 7)"),
+    ("901", "nguyen van linh"): ((10.730800, 106.712500), "Mốc 901 Đại lộ Nguyễn Văn Linh (Quận 7)"),
+    ("1200", "nguyen van linh"): ((10.729400, 106.688500), "Mốc 1200 Đại lộ Nguyễn Văn Linh (Quận 7)"),
     ("101", "ton dat tien"): ((10.729720, 106.720830), "Crescent Mall (101 Tôn Dật Tiên)"),
     ("80", "nguyen duc canh"): ((10.728200, 106.717800), "Trường Đinh Thiện Lý (80 Nguyễn Đức Cảnh)"),
     ("6", "nguyen luong bang"): ((10.729900, 106.722500), "Bệnh viện FV (6 Nguyễn Lương Bằng)"),
@@ -608,6 +615,7 @@ class SpatialService:
     _SQLITE_ALLEY_ANCHORS_CACHE: Dict[str, Dict[str, List[Tuple[int, float, float]]]] = {}
     _SQLITE_PLACES_CACHE: Dict[str, Tuple[Dict[str, Tuple[Tuple[float, float], str]], Dict[Tuple[str, str], Tuple[Tuple[float, float], str]]]] = {}
     _SQLITE_BACKBONE_CACHE: Dict[Tuple[str, str, str], Optional[Tuple[LineString, List[Tuple[int, float]], float]]] = {}
+    _SQLITE_PARITY_ANCHORS_CACHE: Dict[Tuple[str, str, str], Tuple[List[Tuple[int, float]], List[Tuple[int, float]]]] = {}
     _SQLITE_ROAD_GEOM_CACHE: Dict[Tuple[str, str, str], MultiLineString] = {}
     _SQLITE_HOUSE_CACHE: Dict[str, Dict[str, List[Tuple[int, str, Tuple[float, float]]]]] = {}
     _SQLITE_ROAD_POLYLINE_CACHE: Dict[str, Dict[str, List[Tuple[float, float]]]] = {}
@@ -1088,6 +1096,14 @@ class SpatialService:
                     if backbone.distance(pt) * 111000.0 <= 800.0:
                         raw_anchors_spatial.append((int(m_int.group(1)), float(backbone.project(pt, normalized=True))))
 
+        for (k_hn, k_st), (k_coords, _) in KNOWN_HOUSE_NUMBER_ADDRESSES.items():
+            if k_st == street_norm:
+                m_int = re.match(r"^(\d+)", k_hn)
+                if m_int:
+                    pt = Point(k_coords[1], k_coords[0])
+                    if backbone.distance(pt) * 111000.0 <= 800.0:
+                        raw_anchors_spatial.append((int(m_int.group(1)), float(backbone.project(pt, normalized=True))))
+
         # Định hướng đầu/cuối trục theo biểu quyết đa số cặp neo (đảo ngược trục nếu đánh số giảm dần)
         if len(raw_anchors_spatial) >= 2:
             inc_votes, dec_votes = 0, 0
@@ -1106,6 +1122,9 @@ class SpatialService:
                 raw_anchors_spatial = [(num, 1.0 - pos) for num, pos in raw_anchors_spatial]
 
         monotone_anchors = cls._select_monotone_anchors(raw_anchors_spatial)
+        odd_anchors = cls._select_monotone_anchors([a for a in raw_anchors_spatial if a[0] % 2 == 1])
+        even_anchors = cls._select_monotone_anchors([a for a in raw_anchors_spatial if a[0] % 2 == 0])
+        cls._SQLITE_PARITY_ANCHORS_CACHE[cache_key] = (odd_anchors, even_anchors)
 
         bb_coords = list(backbone.coords)
         total_len_m = sum(
@@ -1134,6 +1153,11 @@ class SpatialService:
 
         backbone, anchors, total_len_m = info
         q_num = max(1, int(house_num_int))
+        parity_pair = cls._SQLITE_PARITY_ANCHORS_CACHE.get((db_path, street_norm, district_hint or ""))
+        if parity_pair is not None and len(anchors) < 2:
+            parity_list = parity_pair[0] if (q_num % 2 == 1) else parity_pair[1]
+            if len(parity_list) >= 2:
+                anchors = parity_list
 
         if len(anchors) >= 2:
             if q_num <= anchors[0][0]:
@@ -1175,30 +1199,42 @@ class SpatialService:
     def geocode_with_metadata(cls, location_name: Optional[str]) -> Optional[GeocodeResult]:
         """
         Định vị địa danh kèm thông tin độ tin cậy (`confidence`) và nguồn (`offline` / `google_maps` / `nominatim`).
+        Ưu tiên kết quả offline chính xác (`exact_poi`, `exact_housenumber`); nếu chỉ nội suy/tâm đường thì
+        thử nâng cấp qua dịch vụ trực tuyến (trong bán kính hợp lệ) trước khi dùng kết quả xấp xỉ.
         """
         if not location_name or not location_name.strip():
             return None
 
+        # Tọa độ GPS viết sẵn (nút "Vị trí của tôi" hoặc người dùng dán vào) thì dùng thẳng, không tra tên.
+        gps_coords = parse_coordinates(location_name)
+        if gps_coords is not None:
+            return GeocodeResult(coords=gps_coords, confidence="exact_poi", matched_name=location_name, source="gps")
+
         offline_res = cls.geocode_offline_with_metadata(location_name)
-        if offline_res is not None:
+        if offline_res is not None and offline_res.confidence in ("exact_poi", "exact_housenumber"):
             return offline_res
+
+        def _accept_online(coords: Tuple[float, float]) -> bool:
+            if offline_res is None:
+                return True
+            return cls.haversine_distance_m(offline_res.coords, coords) <= 2500.0
 
         gmaps_key = os.environ.get("GOOGLE_MAPS_API_KEY")
         if gmaps_key:
             try:
                 from src.database.google_maps_service import GoogleMapsService
                 g_coords = GoogleMapsService.geocode(location_name, api_key=gmaps_key, use_fallback=False)
-                if g_coords is not None:
+                if g_coords is not None and _accept_online(g_coords):
                     return GeocodeResult(coords=g_coords, confidence="exact_poi", matched_name=location_name, source="google_maps")
             except Exception:
                 pass
 
         if not gmaps_key and os.environ.get("PYTHON_DOTENV_DISABLED") != "1":
             nom_coords = cls._geocode_nominatim_bounded(location_name)
-            if nom_coords is not None:
+            if nom_coords is not None and _accept_online(nom_coords):
                 return GeocodeResult(coords=nom_coords, confidence="exact_poi", matched_name=location_name, source="nominatim")
 
-        return None
+        return offline_res
 
     @classmethod
     def geocode(cls, location_name: Optional[str]) -> Optional[Tuple[float, float]]:
