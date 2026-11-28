@@ -19,6 +19,7 @@ from src.ui.browser_route_memory import browser_route_memory, parse_saved_route,
 from src.ui.liquid_glass_theme import render_chat_history
 from src.ui.my_location import ERROR_MESSAGES as LOCATION_ERRORS, coords_from_payload, render_my_location_button
 from src.ui.report_location import ReportPlace, place_caption, resolve_report_place
+from src.ui.safe_render import record_ui_error
 from src.ui.session_actions import (
     handle_user_chat_submit,
     render_address_autocomplete_suggestions,
@@ -415,7 +416,12 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
     )
     _render_report_gps_button(orchestrator)
 
-    recent_logs = orchestrator.db_manager.get_recent_user_feedback(limit=20)
+    try:
+        recent_logs = orchestrator.db_manager.get_recent_user_feedback(limit=20)
+    except Exception as exc:  # CSDL bị khóa/thiếu: vẫn cho gửi báo ngập, dòng thời gian để trống
+        record_ui_error("Lịch sử báo ngập", exc)
+        st.caption("Chưa đọc được lịch sử báo ngập. Bạn vẫn có thể gửi báo ngập mới.")
+        recent_logs = []
 
     report_levels = {
         "dry": "Khô ráo · 0 cm",

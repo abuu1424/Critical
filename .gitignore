@@ -61,3 +61,7 @@ data/cache/
 
 # Bản sao cục bộ của repo (có venv riêng), không đưa lên git
 critical/
+
+# File tạm của SQLite (chế độ WAL) sinh ra khi chạy app — không commit
+*.db-wal
+*.db-shm
