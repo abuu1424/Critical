@@ -46,6 +46,7 @@ from src.ui.liquid_glass_theme import (
 )
 from src.ui import map_page
 from src.ui.maps import render_3d_map  # noqa: F401  (xuất lại cho `from app import ...`)
+from src.ui.safe_render import record_ui_error, render_safely
 from src.ui.session_actions import (
     PAGE_KEYS, PAGE_LABELS, handle_user_chat_submit, init_session_state, start_quick_chat,
 )
@@ -60,7 +61,7 @@ __all__ = [
 ]
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner="Đang nạp bản đồ và dữ liệu ngập (chỉ lâu ở lần mở đầu tiên)...")
 def get_orchestrator(cache_version: str = "2026-11-10-floodaware-stage3-v5") -> FloodPipelineOrchestrator:
     """Khởi tạo và lưu cache bộ điều phối Pipeline 7 bước."""
     del cache_version
@@ -156,7 +157,16 @@ def main() -> None:
     install_ui_translation(st)  # dịch mọi nhãn theo ngôn ngữ đang chọn (Tiếng Việt: không đổi gì)
     init_theme_state()
     inject_liquid_glass_css()
-    orchestrator = get_orchestrator()
+    try:
+        orchestrator = get_orchestrator()
+    except Exception as exc:  # thiếu/hỏng file dữ liệu: báo rõ thay vì traceback, không thể chạy tiếp
+        record_ui_error("Khởi tạo dữ liệu", exc)
+        st.error(
+            "Không nạp được dữ liệu bản đồ (đồ thị đường hoặc CSDL trong data/processed). "
+            "Kiểm tra lại thư mục dữ liệu rồi tải lại trang.",
+            icon=":material/database:",
+        )
+        st.stop()
     _init_session_state()
 
     rain_options = {
@@ -215,8 +225,11 @@ def main() -> None:
     st.session_state["active_page"] = selected_page
 
     st.markdown('<div class="tab-view-enter">', unsafe_allow_html=True)
+    # Mỗi tab được bọc riêng: lỗi bất ngờ chỉ hiện một thông báo thân thiện, không ra traceback đỏ khi demo.
     if selected_page == "PAGE_MAP":
-        map_page.render_page_map(
+        render_safely(
+            "Bản đồ",
+            map_page.render_page_map,
             orchestrator,
             rain_options,
             vehicle_options,
@@ -225,19 +238,23 @@ def main() -> None:
             handle_chat_submit_fn=_handle_user_chat_submit,
         )
     elif selected_page == "PAGE_AI_REPORT":
-        _render_page_ai_and_crowdsourcing(
+        render_safely(
+            "Trợ lý & Báo ngập",
+            _render_page_ai_and_crowdsourcing,
             orchestrator=orchestrator,
             start_quick_chat_fn=_start_quick_chat,
             handle_chat_submit_fn=_handle_user_chat_submit,
         )
     elif selected_page == "PAGE_HYDROLOGY":
-        _render_page_hydrology_and_terrain(
+        render_safely(
+            "Thủy văn",
+            _render_page_hydrology_and_terrain,
             current_rain_enum=current_rain_enum,
             current_vehicle_enum=current_vehicle_enum,
             orchestrator=orchestrator,
         )
     elif selected_page == "PAGE_WEATHER":
-        render_weather_page()
+        render_safely("Thời tiết", render_weather_page)
     st.markdown("</div>", unsafe_allow_html=True)
     # Lời nhắc rủi ro cố định ở mọi tab (Agent.md: không bao giờ khẳng định "đảm bảo 100% không ngập")
     st.markdown(

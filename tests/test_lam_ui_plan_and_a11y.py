@@ -169,7 +169,8 @@ def test_app_uses_the_single_map_page():
 
     root = Path(__file__).resolve().parents[1]
     app_src = (root / "app.py").read_text(encoding="utf-8")
-    assert "map_page.render_page_map(" in app_src
+    # gọi qua lớp bảo vệ render_safely("Bản đồ", map_page.render_page_map, ...)
+    assert "map_page.render_page_map," in app_src
     assert "def _render_page_map" not in app_src and 'key="route_inputs"' not in app_src
 
 

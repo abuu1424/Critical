@@ -151,8 +151,11 @@ def test_phone_tabs_use_two_by_two_grid_on_one_line():
 
 def test_route_search_scrolls_to_map_once_on_phones_only(monkeypatch):
     src = inspect.getsource(map_page.render_page_map)
-    # cờ được đặt ngay trước st.rerun() của lượt tìm đường, và được pop (chỉ cuộn một lần)
-    assert "st.session_state[SCROLL_TO_MAP_FLAG] = True\n                st.rerun()" in src
+    # cờ chỉ được đặt khi tìm đường xong (ngay sau _run_route_search, trước nhánh lỗi), rồi st.rerun();
+    # sau đó được pop (chỉ cuộn một lần)
+    flag = src.index("st.session_state[SCROLL_TO_MAP_FLAG] = True")
+    assert src.rindex("_run_route_search(", 0, flag) < flag < src.index("except Exception", flag)
+    assert src.index("st.rerun()", flag) < src.index("if st.session_state.get(ROUTE_ERROR_KEY)", flag)
     assert "st.session_state.pop(SCROLL_TO_MAP_FLAG, False)" in src
     js = map_page._SCROLL_TO_MAP_JS
     assert "w.innerWidth >= 768) return" in js            # máy tính không cuộn
