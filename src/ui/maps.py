@@ -412,14 +412,38 @@ def render_2d_route_map(
     render_flood_depth_scale_bar()
 
 
-def render_default_support_map(map_height: int = 580) -> None:
-    """Hiển thị Bản đồ Khu vực Hỗ trợ mặc định (Quận 7, Quận 8, Nhà Bè) kèm nút Toàn màn hình."""
-    m_default = folium.Map(
-        location=[10.7365, 106.7025],
-        zoom_start=13,
-        tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
-        attr="Google Maps",
-    )
+def _overview_popup(point: Any) -> str:
+    body = "".join(f"<div>{html.escape(line)}</div>" for line in point.lines)
+    return f'<div style="font-size:13px; min-width:200px;"><b>{html.escape(point.title)}</b>{body}</div>'
+
+
+def add_flood_overview_layers(m: folium.Map, overview: Any) -> None:
+    """Hai lớp bật/tắt được: nơi hay ngập (vòng tròn theo bán kính ảnh hưởng) và báo ngập 24 giờ qua (chấm)."""
+    history_layer = folium.FeatureGroup(name="Nơi hay ngập (2022–2026)", show=True)
+    for p in overview.history:
+        folium.Circle(
+            location=(p.lat, p.lon), radius=p.radius_m, color=p.color, weight=1.5, opacity=0.8,
+            fill=True, fill_color=p.color, fill_opacity=0.18,
+            tooltip=html.escape(p.title), popup=folium.Popup(_overview_popup(p), max_width=320),
+        ).add_to(history_layer)
+    history_layer.add_to(m)
+    report_layer = folium.FeatureGroup(name="Báo ngập 24 giờ qua", show=True)
+    for p in overview.reports:
+        folium.CircleMarker(
+            location=(p.lat, p.lon), radius=8, color="#FFFFFF", weight=2,
+            fill=True, fill_color=p.color, fill_opacity=0.95,
+            tooltip=html.escape(f"{p.title} · {p.lines[0]}"), popup=folium.Popup(_overview_popup(p), max_width=320),
+        ).add_to(report_layer)
+    report_layer.add_to(m)
+
+
+def render_default_support_map(map_height: int = 580, overview: Any = None) -> None:
+    """Bản đồ khi chưa tìm đường (Quận 7, Quận 8, Nhà Bè): điểm mốc, nơi hay ngập và báo ngập 24 giờ qua."""
+    m_default = folium.Map(location=[10.7365, 106.7025], zoom_start=13, tiles=None)
+    # control=False: lớp nền không hiện trong bảng bật/tắt lớp (trước đó hiện nguyên địa chỉ ảnh nền "https://mt1…")
+    folium.TileLayer(
+        tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}", attr="Google Maps", name="Bản đồ", control=False,
+    ).add_to(m_default)
     Fullscreen(
         position="topright",
         title="Mở toàn màn hình",
@@ -434,15 +458,23 @@ def render_default_support_map(map_height: int = 580) -> None:
         ("Cầu Kênh Tẻ", (10.7485, 106.7018), "red"),
         ("Cầu Phú Mỹ", (10.7412, 106.7425), "blue"),
     ]
+    landmark_layer = folium.FeatureGroup(name="Địa điểm mẫu", show=True)
     for name, coords, color in landmarks:
         folium.Marker(
             coords,
-            tooltip=f"📍 {name}",
+            tooltip=name,
             popup=f"<b>{name}</b>",
             icon=folium.Icon(color=color, icon="info-sign"),
-        ).add_to(m_default)
-    _render_folium_component(m_default, height=map_height)
+        ).add_to(landmark_layer)
+    landmark_layer.add_to(m_default)
+    if overview is not None:
+        add_flood_overview_layers(m_default, overview)
+        folium.LayerControl(position="topleft", collapsed=True).add_to(m_default)
+    map_key = "folium_map" if overview is None else f"folium_overview_{len(overview.history)}_{len(overview.reports)}"
+    _render_folium_component(m_default, height=map_height, map_key=map_key)
     render_flood_depth_scale_bar()
+    if overview is not None:
+        st.caption(overview.caption())
 
 
 def render_3d_map(

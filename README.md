@@ -1,7 +1,7 @@
 # 🌊 Flood-Aware Route Assistant (Hệ Thống Hỗ Trợ Tìm Đường Tránh Ngập)
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
-[![Pytest](https://img.shields.io/badge/Pytest-1223%2F1223%20Passed%20(100%25)-success.svg)](tests/)
+[![Pytest](https://img.shields.io/badge/Pytest-1247%2F1247%20Passed%20(100%25)-success.svg)](tests/)
 [![Pydantic](https://img.shields.io/badge/Schema-Pydantic%20v2-green.svg)](src/schemas/pipeline_schemas.py)
 [![Course](<https://img.shields.io/badge/Course-CSC10014%20Tư%20Duy%20Tính%20Toán-orange.svg>)](https://www.fit.hcmus.edu.vn/)
 [![University](<https://img.shields.io/badge/HCMUS-FIT%20ĐHQG--HCM-blueviolet.svg>)](https://www.hcmus.edu.vn/)
@@ -238,7 +238,7 @@ Critical/
 │   ├── orchestrator/            # Bộ điều phối Pipeline 7 bước & lưu vết PipelineExecutionTrace
 │   ├── schemas/                 # Pydantic v2 Contract Schemas
 │   └── ui/                      # Giao diện Modern SaaS: Glass theme, bản đồ 3D, Plotly & Autocomplete
-├── tests/                       # 48 file kiểm thử tự động pytest (1223/1223 Passed 100%)
+├── tests/                       # 50 file kiểm thử tự động pytest (1247/1247 Passed 100%)
 │   ├── test_router.py           # 12 tests kiểm thử Router 5 nhánh
 │   ├── test_schemas.py          # 15 tests kiểm thử Pydantic contract schemas
 │   ├── test_llm_provider.py     # 18 tests kiểm thử multi-model cascading
@@ -327,14 +327,14 @@ pytest -v
 **Kết quả kiểm thử hiện tại:**
 
 ```text
-======================= 1223 passed in 104.20s (0:01:44) =======================
+======================= 1247 passed in 103.43s (0:01:43) =======================
 - tests/test_geocoding_accuracy_150.py:    154 passed (Độ chính xác định vị địa chỉ)
 - tests/test_security_prompt_injection.py: 121 passed (Bảo mật Guardrails 3 tầng)
 - tests/test_ai_assistant_100_cases.py:    121 passed (Trợ lý AI 100 tình huống)
 - tests/test_conversation_context.py:       82 passed (Ngữ cảnh hội thoại)
 - tests/test_report_branch.py:              53 passed (Nhánh báo ngập REPORT)
 - tests/test_database.py:                   31 passed (CSDL SQLite & Triều Phú An)
-- ... Toàn bộ 1223/1223 test cases trong 48 file đạt chuẩn 100% (đo ngày 27/11/2026)
+- ... Toàn bộ 1247/1247 test cases trong 50 file đạt chuẩn 100% (đo ngày 27/11/2026)
 ```
 
 ---
