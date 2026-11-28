@@ -47,6 +47,8 @@ def flood_data_summary(db_path: str = DEFAULT_DB_PATH) -> dict:
     summary = {
         "segments": None,
         "segments_with_history": None,
+        "risk_segments": None,
+        "flood_points": None,
         "roads_with_history": None,
         "reports": None,
         "tide_start": None,
@@ -58,9 +60,21 @@ def flood_data_summary(db_path: str = DEFAULT_DB_PATH) -> dict:
         with sqlite3.connect(db_path) as conn:
             cur = conn.cursor()
             row = cur.execute(
-                "SELECT COUNT(*), SUM(CASE WHEN historical_flood_score > 0 THEN 1 ELSE 0 END) FROM routing_edges"
+                """
+                SELECT COUNT(*),
+                       SUM(CASE WHEN historical_flood_score > 0 THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN risk_score > 0 OR historical_flood_score > 0 THEN 1 ELSE 0 END)
+                FROM routing_edges
+                """
             ).fetchone()
-            summary["segments"], summary["segments_with_history"] = int(row[0] or 0), int(row[1] or 0)
+            summary["segments"] = int(row[0] or 0)
+            summary["segments_with_history"] = int(row[1] or 0)
+            summary["risk_segments"] = int(row[2] or 0)
+            has_obs = cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='flood_observations'"
+            ).fetchone()
+            if has_obs:
+                summary["flood_points"] = int(cur.execute("SELECT COUNT(*) FROM flood_observations").fetchone()[0] or 0)
             summary["roads_with_history"] = int(
                 cur.execute(
                     """
@@ -188,10 +202,17 @@ def build_explainer_html(
     t0, t1 = _parse_time(summary.get("tide_start")), _parse_time(summary.get("tide_end"))
     if t0 and t1:
         tide_range = f" · Bảng triều: {t0:%d/%m} → {t1:%d/%m/%Y}"
+    pts_txt = (
+        f"<b>{_fmt_int(summary.get('flood_points'))}</b> điểm ngập lịch sử (Sở XD / HSDC / Báo chí) · "
+        if summary.get("flood_points") is not None
+        else ""
+    )
+    risk_seg_val = summary.get("risk_segments") or summary.get("segments_with_history")
     counts_html = (
-        f"Dữ liệu hiện có: <b>{_fmt_int(summary.get('segments'))}</b> đoạn đường, trong đó "
-        f"<b>{_fmt_int(summary.get('segments_with_history'))}</b> đoạn "
-        f"(thuộc <b>{_fmt_int(summary.get('roads_with_history'))}</b> tên đường) có ghi nhận ngập trước đây · "
+        f"Dữ liệu hiện có: {pts_txt}"
+        f"<b>{_fmt_int(summary.get('segments'))}</b> đoạn đường, trong đó "
+        f"<b>{_fmt_int(risk_seg_val)}</b> phân đoạn rủi ro "
+        f"(thuộc <b>{_fmt_int(summary.get('roads_with_history'))}</b> tên đường) có ghi nhận ngập / trũng · "
         f"<b>{_fmt_int(summary.get('reports'))}</b> báo ngập của người dùng{tide_range}."
     )
 
