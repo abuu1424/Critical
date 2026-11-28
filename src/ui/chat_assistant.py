@@ -291,7 +291,7 @@ def process_user_chat_turn(
         if understanding.queried_weather_place:
             reply, badge = render_place_weather(
                 understanding.queried_weather_place, offline=offline, rain_service=rain_service,
-                user_query="Thời tiết" if understanding.queried_flood_road else raw_query,
+                user_query=understanding.weather_status_query or raw_query,
                 db_path=getattr(db_manager, "db_path", None),
             )
             parts.append(reply)
