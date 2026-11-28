@@ -683,3 +683,11 @@ EN.update({
     "Mưa {0} mm/giờ (mưa vừa) lúc {1}:{2} {3}/{4} tại điểm giữa tuyến.": "Rain {0} mm/h (moderate rain) at {1}:{2} {3}/{4} at the route midpoint.",
     "Mưa {0} mm/giờ (mưa lớn) lúc {1}:{2} {3}/{4} tại điểm giữa tuyến.": "Rain {0} mm/h (heavy rain) at {1}:{2} {3}/{4} at the route midpoint.",
 })
+
+# ---- báo ngập gắn đúng đoạn đường (src/ui/report_location.py, ai_report_page.py) — 27/11
+EN.update({
+    "Báo tại vị trí của tôi": "Report at my location",
+    "Lấy vị trí hiện tại để gắn báo cáo vào đúng đoạn đường bạn đang đứng": "Use your current location to attach the report to the road segment you are on",
+    "Không có đoạn đường nào trong khoảng {0} m quanh bạn. Hãy gõ tên đường hoặc số nhà.": "No road segment within {0} m of you. Please type a street name or house number.",
+    "Chưa xác định được đoạn đường cụ thể: báo cáo được lưu để mọi người cùng xem nhưng chưa dùng để đổi tuyến. Gõ số nhà hoặc bấm Báo tại vị trí của tôi để gắn đúng đoạn.": "No specific road segment identified: the report is saved for everyone to see but not used to change routes. Type a house number or press Report at my location to attach it to the right segment.",
+})
