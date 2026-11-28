@@ -1,0 +1,45 @@
+{
+  "road_count": 8620,
+  "node_count": 28455,
+  "edge_count": 45761,
+  "disk_1n_mb": 15.852,
+  "disk_flat_mb": 17.125,
+  "disk_reduction_percent": 7.44,
+  "ram_1n_mb": 23.603,
+  "ram_flat_mb": 68.041,
+  "ram_reduction_percent": 65.31,
+  "load_1n_ms": 381.42,
+  "load_flat_ms": 828.76,
+  "speedup_factor": 2.17,
+  "scale_projections": [
+    {
+      "sub_edges": 10000,
+      "projected_ram_1n_mb": 5.16,
+      "projected_ram_flat_mb": 14.87,
+      "projected_disk_1n_mb": 3.46,
+      "projected_disk_flat_mb": 3.74
+    },
+    {
+      "sub_edges": 45761,
+      "projected_ram_1n_mb": 23.6,
+      "projected_ram_flat_mb": 68.04,
+      "projected_disk_1n_mb": 15.85,
+      "projected_disk_flat_mb": 17.12
+    },
+    {
+      "sub_edges": 100000,
+      "projected_ram_1n_mb": 51.58,
+      "projected_ram_flat_mb": 148.69,
+      "projected_disk_1n_mb": 34.64,
+      "projected_disk_flat_mb": 37.42
+    },
+    {
+      "sub_edges": 250000,
+      "projected_ram_1n_mb": 128.95,
+      "projected_ram_flat_mb": 371.72,
+      "projected_disk_1n_mb": 86.6,
+      "projected_disk_flat_mb": 93.56
+    }
+  ],
+  "chart_path": "evaluation/db_1n_vs_flat_comparison.png"
+}

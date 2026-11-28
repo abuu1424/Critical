@@ -1348,6 +1348,68 @@ def test_data_provenance_json_completeness():
     assert records["tidal_forecast"]["record_count"] == 768
 
 
+def test_week4_1n_vs_denormalized_benchmark_and_chart(tmp_path):
+    """Kiểm thử script Tuần 4 đo ưu thế CSDL 1-N vs 1 bảng gộp về RAM, dung lượng đĩa và xuất PNG."""
+    from pathlib import Path
+    from evaluation.db_1n_normalization_benchmark import run_1n_normalization_benchmark
+    from src.database.db_manager import DatabaseManager
+
+    sample_db = tmp_path / "sample_1n.db"
+    mgr = DatabaseManager(str(sample_db))
+    mgr.init_db(drop_existing=True)
+
+    conn = mgr.get_connection(use_row_factory=False)
+    try:
+        roads = [
+            (i, f"osm_{i}", f"Đường Kiểm Thử Chuẩn Hóa Số {i} Nam Sài Gòn TP.HCM", "secondary", 50, 0, "2026-11-21")
+            for i in range(1, 21)
+        ]
+        nodes = [(f"N_{i}", 10.70 + i * 0.0005, 106.70 + i * 0.0005, 0) for i in range(1, 201)]
+        edges = [
+            (
+                j,
+                f"sub_{j}",
+                (j % 20) + 1,
+                f"N_{(j % 195) + 1}",
+                f"N_{((j + 1) % 195) + 1}",
+                0,
+                j,
+                75.0,
+                2.1,
+                2.0,
+                2.2,
+                0.0,
+                0.1,
+                f"LINESTRING ({106.70 + j * 0.0001:.6f} {10.70 + j * 0.0001:.6f}, {106.7005 + j * 0.0001:.6f} {10.7005 + j * 0.0001:.6f})",
+                "2026-11-21",
+                0.1,
+            )
+            for j in range(1, 1501)
+        ]
+        conn.executemany("INSERT INTO road_master VALUES (?, ?, ?, ?, ?, ?, ?)", roads)
+        conn.executemany("INSERT INTO routing_nodes VALUES (?, ?, ?, ?)", nodes)
+        conn.executemany("INSERT INTO routing_edges VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", edges)
+        conn.commit()
+    finally:
+        conn.close()
+    mgr.close()
+
+    out_json = tmp_path / "bench_1n.json"
+    out_png = tmp_path / "bench_1n.png"
+    res = run_1n_normalization_benchmark(
+        source_db_path=str(sample_db),
+        output_json_path=str(out_json),
+        output_chart_path=str(out_png),
+    )
+
+    assert res["edge_count"] == 1500
+    assert res["ram_reduction_percent"] > 20.0
+    assert res["disk_1n_mb"] < res["disk_flat_mb"]
+    assert res["disk_reduction_percent"] > 5.0
+    assert Path(out_json).exists() and Path(out_json).stat().st_size > 100
+    assert Path(out_png).exists() and Path(out_png).stat().st_size > 5000
+
+
 
 
 
