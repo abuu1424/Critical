@@ -1241,3 +1241,15 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     .stApp .fa-header .fa-chip-stat { display: none !important; }
     .stApp .fa-header-chip { white-space: nowrap !important; }
 }
+
+/* ---------------------------------------------------------------- nút tuyến mẫu / kịch bản mưa
+   Cột trái hẹp (~340px ở 1366×768) nên nhãn bị cắt thành "Khô r…", "Mưa …", "Cầu Kênh Tẻ ➔ R…" — người trình
+   bày không phân biệt được nút. Cho chữ xuống dòng thay vì cắt. */
+.stApp [class*="st-key-btn_preset_"] button { height: auto !important; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
+.stApp [class*="st-key-btn_preset_"] button p,
+.stApp [class*="st-key-btn_preset_"] button div {
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    line-height: 1.25 !important;
+}

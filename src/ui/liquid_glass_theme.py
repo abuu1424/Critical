@@ -10,6 +10,7 @@ Giai đoạn 1:
 
 import html
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import List, Optional
 import streamlit as st
@@ -20,6 +21,7 @@ from src.orchestrator.pipeline_orchestrator import PipelineExecutionTrace
 from src.schemas.pipeline_schemas import ComputationResult, RainLevel, VehicleType
 from src.ui.embed import embed_hidden_script
 from src.ui.route_depth import depth_badge
+from src.ui.router_text import accent_router_text
 
 _THEME_CSS_PATH = Path(__file__).resolve().parents[2] / "assets" / "theme.css"
 _UI_V2_CSS_PATH = _THEME_CSS_PATH.with_name("ui_v2.css")  # giao diện v2, nạp sau theme.css
@@ -566,7 +568,8 @@ def render_chat_history(
                 f"</div>"
             )
         else:
-            answer_html = _render_chat_answer(msg)
+            # Câu cảnh báo không dấu của router → có dấu (chỉ khi vẽ, không đổi tin nhắn đã lưu)
+            answer_html = _render_chat_answer(replace(msg, content=accent_router_text(msg.content)))
             details_html = (
                 '<details class="chat-route-details"><summary>Xem số liệu và chỉ dẫn chi tiết</summary>'
                 f'{_render_route_details(msg.details)}</details>'

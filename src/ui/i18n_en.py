@@ -709,3 +709,12 @@ EN.update({
     "Không nạp được dữ liệu bản đồ (đồ thị đường hoặc CSDL trong data/processed). Kiểm tra lại thư mục dữ liệu rồi tải lại trang.": "Couldn't load the map data (road graph or database in data/processed). Check the data folder and reload the page.",
     "Đang nạp bản đồ và dữ liệu ngập (chỉ lâu ở lần mở đầu tiên)...": "Loading the map and flood data (slow only the first time)...",
 })
+
+# ---- cảnh báo của bộ định tuyến sau khi giao diện thêm dấu (src/ui/router_text.py) — 29/11
+EN_REAL.update({
+    "Mưa rất to có thể gây ngập cục bộ trên hầu hết các tuyến đường.": "Very heavy rain may cause local flooding on most roads.",
+    "[CẢNH BÁO RỦI RO CAO] Mưa rất to có thể gây ngập cục bộ trên hầu hết các tuyến đường.": "[HIGH RISK WARNING] Very heavy rain may cause local flooding on most roads.",
+    "Triều cường đang ở mức cao (1.78 m, từ báo động II trở lên), nguy cơ ngập sâu tại các đoạn đường ven kênh.": "The tide is high (1.78 m, alert level II or above); roads along canals risk deep flooding.",
+    "Dữ liệu ngập chưa được đồng bộ mới nhất. Kết quả định tuyến dựa trên ước lượng lịch sử.": "Flood data is not fully up to date. The routing result is based on historical estimates.",
+    "Địa danh bạn cung cấp chưa đủ cụ thể để định vị trên bản đồ. Bạn có thể nêu rõ số nhà, tên đường hoặc địa điểm lân cận không?": "The place you gave is not specific enough to locate on the map. Could you add a house number, street name or a nearby landmark?",
+})

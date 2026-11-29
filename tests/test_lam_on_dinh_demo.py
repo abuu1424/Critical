@@ -106,3 +106,49 @@ def test_render_safely_tra_ket_qua_va_khong_chan_rerun() -> None:
 
     with pytest.raises(RerunException):  # st.rerun() phải đi xuyên qua lớp bảo vệ
         render_safely("x", rerun, st_module=fake)
+
+
+# ---------------------------------------------------------------- cảnh báo router có dấu, nút mẫu không bị cắt
+def test_canh_bao_router_hien_co_dau_va_giu_so_lieu() -> None:
+    from src.ui.router_text import accent_router_text
+
+    raw = ("⚠️ [CẢNH BÁO RỦI RO CAO] Mua rat to co the gay ngap cuc bo tren hau het cac tuyen duong. "
+           "Trieu cuong dang o muc cao (1.78m >= Bao dong II), nguy co ngap sau tai cac doan duong ven kenh.\n\nTuyến")
+    out = accent_router_text(raw)
+    assert "Mưa rất to có thể gây ngập cục bộ" in out
+    assert "Triều cường đang ở mức cao (1.78 m, từ báo động II trở lên)" in out
+    assert "Mua rat" not in out and "Trieu cuong" not in out
+    assert out.endswith("\n\nTuyến")  # phần còn lại giữ nguyên
+    assert accent_router_text("Câu lạ không đổi") == "Câu lạ không đổi"
+
+
+def test_canh_bao_co_dau_co_ban_dich_tieng_anh() -> None:
+    from src.ui import i18n
+
+    vi = "Triều cường đang ở mức cao (1.62 m, từ báo động II trở lên), nguy cơ ngập sâu tại các đoạn đường ven kênh."
+    assert "1.62 m" in i18n.t(vi, lang="en") and "tide" in i18n.t(vi, lang="en").lower()
+
+
+def test_chat_hien_canh_bao_router_co_dau(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.ui.chat_assistant import ChatMessage
+    from src.ui import liquid_glass_theme
+
+    rendered: list = []
+    monkeypatch.setattr(liquid_glass_theme.st, "markdown", lambda body, **_: rendered.append(body))
+    message = ChatMessage(role="assistant", content="Mua rat to co the gay ngap cuc bo tren hau het cac tuyen duong.",
+                          timestamp="09:00")
+    liquid_glass_theme.render_chat_history([message], show_typing_indicator=False)
+    assert "Mưa rất to" in "".join(rendered)
+    assert message.content.startswith("Mua rat")  # tin nhắn đã lưu không bị đổi
+
+
+def test_nut_tuyen_mau_xuong_dong_thay_vi_bi_cat() -> None:
+    import inspect
+
+    from src.ui import map_page
+
+    src = inspect.getsource(map_page._render_presets_and_directory)
+    assert 'key="btn_preset_lotte"' in src and 'key="btn_preset_kenhte"' in src
+    assert 'key=f"btn_preset_scenario_{idx}"' in src
+    css = (ROOT / "assets" / "ui_v2.css").read_text(encoding="utf-8")
+    assert '[class*="st-key-btn_preset_"] button p' in css and "white-space: normal" in css

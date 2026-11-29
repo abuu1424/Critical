@@ -34,6 +34,7 @@ from src.ui.my_location import ERROR_MESSAGES, accuracy_note, location_from_payl
 from src.ui.rain_sensitivity_panel import render_rain_sensitivity
 from src.ui.safe_render import ROUTE_ERROR_KEY, ROUTE_ERROR_MESSAGE, record_ui_error, render_safely
 from src.ui.route_depth import path_max_water_depth_cm
+from src.ui.router_text import accent_router_text
 from src.ui.route_warnings import snap_gap_warnings
 from src.ui.session_actions import handle_user_chat_submit, run_route_search_from_form
 from src.ui.theme_mode import is_dark_mode, themed_plotly_chart
@@ -427,19 +428,19 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
     ):
         p_col1, p_col2 = st.columns(2)
         with p_col1:
-            if st.button("Lotte Q7 ➔ ĐH TĐT", width="stretch"):
+            if st.button("Lotte Q7 ➔ ĐH TĐT", width="stretch", key="btn_preset_lotte"):
                 st.session_state["origin_input"] = "Lotte Mart Quận 7"
                 st.session_state["dest_input"] = "ĐH Tôn Đức Thắng"
                 preset_triggered = True
         with p_col2:
-            if st.button("Cầu Kênh Tẻ ➔ RMIT", width="stretch"):
+            if st.button("Cầu Kênh Tẻ ➔ RMIT", width="stretch", key="btn_preset_kenhte"):
                 st.session_state["origin_input"] = "Cầu Kênh Tẻ"
                 st.session_state["dest_input"] = "ĐH RMIT"
                 preset_triggered = True
 
-        for col, (label, rain_key, scenario) in zip(st.columns(3), _DEMO_SCENARIOS):
+        for idx, (col, (label, rain_key, scenario)) in enumerate(zip(st.columns(3), _DEMO_SCENARIOS)):
             with col:
-                if st.button(label, help=scenario.description, width="stretch"):
+                if st.button(label, help=scenario.description, width="stretch", key=f"btn_preset_scenario_{idx}"):
                     st.session_state["origin_input"] = scenario.origin
                     st.session_state["dest_input"] = scenario.destination
                     st.session_state["rain_select"] = rain_key
@@ -729,7 +730,8 @@ def _render_turn_by_turn_timeline(trace: Any) -> None:
         with head_r2:
             copy_button(gmaps_url, "Sao chép link", key="btn_copy_gmaps_link")
 
-        steps = c.flood_aware_path.turn_by_turn_steps or [trace.final_response.natural_language_answer]
+        steps = [accent_router_text(s) for s in
+                 (c.flood_aware_path.turn_by_turn_steps or [trace.final_response.natural_language_answer])]
         timeline_items = [
             f'<div class="turn-step-item"><span class="turn-step-icon">{infer_turn_step_icon(s, i, len(steps))}</span>'
             f"<div>{html.escape(strip_step_emoji(s))}</div></div>"
