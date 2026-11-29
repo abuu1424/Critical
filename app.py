@@ -153,7 +153,7 @@ def _render_page_hydrology_and_terrain(
 
 def main() -> None:
     """Khung điều phối chính của ứng dụng Streamlit FloodAware (4 tab)."""
-    st.set_page_config(page_title="FloodAware — Trợ lý AI Tìm Đường Tránh Ngập 3D", page_icon="🌊", layout="wide")
+    st.set_page_config(page_title="FloodAware — Tìm đường tránh ngập", page_icon="🌊", layout="wide")
     install_ui_translation(st)  # dịch mọi nhãn theo ngôn ngữ đang chọn (Tiếng Việt: không đổi gì)
     init_theme_state()
     inject_liquid_glass_css()

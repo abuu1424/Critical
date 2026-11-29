@@ -156,17 +156,16 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         risk_segs = flood_info.get("risk_segments") or flood_info.get("segments_with_history")
         if flood_pts is not None and risk_segs:
             flood_chip_html = (
-                '<span class="chip fa-header-chip" title="Tổng điểm ngập lịch sử (2022–2026) & số phân đoạn rủi ro trong mô hình" '
+                '<span class="chip fa-header-chip" '
+                f'title="Điểm hay ngập ghi nhận 2022–2026; dữ liệu có {_fmt_int(risk_segs)} đoạn đường có rủi ro ngập" '
                 'style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">'
-                f'🌊 {_fmt_int(flood_pts)} điểm ngập / {_fmt_int(risk_segs)} phân đoạn rủi ro'
-                f' · {_fmt_int(flood_info.get("roads_with_history"))} đường</span>'
+                f'{_fmt_int(flood_pts)} điểm hay ngập</span>'
             )
         elif flood_info.get("segments_with_history"):
             flood_chip_html = (
                 '<span class="chip fa-header-chip fa-chip-stat" title="Số đoạn đường có ghi nhận ngập trong dữ liệu" '
                 'style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">'
-                f'🌊 {_fmt_int(flood_info["segments_with_history"])} đoạn có ghi nhận ngập'
-                f' · {_fmt_int(flood_info.get("roads_with_history"))} đường</span>'
+                f'{_fmt_int(flood_info["segments_with_history"])} đoạn đường từng ngập</span>'
             )
     except Exception:
         flood_chip_html = ""
@@ -177,10 +176,10 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         f'<div class="fa-logo-box" aria-hidden="true">🌊</div>'
         f'<span class="fa-brand-name" style="color:#1F5F99; font-weight:800;">FloodAware</span>'
         f'<div class="fa-brand-divider" style="background:#CFCAC0;" aria-hidden="true"></div>'
-        f'<span class="fa-brand-subtitle" style="color:#3A4350; font-weight:600;">Tìm đường tránh ngập · Quận 7, Quận 8, Nhà Bè</span>'
+        f'<span class="fa-brand-subtitle" style="color:#3A4350; font-weight:600;">Tìm đường tránh ngập</span>'
         f'</div>'
         f'<div class="fa-header-right">'
-        f'<span class="chip fa-header-chip fa-chip-stat" style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">📍 Quận 7, Quận 8 &amp; Nhà Bè{street_chip_suffix}</span>'
+        f'<span class="chip fa-header-chip fa-chip-stat" style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">Quận 7, Quận 8 &amp; Nhà Bè{street_chip_suffix}</span>'
         f'{flood_chip_html}'
         f'<span class="chip active fa-header-chip" style="background:#1F5F99; color:#FFFFFF; border:1px solid #1F5F99;">{w_icon} {w_text}</span>'
         f'</div>'
@@ -229,7 +228,7 @@ def _risk_line(score: float, suffix: str = "") -> str:
 
 def _route_card_html(
     kind: str, title: str, length_m: float, minutes: int, level: str, badge: str, badge_css: str, lines: str,
-    *, recommend: bool = False,
+    *, recommend: bool = False, reference: bool = False,
 ) -> str:
     """Một thẻ tuyến: tên, thời gian, quãng đường (số chạy), nhãn độ sâu dự kiến, các dòng chi tiết."""
     palette = {
@@ -239,7 +238,8 @@ def _route_card_html(
     bg, border, title_color, stagger = palette[kind]
     is_km = length_m >= 1000
     target = f"{length_m / 1000.0:.2f}" if is_km else f"{length_m:.0f}"
-    tag = '<span class="route-recommend-badge">Đề xuất</span>' if recommend else ""
+    tag = ('<span class="route-recommend-badge">Đề xuất</span>' if recommend
+           else '<span class="route-reference-badge">Chỉ tham khảo</span>' if reference else "")
     return (
         f'<div class="route-compact-box {kind} {stagger}" style="background:{bg}; border:1.5px solid {border}; '
         f'border-radius:10px; padding:10px 14px; color:#1B2430;">'
@@ -325,12 +325,16 @@ def render_route_results_cards(
     short_badge = _expected_badge(short_water_cm, short_badge)
     safe_badge = _expected_badge(safe_water_cm, safe_badge)
     clearance_line = f'• Xe chịu được: nước dưới <b style="color:#1B2430;">{clearance_cm:.0f} cm</b>'
+    # Tuyến ít ngập nhất vẫn có nước sâu hơn mức xe chịu được: không gọi là "đề xuất" (trước đây luôn gắn nhãn,
+    # mâu thuẫn với khung chỉ đường ghi "chỉ để tham khảo").
+    safe_over = safe_water_cm is not None and safe_water_cm > clearance_cm
 
     if same_route:
         # Hai tuyến là một: một thẻ duy nhất thay vì hai thẻ giống hệt nhau.
         cards_html = (
             _route_card_html(
-                "safe", "Tuyến đề xuất", safe_len, safe_min, safe_level, safe_badge, badge_style[safe_level],
+                "safe", "Tuyến tìm được" if safe_over else "Tuyến đề xuất", safe_len, safe_min, safe_level,
+                safe_badge, badge_style[safe_level],
                 f'{_risk_line(safe_risk)}{clearance_line}', recommend=False,
             )
             + '<div class="route-detour-footer stagger-3" style="background:#FFFFFF; border:1px solid #E3E0D8; color:#1B2430;">'
@@ -355,7 +359,7 @@ def render_route_results_cards(
         )
         + _route_card_html(
             "safe", "Ít ngập nhất", safe_len, safe_min, safe_level, safe_badge, badge_style[safe_level],
-            safe_lines, recommend=True,
+            safe_lines, recommend=not safe_over, reference=safe_over,
         )
         + '</div>'
         f'<div class="route-detour-footer stagger-3" style="background:#FFFFFF; border:1px solid #E3E0D8; color:#1B2430;">'
@@ -646,7 +650,7 @@ def render_chat_history(
                     )
                 articles_html = (
                     '<div style="margin-top:8px;">'
-                    '<div style="font-size:12.5px; font-weight:700; color:#1B2430;">📰 Bài báo &amp; Báo cáo dẫn chứng</div>'
+                    '<div style="font-size:12.5px; font-weight:700; color:#1B2430;">Nguồn tin</div>'
                     f'{"".join(art_rows)}'
                     '</div>'
                 )
@@ -738,7 +742,7 @@ def render_chat_history(
                 clarify_html = (
                     '<div style="margin-top:8px; padding:8px 10px; border-left:3px solid #2F7EC1; '
                     'background:rgba(47,126,193,0.08); border-radius:0 8px 8px 0; font-size:12.5px; color:var(--body-text);">'
-                    f'<b>Gợi ý hỏi thêm:</b> {html.escape(str(clarify_q))}'
+                    f'<b>Bạn có thể hỏi tiếp:</b> {html.escape(str(clarify_q))}'
                     '</div>'
                 )
 
@@ -752,7 +756,7 @@ def render_chat_history(
             ):
                 evidence_block = (
                     '<details class="chat-route-details">'
-                    '<summary>🔎 Xem phân tích chi tiết, hình ảnh &amp; bài báo dẫn chứng</summary>'
+                    '<summary>Xem chi tiết, ảnh và nguồn tin</summary>'
                     f'<div class="chat-route-details-body">{evidence_bundle}</div>'
                     '</details>'
                 )
@@ -763,7 +767,7 @@ def render_chat_history(
                 f'<div class="chat-row assistant">'
                 f'<div class="chat-bubble assistant">'
                 f'<div class="chat-meta">'
-                f'<span>🤖 FloodAware AI</span><span>{msg.timestamp}</span>'
+                f'<span>FloodAware</span><span>{msg.timestamp}</span>'
                 f"</div>"
                 f"{answer_html}"
                 f"{details_html}"
@@ -776,8 +780,8 @@ def render_chat_history(
     if show_typing_indicator:
         bubbles_html.append(
             '<div class="chat-row assistant">'
-            '<div class="typing-indicator" title="Trợ lý AI sẵn sàng phản hồi">'
-            '<span style="margin-right:4px; font-weight:600; color:var(--primary);">🤖 AI trực tuyến</span>'
+            '<div class="typing-indicator" title="Đang trả lời">'
+            '<span style="margin-right:4px; font-weight:600; color:var(--primary);">Đang trả lời</span>'
             '<span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span>'
             "</div>"
             "</div>"

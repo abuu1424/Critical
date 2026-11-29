@@ -657,6 +657,67 @@ def build_flood_hub_forecast_chart(
     return fig
 
 
+def build_tide_schedule_chart(rows: List[Dict[str, Any]], now: datetime) -> Optional[go.Figure]:
+    """Mực triều Phú An theo giờ, lấy từ bảng `tide_schedule` (đúng số mà phần tìm đường dùng).
+
+    `rows`: các bản ghi {thoi_diem, muc_nuoc_hon_dau} sắp theo thời gian; `now`: giờ Việt Nam hiện tại.
+    Trả về None nếu không có dữ liệu. Thay cho biểu đồ hàm cos cũ, vốn lệch với số ở thẻ "Mực triều" phía trên.
+    """
+    points = []
+    for row in rows:
+        try:
+            stamp = datetime.strptime(str(row["thoi_diem"])[:19], "%Y-%m-%d %H:%M:%S")
+            points.append((stamp, float(row["muc_nuoc_hon_dau"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not points:
+        return None
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    past = [(t, v) for t, v in points if t <= hour]
+    future = [(t, v) for t, v in points if t >= hour]
+    fig = go.Figure()
+    if past:
+        fig.add_trace(go.Scatter(
+            x=[t for t, _ in past], y=[v for _, v in past], mode="lines", name="Đã qua",
+            line=dict(color="#1F5F99", width=2.6, shape="spline"),
+            hovertemplate="%{x|%H:%M %d/%m}: <b>%{y:.2f} m</b><extra></extra>",
+        ))
+    if future:
+        fig.add_trace(go.Scatter(
+            x=[t for t, _ in future], y=[v for _, v in future], mode="lines", name="Sắp tới",
+            line=dict(color="#2B7BB9", width=2.4, dash="dot", shape="spline"),
+            hovertemplate="%{x|%H:%M %d/%m}: <b>%{y:.2f} m</b><extra></extra>",
+        ))
+    x0, x1 = points[0][0], points[-1][0]
+    for name, y_val, color in (("Báo động I", 1.40, "#C9A227"), ("Báo động II", 1.50, "#DD7A2B"),
+                               ("Báo động III", 1.60, "#C8382E")):
+        fig.add_trace(go.Scatter(
+            x=[x0, x1], y=[y_val, y_val], mode="lines", name=f"{name} ({y_val:.2f} m)",
+            line=dict(color=color, width=1.4, dash="dash"), hoverinfo="skip",
+        ))
+    now_level = min(points, key=lambda p: abs((p[0] - hour).total_seconds()))[1]
+    fig.add_vline(x=hour, line_dash="dash", line_color="#4A5361", line_width=1.4)
+    fig.add_annotation(
+        x=hour, y=min(1.9, now_level + 0.12), text=f"<b>Bây giờ: {now_level:.2f} m</b>", showarrow=False,
+        bgcolor="#1B2430", borderpad=3, font=dict(size=11, color="#FFFFFF", family=SAAS_FONT_STACK),
+    )
+    levels = [v for _, v in points]
+    fig.update_layout(
+        title=dict(text=""),
+        xaxis=dict(tickformat="%H:%M<br>%d/%m", gridcolor="#F1EFEA", tickfont=dict(color="#3A4350", size=11)),
+        yaxis=dict(title=dict(text="Mực nước (m)", font=dict(color="#5B6573", size=12)),
+                   range=[min(0.8, min(levels) - 0.05), max(1.9, max(levels) + 0.1)],
+                   gridcolor="#F1EFEA", tickfont=dict(color="#3A4350", size=11)),
+        paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF",
+        font=dict(family=SAAS_FONT_STACK, color="#1B2430"),
+        height=350, margin=dict(t=20, r=20, b=80, l=60),
+        legend=dict(orientation="h", y=-0.28, x=0.0, font=dict(color="#1B2430", size=12)),
+        hoverlabel=dict(bgcolor="#FFFFFF", bordercolor="#CFCAC0",
+                        font=dict(family=SAAS_FONT_STACK, size=12, color="#1B2430")),
+    )
+    return fig
+
+
 def _interpolate_route_3d_points(
     coords: List[Tuple[float, float]],
     elev_profile: List[ElevationPoint],

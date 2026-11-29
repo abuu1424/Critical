@@ -149,7 +149,7 @@ def render_address_autocomplete_suggestions(
     if not suggestions or any(query_txt.lower() == s.display_text.lower() for s in suggestions):
         return
     st.markdown(
-        '<div class="ac-header-caption">✨ Gợi ý địa chỉ thông minh (nhấn để điền nhanh):</div>',
+        '<div class="ac-header-caption">Gợi ý địa chỉ:</div>',
         unsafe_allow_html=True,
     )
     for idx, sug in enumerate(suggestions[:3]):
@@ -222,7 +222,7 @@ def render_map_ai_fab(
             )
             ask_now = st.button("Hỏi ngay", key="btn_map_ai_ask", type="primary", width="stretch",
                                 disabled=len(draft.strip()) < 2)
-            open_tab = st.button("Mở trong Trợ lý AI", key="btn_map_ai_open", width="stretch",
+            open_tab = st.button("Mở trong tab Trợ lý", key="btn_map_ai_open", width="stretch",
                                  icon=":material/open_in_new:")
             if open_tab:
                 if len(draft.strip()) >= 2:
@@ -407,6 +407,18 @@ def _on_directory_picker_change() -> None:
         st.session_state["dir_route_refresh_pending"] = True
 
 
+def _apply_demo_scenario(rain_key: str, scenario: Any) -> Tuple[Optional[float], Optional[str], VehicleType]:
+    """Điền form theo một kịch bản mẫu; trả về (mực triều, giờ đi, loại xe) để tìm đường ngay."""
+    st.session_state["origin_input"] = scenario.origin
+    st.session_state["dest_input"] = scenario.destination
+    st.session_state["rain_select"] = rain_key
+    st.session_state["rain_preset_pending"] = rain_key
+    st.session_state["vehicle_select"] = "scooter"
+    _sync_route_field("ui_veh_segmented")
+    _sync_route_field("ui_rain_segmented")
+    return scenario.tide_hon_dau_m, scenario.departure_time, scenario.vehicle_type
+
+
 def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str], Optional[VehicleType]]:
     """Mục thu gọn "Tuyến mẫu & danh bạ": tuyến mẫu, kịch bản demo và danh bạ đường.
 
@@ -441,16 +453,7 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
         for idx, (col, (label, rain_key, scenario)) in enumerate(zip(st.columns(3), _DEMO_SCENARIOS)):
             with col:
                 if st.button(label, help=scenario.description, width="stretch", key=f"btn_preset_scenario_{idx}"):
-                    st.session_state["origin_input"] = scenario.origin
-                    st.session_state["dest_input"] = scenario.destination
-                    st.session_state["rain_select"] = rain_key
-                    st.session_state["rain_preset_pending"] = rain_key
-                    st.session_state["vehicle_select"] = "scooter"
-                    _sync_route_field("ui_veh_segmented")
-                    _sync_route_field("ui_rain_segmented")
-                    override_vehicle = scenario.vehicle_type
-                    preset_tide_level = scenario.tide_hon_dau_m
-                    preset_dep_time = scenario.departure_time
+                    preset_tide_level, preset_dep_time, override_vehicle = _apply_demo_scenario(rain_key, scenario)
                     preset_triggered = True
 
         picked_entry = st.selectbox(
@@ -574,6 +577,60 @@ def _render_route_comparison_and_rain_caption(
         st.session_state["selected_route_highlight"] = hl_choice
 
 
+def _fmt_len(meters: float) -> str:
+    """850 m / 1,25 km (dấu phẩy thập phân kiểu Việt Nam)."""
+    if meters < 1000:
+        return f"{meters:.0f} m"
+    return f"{meters / 1000:.2f}".rstrip("0").rstrip(".").replace(".", ",") + " km"
+
+
+_SUMMARY_WORDS = {
+    "vi": {"water": "nước", "same": "Tuyến ngắn nhất cũng là tuyến ít ngập nhất:", "reduce": "rủi ro giảm",
+           "safe": "Tuyến ít ngập:", "detour": "đi vòng", "short": "Tuyến ngắn nhất:", "limit": "xe chịu được"},
+    "en": {"water": "water", "same": "The shortest route is also the least flooded:", "reduce": "risk down",
+           "safe": "Least-flooded route:", "detour": "detour", "short": "Shortest route:", "limit": "vehicle limit"},
+}
+
+
+def route_summary_html(trace: Any, orchestrator: Any, vehicle: VehicleType) -> str:
+    """Một dòng kết quả đặt ngay trên bản đồ, để màn hình 1366×768 thấy kết quả mà không phải cuộn cột trái."""
+    c = getattr(trace, "computation", None)
+    if c is None:
+        return ""
+    intent = getattr(trace, "intent", None)
+    rain, tide = getattr(intent, "rain_level", None), getattr(intent, "tide_level", None)
+    pathfinder = getattr(orchestrator, "pathfinder", None)
+    try:
+        short_cm = path_max_water_depth_cm(pathfinder, c.shortest_path, rain, tide)
+        safe_cm = path_max_water_depth_cm(pathfinder, c.flood_aware_path, rain, tide)
+    except Exception:
+        short_cm = safe_cm = None
+    limit_cm = vehicle.safe_clearance_m * 100.0
+    # Câu có số xen giữa chữ nên bộ dịch tự động không khớp được: viết sẵn cả hai ngôn ngữ ở đây.
+    w = _SUMMARY_WORDS["en" if current_lang() == "en" else "vi"]
+
+    def water(cm: Optional[float]) -> str:
+        if cm is None:
+            return ""
+        cls = "over" if cm > limit_cm else "ok"
+        return f' · <span class="rs-water {cls}">{w["water"]} ~{cm:.0f} cm</span>'
+
+    short_len, safe_len = c.shortest_path.total_length_m, c.flood_aware_path.total_length_m
+    if abs(safe_len - short_len) < 1.0:
+        body = f'<b>{w["same"]}</b> {_fmt_len(short_len)}{water(short_cm)}'
+    else:
+        detour = max(0.0, safe_len - short_len)
+        reduce_pct = getattr(c, "risk_reduction_percent", None)
+        reduce_txt = f' · {w["reduce"]} {reduce_pct:.0f}%' if reduce_pct else ""
+        body = (
+            f'<span class="rs-safe"><b>{w["safe"]}</b> {_fmt_len(safe_len)} ({w["detour"]} +{_fmt_len(detour)})'
+            f"{water(safe_cm)}{reduce_txt}</span>"
+            f'<span class="rs-short"><b>{w["short"]}</b> {_fmt_len(short_len)}{water(short_cm)}</span>'
+        )
+    return (f'<div class="route-summary-strip" role="status">{body}'
+            f'<span class="rs-limit">{w["limit"]} ~{limit_cm:.0f} cm</span></div>')
+
+
 # ----------------------------------------------------------------------------- cột phải: bản đồ + chỉ đường
 def _render_map_viewport(
     orchestrator: FloodPipelineOrchestrator,
@@ -585,6 +642,10 @@ def _render_map_viewport(
     """Khung điều khiển chế độ bản đồ 3D/2D/ORS/DEM3D, lớp hiển thị và nút Hỏi AI nổi."""
     has_route = bool(trace and getattr(trace, "computation", None))
     with st.container(border=True, key="map_panel"):
+        if has_route:
+            summary = route_summary_html(trace, orchestrator, current_vehicle_enum)
+            if summary:
+                st.markdown(summary, unsafe_allow_html=True)
         ctrl_left, ctrl_mid, ctrl_right = st.columns([1.35, 1.0, 0.75], vertical_alignment="bottom")
         if not has_route:
             # Chưa có tuyến: bản đồ luôn là bản đồ tình hình ngập 2D. Trước đây vẫn hiện ô "Bản đồ 3D đô thị" và
@@ -624,7 +685,8 @@ def _render_map_viewport(
                 st.session_state["map_fullscreen"] = not is_full
                 st.rerun()
 
-        target_map_h = 740 if is_full else 580
+        # 520: ở 1366×768 cả dải kết quả lẫn chú thích độ sâu dưới bản đồ đều nằm trong màn hình đầu tiên
+        target_map_h = 740 if is_full else 520
         if trace and trace.computation:
             c = trace.computation
             orig_coords = trace.decision.resolved_origin_coords
@@ -730,8 +792,21 @@ def _render_turn_by_turn_timeline(trace: Any) -> None:
         with head_r2:
             copy_button(gmaps_url, "Sao chép link", key="btn_copy_gmaps_link")
 
-        steps = [accent_router_text(s) for s in
-                 (c.flood_aware_path.turn_by_turn_steps or [trace.final_response.natural_language_answer])]
+        steps = [accent_router_text(s) for s in (c.flood_aware_path.turn_by_turn_steps or [])]
+        if not steps:
+            # Tuyến chỉ để tham khảo (có đoạn vượt ngưỡng xe): router không sinh chỉ dẫn. Trước đây cả đoạn trả lời
+            # dài bị dồn vào "chặng 1" kèm icon lá cờ, trông như lỗi.
+            warnings = [accent_router_text(w) for w in (getattr(trace.decision, "warning_messages", None) or [])]
+            notes = "".join(f"<li>{html.escape(w)}</li>" for w in warnings)
+            st.markdown(
+                '<div class="turn-no-steps" role="note">'
+                "<b>Chưa có chỉ dẫn từng chặng.</b> Tuyến ít ngập nhất vẫn có đoạn nước có thể sâu hơn mức xe "
+                "chịu được, nên chỉ để tham khảo. So sánh hai tuyến ở cột bên trái."
+                + (f"<ul>{notes}</ul>" if notes else "")
+                + "</div>",
+                unsafe_allow_html=True,
+            )
+            return
         timeline_items = [
             f'<div class="turn-step-item"><span class="turn-step-icon">{infer_turn_step_icon(s, i, len(steps))}</span>'
             f"<div>{html.escape(strip_step_emoji(s))}</div></div>"
@@ -843,16 +918,18 @@ def render_page_map(
             if is_invalid_input:
                 st.caption("Nhập đủ Điểm xuất phát và Điểm đến để bật nút tìm đường.")
                 if trace is None:
-                    # Người mới vào (chưa tìm tuyến nào): một nút thử ngay, khỏi phải tìm mục "Tuyến mẫu".
+                    # Người mới vào (chưa tìm tuyến nào): một nút thử ngay. Dùng kịch bản mưa lớn + triều cường
+                    # (ghi rõ trên nút) vì ngày khô hai tuyến thường trùng nhau, không thấy app tránh ngập ra sao.
                     quick_demo = st.button(
-                        "Thử nhanh: Lotte Mart Q7 → ĐH Tôn Đức Thắng",
+                        "Thử ngay: Lotte Mart Q7 → ĐH Tôn Đức Thắng khi mưa lớn, triều cường",
                         icon=":material/bolt:", type="tertiary", key="btn_quick_demo",
                     )
-                    if quick_demo:
-                        st.session_state["origin_input"] = "Lotte Mart Quận 7"
-                        st.session_state["dest_input"] = "ĐH Tôn Đức Thắng"
 
             preset_triggered, preset_tide_level, preset_dep_time, override_vehicle = _render_presets_and_directory()
+            if quick_demo:
+                preset_tide_level, preset_dep_time, override_vehicle = _apply_demo_scenario(
+                    "heavy", SCENARIO_3_HEAVY_RAIN_HIGH_TIDE
+                )
             preset_triggered = preset_triggered or quick_demo
             if override_vehicle is not None:
                 current_vehicle_enum = override_vehicle

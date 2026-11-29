@@ -1253,3 +1253,43 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     text-overflow: clip !important;
     line-height: 1.25 !important;
 }
+
+/* ---------------------------------------------------------------- tuyến chỉ để tham khảo: không có chỉ dẫn */
+.stApp .turn-no-steps {
+    border-left: 3px solid var(--risk-high, #C8382E);
+    background: rgba(200, 56, 46, 0.06);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 14px;
+    line-height: 1.5;
+}
+.stApp .turn-no-steps ul { margin: 6px 0 0 18px; padding: 0; }
+.stApp .turn-no-steps li { margin: 2px 0; }
+
+/* ---------------------------------------------------------------- dải kết quả ngay trên bản đồ */
+.stApp .route-summary-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 18px;
+    font-size: 14px;
+    line-height: 1.45;
+    padding: 2px 2px 4px;
+}
+.stApp .route-summary-strip .rs-safe b { color: var(--risk-safe, #2E7D4F); }
+.stApp .route-summary-strip .rs-short b { color: var(--risk-high, #C8382E); }
+.stApp .route-summary-strip .rs-water.over { color: var(--risk-high, #C8382E); font-weight: 600; }
+.stApp .route-summary-strip .rs-limit { margin-left: auto; color: var(--muted-text-on-page, #6B7380); font-size: 13px; }
+
+/* ---------------------------------------------------------------- tuyến ít ngập vẫn vượt mức xe: "Chỉ tham khảo" */
+.stApp .route-compact-box .route-reference-badge {
+    display: inline-flex !important;
+    border-radius: 999px !important;
+    padding: 1px 8px !important;
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    line-height: 1.5 !important;
+    background: #FFFFFF !important;
+    color: #84470F !important;
+    border: 1px solid #E8C36A !important;
+}

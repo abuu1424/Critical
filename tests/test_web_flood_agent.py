@@ -170,7 +170,7 @@ def test_render_chat_history_renders_multimodal_flood_cards_and_images(monkeypat
     assert "Hồ sơ điểm ngập lịch sử" in markup
     assert "Huỳnh Tấn Phát" in markup
     assert "<img src=\"data:image/svg+xml;base64," in markup
-    assert "Gợi ý hỏi thêm" in markup and "Agent" not in markup
+    assert "Bạn có thể hỏi tiếp" in markup and "Agent" not in markup
 
 
 @pytest.mark.parametrize(
@@ -426,7 +426,7 @@ def test_flood_articles_and_real_photos_query_and_render(monkeypatch: pytest.Mon
     )
     markup = rendered[0]
     assert "<details class=\"chat-route-details\">" in markup
-    assert "Bài báo &amp; Báo cáo dẫn chứng" in markup
+    assert "Nguồn tin" in markup
     assert 'target="_blank"' in markup
     assert 'data:image/jpeg;base64,' in markup
 

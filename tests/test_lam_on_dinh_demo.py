@@ -152,3 +152,69 @@ def test_nut_tuyen_mau_xuong_dong_thay_vi_bi_cat() -> None:
     assert 'key=f"btn_preset_scenario_{idx}"' in src
     css = (ROOT / "assets" / "ui_v2.css").read_text(encoding="utf-8")
     assert '[class*="st-key-btn_preset_"] button p' in css and "white-space: normal" in css
+
+
+# ---------------------------------------------------------------- lượt sửa 29/11 (sau khi duyệt Chrome)
+def test_the_it_ngap_khong_goi_la_de_xuat_khi_van_vuot_muc_xe() -> None:
+    from unittest import mock
+
+    from src.schemas.pipeline_schemas import VehicleType
+    from src.ui import liquid_glass_theme as lgt
+    from tests.test_lam_de_doc import _comp
+
+    def cards(safe_cm: float) -> str:
+        with mock.patch.object(lgt.st, "markdown") as md:
+            lgt.render_route_results_cards(_comp(same=False), VehicleType.SCOOTER, short_water_cm=82.0,
+                                           safe_water_cm=safe_cm)
+        return " ".join(str(a) for call in md.call_args_list for a in call.args)
+
+    over = cards(26.0)  # xe ga chịu ~15 cm
+    assert "route-recommend-badge" not in over and "Chỉ tham khảo" in over
+    ok = cards(5.0)
+    assert 'class="route-recommend-badge">Đề xuất<' in ok and "Chỉ tham khảo" not in ok
+
+
+def test_dai_ket_qua_tren_ban_do() -> None:
+    from types import SimpleNamespace
+
+    from src.schemas.pipeline_schemas import VehicleType
+    from src.ui import map_page
+
+    comp = SimpleNamespace(
+        shortest_path=SimpleNamespace(total_length_m=850.0), flood_aware_path=SimpleNamespace(total_length_m=1250.0),
+        risk_reduction_percent=94.1,
+    )
+    trace = SimpleNamespace(computation=comp, intent=SimpleNamespace(rain_level=None, tide_level=None))
+    html = map_page.route_summary_html(trace, SimpleNamespace(pathfinder=None), VehicleType.SCOOTER)
+    assert "Tuyến ít ngập:" in html and "1,25 km" in html and "+400 m" in html and "giảm 94%" in html
+    assert "Tuyến ngắn nhất:" in html and "850 m" in html
+    same = SimpleNamespace(shortest_path=comp.shortest_path, flood_aware_path=comp.shortest_path,
+                           risk_reduction_percent=0.0)
+    assert "cũng là tuyến ít ngập nhất" in map_page.route_summary_html(
+        SimpleNamespace(computation=same, intent=trace.intent), SimpleNamespace(pathfinder=None), VehicleType.SCOOTER)
+
+
+def test_bieu_do_trieu_dung_bang_lich_trieu() -> None:
+    from datetime import datetime
+
+    from src.ui.charts import build_tide_schedule_chart
+
+    rows = [{"thoi_diem": f"2026-11-29 {h:02d}:00:00", "muc_nuoc_hon_dau": 1.0 + h / 100} for h in range(24)]
+    fig = build_tide_schedule_chart(rows, datetime(2026, 11, 29, 9, 30))
+    assert any("Bây giờ: 1.09 m" in (a.text or "") for a in fig.layout.annotations)  # đúng số giờ 09:00
+    assert {t.name for t in fig.data} >= {"Đã qua", "Sắp tới"}
+    assert build_tide_schedule_chart([], datetime(2026, 11, 29)) is None
+
+
+def test_nhan_nut_mo_nhanh_khong_emoji() -> None:
+    from src.ui.ai_report_page import plain_action_label
+
+    assert plain_action_label("🗺️ Xem lộ trình trên Bản đồ 3D") == "Xem tuyến trên bản đồ 3D"
+    assert plain_action_label("🌦️ Xem Dự báo 7 ngày · Toàn khu") == "Dự báo 7 ngày · Toàn khu"
+
+
+def test_chu_giao_dien_khong_con_giong_may() -> None:
+    srcs = "".join((ROOT / f).read_text(encoding="utf-8") for f in (
+        "src/ui/map_page.py", "src/ui/session_actions.py", "src/ui/liquid_glass_theme.py", "app.py"))
+    for phrase in ("✨", "thông minh (nhấn", "🤖", "AI trực tuyến", "Trợ lý AI Tìm Đường"):
+        assert phrase not in srcs, phrase

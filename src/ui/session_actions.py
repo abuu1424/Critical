@@ -315,7 +315,7 @@ def render_address_autocomplete_suggestions(
         return
 
     st_module.markdown(
-        '<div class="ac-header-caption">✨ Gợi ý địa chỉ thông minh (nhấn để điền nhanh):</div>',
+        '<div class="ac-header-caption">Gợi ý địa chỉ:</div>',
         unsafe_allow_html=True,
     )
     for idx, sug in enumerate(suggestions[:3]):
