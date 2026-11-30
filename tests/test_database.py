@@ -1348,10 +1348,11 @@ def test_data_provenance_json_completeness():
     assert records["tidal_forecast"]["record_count"] == 768
 
 
-def test_week4_1n_vs_denormalized_benchmark_and_chart(tmp_path):
+def test_week4_1n_vs_denormalized_benchmark_and_chart(tmp_path, monkeypatch):
     """Kiểm thử script Tuần 4 đo ưu thế CSDL 1-N vs 1 bảng gộp về RAM, dung lượng đĩa và xuất PNG."""
+    import sys
     from pathlib import Path
-    from evaluation.db_1n_normalization_benchmark import run_1n_normalization_benchmark
+    from evaluation.db_1n_normalization_benchmark import _render_chart, run_1n_normalization_benchmark
     from src.database.db_manager import DatabaseManager
 
     sample_db = tmp_path / "sample_1n.db"
@@ -1408,6 +1409,13 @@ def test_week4_1n_vs_denormalized_benchmark_and_chart(tmp_path):
     assert res["disk_reduction_percent"] > 5.0
     assert Path(out_json).exists() and Path(out_json).stat().st_size > 100
     assert Path(out_png).exists() and Path(out_png).stat().st_size > 5000
+
+    # Đảm bảo vẫn dựng được biểu đồ PNG bằng Pillow khi môi trường CI không cài matplotlib
+    fallback_png = tmp_path / "bench_1n_pillow.png"
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    monkeypatch.setitem(sys.modules, "matplotlib.pyplot", None)
+    _render_chart(res, str(fallback_png))
+    assert Path(fallback_png).exists() and Path(fallback_png).stat().st_size > 5000
 
 
 

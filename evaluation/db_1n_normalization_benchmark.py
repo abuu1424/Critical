@@ -18,11 +18,6 @@ import tracemalloc
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-
 
 def _build_comparison_dbs(
     source_db_path: str,
@@ -252,8 +247,107 @@ def _measure_flat_ram_load(flat_db_path: str) -> Tuple[float, float, int]:
     return peak_bytes / (1024.0 * 1024.0), elapsed_ms, edge_count
 
 
+def _render_chart_pillow(result: Dict[str, Any], out_path: Path) -> None:
+    """Dự phòng dựng biểu đồ 3 panel bằng Pillow khi môi trường không cài matplotlib."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    width, height = 1600, 620
+    img = Image.new("RGB", (width, height), "#FFFFFF")
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.load_default()
+
+    color_flat = "#E11D48"
+    color_1n = "#0F766E"
+    border = "#CBD5E1"
+    ink = "#0F172A"
+    muted = "#475569"
+
+    draw.text(
+        (40, 20),
+        (
+            f"1-N SQLite Normalization vs Flat Table — "
+            f"{result['edge_count']:,} sub-edges / {result['road_count']:,} roads"
+        ),
+        fill=ink,
+        font=font,
+    )
+
+    panels = [
+        ("1. SQLite Disk (MB)", result["disk_flat_mb"], result["disk_1n_mb"], f"-{result['disk_reduction_percent']:.1f}% Disk"),
+        ("2. Peak RAM Load (MB)", result["ram_flat_mb"], result["ram_1n_mb"], f"-{result['ram_reduction_percent']:.1f}% RAM"),
+    ]
+    for idx, (title, v_flat, v_1n, badge) in enumerate(panels):
+        px0 = 40 + idx * 510
+        py0, pw, ph = 70, 470, 460
+        draw.rectangle([px0, py0, px0 + pw, py0 + ph], outline=border, width=2)
+        draw.text((px0 + 20, py0 + 18), title, fill=ink, font=font)
+        draw.text((px0 + 20, py0 + 42), badge, fill="#065F46", font=font)
+
+        vmax = max(v_flat, v_1n, 1e-6) * 1.25
+        base_y = py0 + ph - 60
+        usable_h = ph - 140
+        for b_idx, (lbl, val, col) in enumerate((("Flat", v_flat, color_flat), ("1-N", v_1n, color_1n))):
+            bx0 = px0 + 90 + b_idx * 175
+            bh = max(4, int((val / vmax) * usable_h))
+            draw.rectangle([bx0, base_y - bh, bx0 + 100, base_y], fill=col)
+            draw.text((bx0 + 10, base_y - bh - 18), f"{val:.2f} MB", fill=ink, font=font)
+            draw.text((bx0 + 30, base_y + 12), lbl, fill=muted, font=font)
+
+    # Panel 3: Quy mô mở rộng RAM
+    px0, py0, pw, ph = 1060, 70, 500, 460
+    draw.rectangle([px0, py0, px0 + pw, py0 + ph], outline=border, width=2)
+    draw.text((px0 + 20, py0 + 18), "3. Projected RAM by Scale", fill=ink, font=font)
+    scales = result.get("scale_projections", [])
+    if scales:
+        max_y = max([s["projected_ram_flat_mb"] for s in scales] + [1e-6]) * 1.15
+        gx0, gy0, gw, gh = px0 + 45, py0 + 60, pw - 80, ph - 120
+        draw.line([gx0, gy0 + gh, gx0 + gw, gy0 + gh], fill=border, width=2)
+        draw.line([gx0, gy0, gx0, gy0 + gh], fill=border, width=2)
+        pts_flat, pts_1n = [], []
+        denom = max(len(scales) - 1, 1)
+        for i, s in enumerate(scales):
+            x = gx0 + int((i / denom) * gw)
+            yf = gy0 + gh - int((s["projected_ram_flat_mb"] / max_y) * gh)
+            y1 = gy0 + gh - int((s["projected_ram_1n_mb"] / max_y) * gh)
+            pts_flat.append((x, yf))
+            pts_1n.append((x, y1))
+            draw.text((x - 14, gy0 + gh + 10), f"{s['sub_edges'] // 1000}k", fill=muted, font=font)
+        if len(pts_flat) >= 2:
+            draw.line(pts_flat, fill=color_flat, width=3)
+            draw.line(pts_1n, fill=color_1n, width=3)
+        for pt in pts_flat:
+            draw.ellipse([pt[0] - 4, pt[1] - 4, pt[0] + 4, pt[1] + 4], fill=color_flat)
+        for pt in pts_1n:
+            draw.rectangle([pt[0] - 4, pt[1] - 4, pt[0] + 4, pt[1] + 4], fill=color_1n)
+
+    draw.text(
+        (40, height - 45),
+        (
+            f"Summary: 1-N saves {result['disk_reduction_percent']:.1f}% Disk, "
+            f"{result['ram_reduction_percent']:.1f}% RAM, {result['speedup_factor']:.2f}x faster "
+            f"({result['load_1n_ms']:.1f} ms vs {result['load_flat_ms']:.1f} ms)."
+        ),
+        fill=muted,
+        font=font,
+    )
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_path, format="PNG")
+
+
 def _render_chart(result: Dict[str, Any], output_chart_path: str) -> None:
     """Xuất biểu đồ 3 panel 300-DPI so sánh CSDL chuẩn hóa 1-N vs 1 bảng gộp truyền thống."""
+    out_path = Path(output_chart_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        _render_chart_pillow(result, out_path)
+        return
+
     plt.rcParams["font.sans-serif"] = ["DejaVu Sans", "Arial"]
     plt.rcParams["axes.edgecolor"] = "#CBD5E1"
     plt.rcParams["axes.linewidth"] = 0.8
@@ -360,8 +454,6 @@ def _render_chart(result: Dict[str, Any], output_chart_path: str) -> None:
         color="#475569",
     )
 
-    out_path = Path(output_chart_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
     plt.tight_layout(rect=[0.0, 0.05, 1.0, 0.92])
     fig.savefig(out_path, dpi=300)
     plt.close(fig)
