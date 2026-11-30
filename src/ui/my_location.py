@@ -93,8 +93,8 @@ def _number(value: Any) -> Optional[float]:
     return number if math.isfinite(number) else None
 
 
-def location_from_payload(payload: Any) -> Tuple[Optional[str], Optional[str]]:
-    """(nhãn điền vào ô Điểm xuất phát, mã lỗi). Đúng một trong hai khác None; payload rỗng thì cả hai None."""
+def coords_from_payload(payload: Any) -> Tuple[Optional[Tuple[float, float]], Optional[str]]:
+    """((vĩ độ, kinh độ), mã lỗi). Đúng một trong hai khác None; payload rỗng thì cả hai None."""
     if not isinstance(payload, dict):
         return None, None
     error = payload.get("error")
@@ -105,7 +105,13 @@ def location_from_payload(payload: Any) -> Tuple[Optional[str], Optional[str]]:
         return None, "invalid"
     if not in_service_area(lat, lon):
         return None, "outside"
-    return format_my_location(lat, lon), None
+    return (lat, lon), None
+
+
+def location_from_payload(payload: Any) -> Tuple[Optional[str], Optional[str]]:
+    """(nhãn điền vào ô Điểm xuất phát, mã lỗi). Đúng một trong hai khác None; payload rỗng thì cả hai None."""
+    coords, error = coords_from_payload(payload)
+    return (format_my_location(*coords) if coords else None), error
 
 
 def accuracy_note(payload: Any) -> str:
@@ -120,14 +126,18 @@ def _component() -> Any:
     return st.components.v2.component("floodaware.my_location", html=_HTML, css=_CSS, js=_JS)
 
 
-def render_my_location_button() -> Optional[dict]:
+def render_my_location_button(
+    key: str = "floodaware-my-location",
+    label: str = "Dùng vị trí của tôi",
+    help_text: str = "Lấy vị trí hiện tại từ trình duyệt làm Điểm xuất phát",
+) -> Optional[dict]:
     """Vẽ nút; trả về dữ liệu vị trí ở đúng lượt chạy ngay sau khi người dùng bấm, các lượt khác trả None."""
     result = _component()(
-        key="floodaware-my-location",
+        key=key,
         data={
-            "label": _tr("Dùng vị trí của tôi"),
+            "label": _tr(label),
             "busy": _tr("Đang lấy vị trí..."),
-            "help": _tr("Lấy vị trí hiện tại từ trình duyệt làm Điểm xuất phát"),
+            "help": _tr(help_text),
         },
         on_location_change=lambda: None,
     )

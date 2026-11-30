@@ -165,7 +165,7 @@ CASES = [
          "SECC", "RMIT"),
     Case("Từ RMIT đến SECC, giờ Q7 có mưa không?", R, "RMIT", "SECC",
          weather_area="quan 7"),
-    Case("RMIT tới FV, trời mưa sao?", R, "RMIT", "BV FV"),
+    Case("RMIT tới FV, trời mưa sao?", R, "RMIT", "Bệnh viện FV"),
     Case("Tôi ở RMIT, đi SECC", R, "RMIT", "SECC"),
     Case("SECC qua RMIT đi sao?", R, "SECC", "RMIT"),
     Case("Mình chạy Vision từ RMIT tới SECC", R, "RMIT", "SECC", vehicle="scooter"),
@@ -179,7 +179,7 @@ CASES = [
          session="new-route-b"),
     Case("Tuyến mới từ SECC tới RMIT", R, "SECC", "RMIT", session="new-route-b"),
     Case("Đi đến Tân Thuận", R, needs_clarification=True),
-    Case("Từ RMIT đến Quán Mây Tím", R, needs_clarification=True),
+    Case("Từ RMIT đến Quán Mây Tím", R, origin="RMIT", needs_clarification=True),
     Case("Từ RMIT đến SECC, không cần cam kết 100%", R, "RMIT", "SECC"),
     Case("Xin chào, tôi muốn xem mưa ở Q7", W, area="quan 7"),
 ]

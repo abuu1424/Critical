@@ -8,7 +8,7 @@ Hỗ trợ Multi-Model AI (Gemini Flash Lite, Groq Llama 3.3 70B, Auto-Cascade):
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.ui.vn_time import now_vn
@@ -27,7 +27,7 @@ from src.ai.guardrails import (
     safe_refusal_message,
 )
 from src.ai.llm_provider import execute_llm_request
-from src.ai.location_status import render_street_status
+from src.ai.location_status import render_place_weather, render_street_status
 from src.ai.conversation_context import ChatKind, ChatTurnResult, PendingTask, _fallback_turn
 from src.ai.fallback_rules import StaticFallbackExtractor
 from src.ai.web_knowledge import is_specific_ward_key, match_weather_ward_area
@@ -53,6 +53,7 @@ class ChatMessage:
     ai_analysis: Optional[str] = None
     response_depth: str = "concise"
     ui_actions: Optional[List[Dict[str, Any]]] = None
+    applied_turn: Optional[ChatTurnResult] = field(default=None, repr=False, compare=False)
 
 
 _WEB_AGENT = FloodAwareWebAgent()
@@ -281,29 +282,44 @@ def process_user_chat_turn(
             timestamp=now_str, badge=understanding.source, branch_code="CLARIFY",
         ), None
 
-    if understanding is not None and understanding.queried_flood_road:
-        place = understanding.queried_flood_road
+    if understanding is not None and (understanding.queried_flood_road or understanding.queried_weather_place):
         db_manager = getattr(orchestrator, "db_manager", None)
-        status = render_street_status(
-            f"{place} có ngập không?", db_manager,
-            rain_service=getattr(orchestrator, "rain_service", None),
-            offline=force_fallback, model_choice=model_choice, groq_api_key=groq_api_key,
-        ) if db_manager is not None else None
-        reply, badge = status or (
-            f"{place}: mình chưa có dữ liệu xác minh tình trạng ngập hiện tại.",
-            understanding.source,
-        )
+        rain_service = getattr(orchestrator, "rain_service", None)
+        offline = force_fallback or model_choice == "offline"
+        parts = []
+        badge = understanding.source
+        if understanding.queried_weather_place:
+            reply, badge = render_place_weather(
+                understanding.queried_weather_place, offline=offline, rain_service=rain_service,
+                user_query=understanding.weather_status_query or raw_query,
+                db_path=getattr(db_manager, "db_path", None),
+            )
+            parts.append(reply)
+        if place := understanding.queried_flood_road:
+            status = render_street_status(
+                f"{place} có ngập không?", db_manager, rain_service=rain_service,
+                offline=offline, model_choice=model_choice, groq_api_key=groq_api_key,
+            ) if db_manager is not None else None
+            reply, flood_badge = status or (
+                f"{place}: mình chưa có dữ liệu xác minh tình trạng ngập hiện tại.",
+                understanding.source,
+            )
+            parts.append(reply)
+            if not understanding.queried_weather_place:
+                badge = flood_badge
         return ChatMessage(
-            role="assistant", content=reply, timestamp=now_str, badge=badge, branch_code="AREA_STATUS",
+            role="assistant", content="\n\n".join(parts), timestamp=now_str, badge=badge, branch_code="AREA_STATUS",
         ), None
 
     if (
         understanding is not None and understanding.clarification
-        and understanding.context.pending_task in (PendingTask.FLOOD_CHOICE, PendingTask.FLOOD_LOOKUP)
+        and understanding.context.pending_task in (PendingTask.FLOOD_CHOICE, PendingTask.FLOOD_LOOKUP,
+                                                   PendingTask.ROUTE_STATUS)
     ):
         return ChatMessage(
             role="assistant", content=understanding.clarification, timestamp=now_str,
             badge=understanding.source, branch_code="CLARIFY",
+            follow_up_prompts=list(understanding.follow_up_questions) or None,
         ), None
 
     # Nhánh Web Master Agent: câu hỏi chuyên sâu về lộ trình, so sánh xe, triều, lịch sử, báo cáo cộng đồng & tính năng Web
@@ -416,8 +432,8 @@ def process_user_chat_turn(
 
     observation = bool(re.search(
         r"\b(?:dang|bi) ngap\b|\bngap (?:toi|den|ngang|qua|nua|sau|nhe)\b",
-        normalize_for_security(raw_query),
-    )) and not raw_query.rstrip().endswith("?") and not StaticFallbackExtractor.asks_flood_status_choice(norm_for_agent)
+        norm_for_agent,
+    )) and not StaticFallbackExtractor.asks_flood_status(raw_query, norm_for_agent)
     if (is_area_status_question(raw_query) and not observation
             and (understanding is None or understanding.kind not in (ChatKind.REPORT, ChatKind.ROUTE, ChatKind.HELP))
             and getattr(orchestrator, "db_manager", None) is not None):
@@ -433,6 +449,7 @@ def process_user_chat_turn(
                 badge=badge, branch_code="AREA_STATUS",
             ), None
 
+    applied_turn = None
     if understanding is not None and understanding.source == "ai_uncertain":
         rescued = _fallback_turn(raw_query, understanding.context)
         if (
@@ -446,7 +463,7 @@ def process_user_chat_turn(
             or (force_fallback and rescued.kind == ChatKind.REPORT and rescued.intent is not None)
             or (rescued.kind == ChatKind.WEATHER and rescued.area)
         ):
-            understanding = rescued
+            applied_turn = understanding = rescued
         else:
             return ChatMessage(
                 role="assistant",
@@ -463,6 +480,7 @@ def process_user_chat_turn(
                 content=understanding.clarification,
                 timestamp=now_str,
                 badge=understanding.source,
+                applied_turn=applied_turn,
                 branch_code="CLARIFY",
             )
             return _attach_agent_enrichment(
@@ -474,6 +492,7 @@ def process_user_chat_turn(
                 content="Cách báo ngập: cho mình tên đường hoặc vị trí, tình trạng ngập và độ sâu nếu biết.\n"
                         "Lưu ý: mình chỉ ghi báo cáo sau khi bạn cung cấp thông tin thực tế.",
                 badge=understanding.source,
+                applied_turn=applied_turn,
             )
             return _attach_agent_enrichment(
                 msg, understanding=understanding, raw_query=raw_query, ui_surface=ui_surface
@@ -489,6 +508,7 @@ def process_user_chat_turn(
                 timestamp=now_str,
                 badge=understanding.source,
                 branch_code="CHAT",
+                applied_turn=applied_turn,
             )
             return _attach_agent_enrichment(
                 msg, understanding=understanding, raw_query=raw_query, ui_surface=ui_surface
@@ -547,6 +567,7 @@ def process_user_chat_turn(
                     role="assistant", timestamp=now_str, branch_code="AREA_STATUS",
                     content="Bạn muốn xem mưa ở Quận 7, Quận 8 hay Nhà Bè?",
                     badge=understanding.source,
+                    applied_turn=applied_turn,
                 )
                 return _attach_agent_enrichment(
                     msg, understanding=understanding, raw_query=raw_query, ui_surface=ui_surface
@@ -563,6 +584,7 @@ def process_user_chat_turn(
                 timestamp=now_str,
                 badge=badge,
                 branch_code="AREA_STATUS",
+                applied_turn=applied_turn,
             )
             return _attach_agent_enrichment(
                 msg, understanding=understanding, area=reference.area, raw_query=raw_query, ui_surface=ui_surface
@@ -781,6 +803,7 @@ def process_user_chat_turn(
         branch_code=trace.decision.branch.value.upper(),
         route_summary=route_summary,
         details=details,
+        applied_turn=applied_turn,
     )
     _attach_agent_enrichment(
         assistant_msg,
@@ -796,4 +819,12 @@ def process_user_chat_turn(
         groq_api_key=groq_api_key,
         ui_surface=ui_surface,
     )
+    if (trace.computation is not None and understanding is not None
+            and understanding.kind == ChatKind.ROUTE and trace.intent.destination):
+        prompt = "Điểm đến có ngập không?"
+        existing = assistant_msg.follow_up_prompts or []
+        prompt_key = normalize_for_security(prompt)
+        assistant_msg.follow_up_prompts = [
+            prompt, *(item for item in existing if normalize_for_security(item) != prompt_key),
+        ][:4]
     return assistant_msg, trace

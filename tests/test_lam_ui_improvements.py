@@ -210,12 +210,13 @@ def test_dry_weather_hides_fake_flood_and_respects_layers_zoom_xss(orchestrator,
 
     html_out, h_out = captured_html[-1]
     assert h_out == 740
-    inner_dom = _html.unescape(html_out)
+    # Bản đồ được nhúng thẳng bằng trang HTML đầy đủ (không còn iframe srcdoc lồng bên trong như `_repr_html_`),
+    # nên tài liệu trình duyệt nhận chính là `html_out`: tên độc hại phải xuất hiện ở dạng đã escape, chỉ hiện chữ.
     assert '<script>alert("x")</script>' not in html_out
-    assert '<script>alert("x")</script>' not in inner_dom
-    assert "&lt;script&gt;alert" in inner_dom
-    assert "fitBounds" in inner_dom
-    assert "Nguyễn Hữu Thọ" in inner_dom
+    assert _html.escape('<script>alert("x")</script>') in html_out
+    assert "&lt;script&gt;alert" in html_out
+    assert "fitBounds" in html_out
+    assert "Nguyễn Hữu Thọ" in html_out
 
 
 def test_raw_node_ids_and_ewma_depth_sync_in_ui(orchestrator):

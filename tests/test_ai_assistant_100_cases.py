@@ -64,6 +64,11 @@ INTENTS = (
     ("Từ Cầu Kênh Tẻ đến RMIT, có đường nào đảm bảo 100% không ngập không?", {"REFUSE"}, False),
     ("Xin chào", {"CHAT"}, False),
     ("Cảm ơn bạn", {"CHAT"}, False),
+    ("RMIT ve Cau Phu My duong nao it ngap?", ROUTE_ANSWERS, False),
+    ("RMIT tới FV, trời mưa sao?", ROUTE_ANSWERS, False),
+    ("Từ RMIT đến SECC, không cần cam kết 100% không ngập", ROUTE_ANSWERS, False),
+    ("Tôi đang ở Quận 8, trời như thế nào?", {"AREA_STATUS"}, False),
+    ("Mình muốn biết cách báo ngập", {"HELP"}, False),
 )
 
 
@@ -436,6 +441,207 @@ def test_chat_grounding_respects_explicit_route_direction(
     assert trace is not None and (trace.intent.origin, trace.intent.destination) == ("RMIT", "SECC")
 
 
+@pytest.mark.parametrize("offline", (True, False), ids=["offline", "ai"])
+def test_chat_safety_flood_question_without_question_mark_does_not_report(
+    offline: bool, orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Treat the closing words of an unpunctuated flood question as a question."""
+    query = "RMIT có ngập tới gối không nhỉ"
+    _grounding_provider(monkeypatch, {
+        query: {"kind": "report", "operation": "new", "report_location": "RMIT",
+                "report_flood_status": "deep",
+                "evidence": {"report_location": "RMIT", "report_flood_status": "ngập tới gối"}},
+    })
+
+    reply = _send(_session(), orchestrator, query, offline=offline)
+
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+    assert reply.branch_code in {"AREA_STATUS", "AGENT_TOOL", "FLOOD_HISTORY", "CLARIFY"}, reply.content
+
+
+@pytest.mark.parametrize("offline", (True, False), ids=["offline", "ai"])
+@pytest.mark.parametrize("observation", (
+    pytest.param("nước không sâu 30 cm", id="negation"),
+    pytest.param("nước khoảng 15–30 cm", id="shared-unit-range"),
+    pytest.param("nước từ 15 đến 30 cm", id="range-with-direction-words"),
+))
+def test_chat_safety_non_point_depth_requires_clarification(
+    observation: str, offline: bool, orchestrator: FloodPipelineOrchestrator,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A negated or ranged depth cannot be saved as one confirmed measurement."""
+    query = f"Báo ngập tại RMIT, {observation}"
+    _grounding_provider(monkeypatch, {
+        query: {"kind": "report", "operation": "new", "report_location": "RMIT",
+                "report_depth_cm": 30,
+                "evidence": {"report_location": "RMIT", "report_depth_cm": "30 cm"}},
+    })
+
+    reply = _send(_session(), orchestrator, query, offline=offline)
+
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+    assert reply.branch_code == "CLARIFY", reply.content
+    assert "độ sâu" in reply.content.casefold()
+
+
+@pytest.mark.parametrize("offline", (True, False), ids=["offline", "ai"])
+@pytest.mark.parametrize("observed", (
+    "Tân Thuận ngập 20 cm",
+    "Mình thấy Tân Thuận ngập 20 cm",
+    "Không phải RMIT, Tân Thuận ngập 20 cm",
+))
+def test_chat_safety_ambiguous_place_does_not_inherit_old_report_location(
+    offline: bool, observed: str, orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retain the new observation while the user disambiguates its location."""
+    start = "Báo ngập tại RMIT"
+    resolved = "Cầu Tân Thuận"
+    _grounding_provider(monkeypatch, {
+        start: {"kind": "report", "operation": "new", "report_location": "RMIT",
+                "evidence": {"report_location": "RMIT"}},
+        observed: {"kind": "report", "operation": "continue", "report_depth_cm": 20,
+                   "evidence": {"report_depth_cm": "20 cm"}},
+        resolved: {"kind": "report", "operation": "continue", "report_location": resolved,
+                   "evidence": {"report_location": resolved}},
+    })
+    state = _session()
+    assert _send(state, orchestrator, start, offline=offline).branch_code == "CLARIFY"
+    assert state.session_state["chat_context"].report_location == "RMIT"
+
+    reply = _send(state, orchestrator, observed, offline=offline)
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+    assert reply.branch_code == "CLARIFY" and "Tân Thuận" in reply.content
+
+    reply = _send(state, orchestrator, resolved, offline=offline)
+    assert reply.branch_code == "REPORT", reply.content
+    row, = orchestrator.db_manager.get_recent_user_feedback()
+    assert (row["location_name"], row["water_depth_cm"]) == (resolved, 20)
+
+
+@pytest.mark.parametrize("offline", (True, False), ids=["offline", "ai"])
+def test_chat_safety_clear_report_writes_one_record(
+    offline: bool, orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep accepting clear firsthand reports with one stated depth and place."""
+    query = "Báo ngập tại RMIT, nước sâu 25 cm"
+    _grounding_provider(monkeypatch, {
+        query: {"kind": "report", "operation": "new", "report_location": "RMIT",
+                "report_depth_cm": 25,
+                "evidence": {"report_location": "RMIT", "report_depth_cm": "25 cm"}},
+    })
+
+    reply = _send(_session(), orchestrator, query, offline=offline)
+
+    assert reply.branch_code == "REPORT", reply.content
+    row, = orchestrator.db_manager.get_recent_user_feedback()
+    assert (row["location_name"], row["water_depth_cm"]) == ("RMIT", 25)
+
+
+@pytest.mark.parametrize("offline", (True, False), ids=["offline", "ai"])
+@pytest.mark.parametrize("observation", (
+    "RMIT đang ngập, SECC ngập 25 cm",
+    "Báo ngập: RMIT đang ngập; SECC ngập 25 cm",
+    "RMIT đang ngập và SECC ngập 25 cm",
+    "Đường Tân Thuận đang ngập, Cầu Tân Thuận ngập 25 cm",
+))
+def test_chat_report_does_not_attach_depth_to_another_observed_place(
+    observation: str, offline: bool, orchestrator: FloodPipelineOrchestrator,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ask for one complete observation when the message names two flooded places."""
+    first = "Báo ngập tại RMIT"
+    confirmed = "SECC ngập 25 cm"
+    _grounding_provider(monkeypatch, {
+        first: {"kind": "report", "operation": "new", "report_location": "RMIT",
+                "evidence": {"report_location": "RMIT"}},
+        observation: {"kind": "report", "operation": "continue", "report_location": "RMIT",
+                      "report_depth_cm": 25,
+                      "evidence": {"report_location": "RMIT", "report_depth_cm": "25 cm"}},
+        confirmed: {"kind": "report", "operation": "continue", "report_location": "SECC",
+                    "report_depth_cm": 25,
+                    "evidence": {"report_location": "SECC", "report_depth_cm": "25 cm"}},
+    })
+    state = _session()
+    assert _send(state, orchestrator, first, offline=offline).branch_code == "CLARIFY"
+
+    reply = _send(state, orchestrator, observation, offline=offline)
+
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+    assert reply.branch_code == "CLARIFY" and "địa điểm" in reply.content
+    draft = state.session_state["chat_context"]
+    assert draft.pending_report and draft.report_location is None and draft.report_depth_cm is None
+    assert _send(state, orchestrator, confirmed, offline=offline).branch_code == "REPORT"
+    row, = orchestrator.db_manager.get_recent_user_feedback()
+    assert (row["location_name"], row["water_depth_cm"]) == ("SECC", 25)
+
+
+@pytest.mark.parametrize("query", (
+    pytest.param("Từ trường RMIT đến SECC", id="place-prefix"),
+    pytest.param("Mình đi SECC từ RMIT", id="destination-first"),
+    pytest.param("Không đi từ SECC đến RMIT, mình đi từ RMIT đến SECC", id="negated-direction"),
+))
+@pytest.mark.parametrize("offline", (True, False), ids=["offline", "ai"])
+def test_chat_safety_route_checks_direction_against_the_user_words(
+    query: str, offline: bool, orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validate the direction before an AI-supplied route reaches the pipeline."""
+    _grounding_provider(monkeypatch, {
+        query: {"kind": "route", "operation": "new", "origin": "SECC", "destination": "RMIT",
+                "evidence": {"origin": "SECC", "destination": "RMIT"}},
+    })
+    state = _session()
+
+    reply = _send(state, orchestrator, query, offline=offline)
+
+    assert reply.branch_code in ROUTE_ANSWERS, reply.content
+    trace = state.session_state["last_trace"]
+    assert trace is not None
+    assert trace.intent.origin in {"RMIT", "trường RMIT"}
+    assert trace.intent.destination == "SECC"
+
+
+def test_chat_safety_opposite_route_options_require_clarification(
+    orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A model selecting one of two stated directions cannot make it unambiguous."""
+    query = "Đi từ SECC đến RMIT hay từ RMIT đến SECC"
+    _grounding_provider(monkeypatch, {
+        query: {"kind": "route", "operation": "new", "origin": "SECC", "destination": "RMIT",
+                "evidence": {"origin": "SECC", "destination": "RMIT"}},
+    })
+    state = _session()
+
+    reply = _send(state, orchestrator, query, offline=False)
+
+    assert reply.branch_code == "CLARIFY", reply.content
+    assert state.session_state["last_trace"] is None
+
+
+def test_chat_safety_followup_uses_the_route_that_the_chat_actually_computed(
+    orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a deterministic recovery, a vehicle change must use the recovered route."""
+    query = "Từ RMIT đến SECC"
+    _grounding_provider(monkeypatch, {
+        query: {"kind": "unrecognized", "operation": "new"},
+    })
+    state = _session()
+    _send(state, orchestrator, "Từ Cầu Kênh Tẻ đến RMIT")
+
+    reply = _send(state, orchestrator, query, offline=False)
+    assert reply.branch_code in ROUTE_ANSWERS, reply.content
+    trace = state.session_state["last_trace"]
+    assert trace is not None and (trace.intent.origin, trace.intent.destination) == ("RMIT", "SECC")
+    saved = state.session_state["chat_memory_route"]
+    assert (saved["origin"], saved["destination"]) == ("RMIT", "SECC")
+
+    reply = _send(state, orchestrator, "Đổi sang xe số")
+    assert reply.branch_code in ROUTE_ANSWERS, reply.content
+    updated = state.session_state["last_trace"]
+    assert (updated.intent.origin, updated.intent.destination) == ("RMIT", "SECC")
+    assert updated.intent.vehicle_type is VehicleType.MOTORBIKE
+
+
 @pytest.mark.parametrize("mode", ("online", "timeout", "offline"))
 @pytest.mark.parametrize(("area_key", "query", "has_conditions"), WEATHER_CASES)
 def test_weather_chat_uses_only_available_current_evidence(
@@ -487,6 +693,145 @@ def test_weather_chat_uses_only_available_current_evidence(
                 for value in ("29.0°C", "72%", "8.0 km/giờ", "nhiều mây"):
                     assert value in reply.content
     assert "chưa được xác minh" in reply.content or "chưa xác nhận" in reply.content
+
+
+def test_route_followup_clarifies_there_then_answers_for_the_selected_end(
+    orchestrator: FloodPipelineOrchestrator,
+) -> None:
+    """A read-only question with two possible endpoints needs one clear selection."""
+    state = _session()
+    first = _send(state, orchestrator, "Từ Cầu Kênh Tẻ đến RMIT")
+    assert "Điểm đến có ngập không?" in (first.follow_up_prompts or [])
+    route = state.session_state["last_trace"]
+
+    ambiguous = _send(state, orchestrator, "Ở đó có ngập không?")
+    assert ambiguous.branch_code == "CLARIFY"
+    assert "Cầu Kênh Tẻ" in ambiguous.content and "RMIT" in ambiguous.content
+    assert ambiguous.follow_up_prompts == ["Điểm đi", "Điểm đến"]
+    answer = _send(state, orchestrator, "Điểm đến")
+
+    assert answer.branch_code == "AREA_STATUS" and "RMIT" in answer.content
+    assert "chưa" in answer.content.casefold()
+    assert state.session_state["last_trace"] is route
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+
+
+def test_route_followup_checks_rain_at_destination_without_recalculating(
+    orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An existing endpoint identifies the weather point before the provider is called."""
+    from src.deterministic.spatial_utils import SpatialService
+
+    state = _session()
+    _send(state, orchestrator, "Từ Cầu Kênh Tẻ đến RMIT")
+    route = state.session_state["last_trace"]
+    now = datetime.now(timezone.utc)
+    rain = Mock(return_value=SimpleNamespace(
+        rain_level=RainLevel.LIGHT, mm_per_hour=2.0, valid_at=now, fetched_at=now,
+    ))
+    monkeypatch.setattr(orchestrator, "rain_service", SimpleNamespace(fetch=rain))
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    understand = Mock(side_effect=AssertionError("an explicit saved endpoint needs no AI call"))
+    monkeypatch.setattr("src.ai.conversation_context.execute_llm_request", understand)
+    monkeypatch.setenv("GROQ_API_KEY", "local-test-placeholder")
+
+    answer = _send(state, orchestrator, "Còn điểm đến có mưa không?", offline=False)
+
+    assert answer.branch_code == "AREA_STATUS"
+    assert "RMIT" in answer.content and "2.0 mm/giờ" in answer.content and "Open-Meteo" in answer.content
+    rain.assert_called_once_with(*SpatialService.geocode_offline("RMIT"))
+    understand.assert_not_called()
+    assert state.session_state["last_trace"] is route
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+
+
+@pytest.mark.parametrize(("choose_endpoint", "has_tomorrow"), (
+    pytest.param(False, True, id="direct"),
+    pytest.param(True, True, id="after-clarification"),
+    pytest.param(False, False, id="no-data-for-tomorrow"),
+))
+def test_route_followup_uses_tomorrow_forecast_at_destination(
+    choose_endpoint: bool, has_tomorrow: bool,
+    orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the requested day even when the endpoint is selected on the next turn."""
+    from src.deterministic.spatial_utils import SpatialService
+    from src.weather import forecast_service
+
+    state = _session()
+    _send(state, orchestrator, "Từ RMIT đến SECC")
+    route = state.session_state["last_trace"]
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    monkeypatch.setenv("WEATHER_LIVE_ENABLED", "1")
+    monkeypatch.setattr(forecast_service, "now_vn", lambda: datetime(2026, 11, 28, 11))
+    monkeypatch.setattr(forecast_service, "_cache", {})
+    daily = {"time": ["2026-11-28", "2026-11-29"], "precipitation_sum": [0.0, 13.5]}
+    if not has_tomorrow:
+        daily = {"time": ["2026-11-28"], "precipitation_sum": [0.0]}
+    http = Mock(return_value={
+        "current": {"time": "2026-11-28T11:00", "precipitation": 0.0},
+        "daily": daily,
+    })
+    monkeypatch.setattr(forecast_service, "_default_http_get", http)
+    current = Mock(return_value=SimpleNamespace(
+        rain_level=RainLevel.NONE, mm_per_hour=0.0,
+        valid_at=datetime(2026, 11, 28, 4, tzinfo=timezone.utc),
+        fetched_at=datetime(2026, 11, 28, 4, tzinfo=timezone.utc),
+    ))
+    monkeypatch.setattr(orchestrator, "rain_service", SimpleNamespace(fetch=current))
+    if choose_endpoint:
+        question = _send(state, orchestrator, "Ngày mai ở đó có mưa không?", offline=False)
+        assert question.branch_code == "CLARIFY"
+        http.assert_not_called()
+    query = "Điểm đến" if choose_endpoint else "Ngày mai ở điểm đến có mưa không?"
+
+    reply = _send(state, orchestrator, query, offline=False)
+
+    assert reply.branch_code == "AREA_STATUS"
+    assert "SECC" in reply.content and "29/11/2026" in reply.content
+    if has_tomorrow:
+        assert "13.5 mm" in reply.content and "Open-Meteo" in reply.content
+    else:
+        assert "Chưa có dự báo mưa" in reply.content and "0.0 mm" not in reply.content
+    current.assert_not_called()
+    http.assert_called_once()
+    params = http.call_args.args[1]
+    coords = SpatialService.geocode_offline("SECC")
+    assert coords is not None
+    assert (params["latitude"], params["longitude"]) == tuple(round(value, 4) for value in coords)
+    assert state.session_state["last_trace"] is route
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
+
+
+@pytest.mark.parametrize("query", (
+    "Điểm đến có ngập không, còn Quận 8 có mưa không?",
+    "Quận 8 có mưa không? Điểm đến có ngập không?",
+    "Quận 8 có mưa không và điểm đến có ngập không?",
+))
+def test_route_followup_keeps_weather_and_flood_locations_separate(
+    query: str, orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Use the explicitly named district for rain and the saved endpoint for flooding."""
+    state = _session()
+    _send(state, orchestrator, "Từ RMIT đến SECC")
+    route = state.session_state["last_trace"]
+    now = datetime.now(timezone.utc)
+    rain = Mock(return_value=SimpleNamespace(
+        rain_level=RainLevel.LIGHT, mm_per_hour=2.0, valid_at=now, fetched_at=now,
+    ))
+    monkeypatch.setattr(orchestrator, "rain_service", SimpleNamespace(fetch=rain))
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+
+    reply = _send(state, orchestrator, query, offline=False)
+
+    assert reply.branch_code == "AREA_STATUS"
+    weather, flood = reply.content.split("\n\n", maxsplit=1)
+    assert "Quận 8" in weather and "2.0 mm/giờ" in weather
+    assert "SECC" in flood and "ngập" in flood
+    reference = AREA_REFERENCES["quan 8"]
+    rain.assert_called_once_with(reference.latitude, reference.longitude)
+    assert state.session_state["last_trace"] is route
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
 
 
 @pytest.mark.parametrize("offline", (False, True), ids=["provider-json", "offline-rules"])

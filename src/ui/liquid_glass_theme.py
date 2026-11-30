@@ -161,7 +161,7 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
             )
         elif flood_info.get("segments_with_history"):
             flood_chip_html = (
-                '<span class="chip fa-header-chip" title="Số đoạn đường có ghi nhận ngập trong dữ liệu" '
+                '<span class="chip fa-header-chip fa-chip-stat" title="Số đoạn đường có ghi nhận ngập trong dữ liệu" '
                 'style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">'
                 f'🌊 {_fmt_int(flood_info["segments_with_history"])} đoạn có ghi nhận ngập'
                 f' · {_fmt_int(flood_info.get("roads_with_history"))} đường</span>'
@@ -178,7 +178,7 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         f'<span class="fa-brand-subtitle" style="color:#3A4350; font-weight:600;">Tìm đường tránh ngập · Quận 7, Quận 8, Nhà Bè</span>'
         f'</div>'
         f'<div class="fa-header-right">'
-        f'<span class="chip fa-header-chip" style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">📍 Quận 7, Quận 8 &amp; Nhà Bè{street_chip_suffix}</span>'
+        f'<span class="chip fa-header-chip fa-chip-stat" style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">📍 Quận 7, Quận 8 &amp; Nhà Bè{street_chip_suffix}</span>'
         f'{flood_chip_html}'
         f'<span class="chip active fa-header-chip" style="background:#1F5F99; color:#FFFFFF; border:1px solid #1F5F99;">{w_icon} {w_text}</span>'
         f'</div>'

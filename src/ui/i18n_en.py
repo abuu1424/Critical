@@ -686,3 +686,26 @@ EN.update({
     "Mưa {0} mm/giờ (mưa vừa) lúc {1}:{2} {3}/{4} tại điểm giữa tuyến.": "Rain {0} mm/h (moderate rain) at {1}:{2} {3}/{4} at the route midpoint.",
     "Mưa {0} mm/giờ (mưa lớn) lúc {1}:{2} {3}/{4} tại điểm giữa tuyến.": "Rain {0} mm/h (heavy rain) at {1}:{2} {3}/{4} at the route midpoint.",
 })
+
+# ---- báo ngập gắn đúng đoạn đường (src/ui/report_location.py, ai_report_page.py) — 27/11
+EN.update({
+    "Báo tại vị trí của tôi": "Report at my location",
+    "Lấy vị trí hiện tại để gắn báo cáo vào đúng đoạn đường bạn đang đứng": "Use your current location to attach the report to the road segment you are on",
+    "Không có đoạn đường nào trong khoảng {0} m quanh bạn. Hãy gõ tên đường hoặc số nhà.": "No road segment within {0} m of you. Please type a street name or house number.",
+    "Chưa xác định được đoạn đường cụ thể: báo cáo được lưu để mọi người cùng xem nhưng chưa dùng để đổi tuyến. Gõ số nhà hoặc bấm Báo tại vị trí của tôi để gắn đúng đoạn.": "No specific road segment identified: the report is saved for everyone to see but not used to change routes. Type a house number or press Report at my location to attach it to the right segment.",
+})
+
+# ---- lớp tình hình ngập trên bản đồ mặc định (src/ui/flood_overview.py) — 28/11
+EN.update({
+    "Bản đồ đang hiện {0} nơi hay ngập (vòng tròn, theo dữ liệu thoát nước và báo chí {1}–{2}); chưa có báo cáo nào trong {3} giờ qua. Bấm vào từng điểm để xem chi tiết.": "The map shows {0} flood-prone spots (circles, from drainage and news data {1}–{2}); no reports in the last {3} hours. Click a spot for details.",
+    "Bản đồ đang hiện {0} nơi hay ngập (vòng tròn, theo dữ liệu thoát nước và báo chí {1}–{2}); {3} báo cáo của người dùng trong {4} giờ qua (chấm tròn). Bấm vào từng điểm để xem chi tiết.": "The map shows {0} flood-prone spots (circles, from drainage and news data {1}–{2}); {3} user reports in the last {4} hours (dots). Click a spot for details.",
+})
+
+# ---- thông báo của lớp bảo vệ giao diện khi một phần bị lỗi (src/ui/safe_render.py) — 28/11
+EN.update({
+    "Phần này tạm thời chưa hiển thị được. Các phần khác vẫn dùng bình thường; bạn có thể tải lại trang hoặc thử lại sau.": "This section can't be shown right now. Everything else still works; you can reload the page or try again later.",
+    "Chưa tìm được lộ trình do lỗi hệ thống. Bạn thử bấm lại, hoặc chọn một tuyến mẫu bên dưới.": "Couldn't find a route due to a system error. Please try again, or pick a sample route below.",
+    "Chưa đọc được lịch sử báo ngập. Bạn vẫn có thể gửi báo ngập mới.": "Couldn't load past flood reports. You can still send a new report.",
+    "Không nạp được dữ liệu bản đồ (đồ thị đường hoặc CSDL trong data/processed). Kiểm tra lại thư mục dữ liệu rồi tải lại trang.": "Couldn't load the map data (road graph or database in data/processed). Check the data folder and reload the page.",
+    "Đang nạp bản đồ và dữ liệu ngập (chỉ lâu ở lần mở đầu tiên)...": "Loading the map and flood data (slow only the first time)...",
+})

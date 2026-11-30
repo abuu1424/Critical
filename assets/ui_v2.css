@@ -1218,3 +1218,26 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
         overflow-wrap: normal !important;
     }
 }
+
+/* Tiêu đề khung bản đồ khi chưa có tuyến (thay ô chọn chế độ 3D/2D vốn không có tác dụng lúc này) */
+.map-empty-title { display: flex; align-items: center; min-height: 2.5rem; font-size: 1rem; color: var(--heading, #1B2430); }
+
+/* ---------------------------------------------------------------- điện thoại: đầu trang một dòng
+   Trước đây 3 nhãn (khu vực, số đoạn ngập, thời tiết) xuống thành 3 dòng, đầu trang cao ~150px (gần 1/5 màn hình)
+   và luôn ghim ở đỉnh. Trên điện thoại chỉ giữ logo + nhãn thời tiết trên một dòng; hai nhãn thống kê vẫn hiện
+   trên máy tính. */
+@media (max-width: 767px) {
+    .stApp .fa-header {
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+        padding: 6px 10px !important;
+    }
+    .stApp .fa-header-right {
+        width: auto !important;
+        margin-left: auto !important;
+        flex-wrap: nowrap !important;
+        justify-content: flex-end !important;
+    }
+    .stApp .fa-header .fa-chip-stat { display: none !important; }
+    .stApp .fa-header-chip { white-space: nowrap !important; }
+}

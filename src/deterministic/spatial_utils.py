@@ -176,7 +176,10 @@ def extract_house_number_and_street(
             cand_num = m_num.group(1).strip()
             cand_rest = m_num.group(2).strip()
             if not re.match(r"^(?:quan|q\.?|huyen|phuong|p\.?|xa)\s*\d*\b", cand_rest):
-                if has_viet_accents and re.search(rf"^{re.escape(cand_num)}\s+dương\b", raw_no_d):
+                if (
+                    (has_viet_accents and re.search(rf"^{re.escape(cand_num)}\s+dương\b", raw_no_d))
+                    or re.match(r"^duong\s+so\s+\d+[a-z0-9]*\b", cand_rest)
+                ):
                     street_clean = cand_rest
                 else:
                     street_clean = _PREFIX_RE.sub("", cand_rest).strip()
@@ -888,6 +891,26 @@ class SpatialService:
         seq.reverse()
         return seq
 
+    @staticmethod
+    def _in_district_bounds(coords: Tuple[float, float], district_hint: Optional[str]) -> bool:
+        """Kiểm tra tọa độ (lat, lon) có nằm trong khung Quận/Huyện gợi ý hay không."""
+        if not district_hint or district_hint not in DISTRICT_BOUNDS:
+            return True
+        lat_lo, lat_hi, lon_lo, lon_hi = DISTRICT_BOUNDS[district_hint]
+        return lat_lo <= coords[0] <= lat_hi and lon_lo <= coords[1] <= lon_hi
+
+    @staticmethod
+    def _numbered_street_aliases(street_norm: str) -> List[str]:
+        """Sinh các biến thể fallback giữa 'duong so <mã>' và 'duong <mã>' / '<mã>'."""
+        m_ds = re.match(r"^duong\s+so\s+(\d+[a-z0-9]*)$", street_norm)
+        if m_ds:
+            code = m_ds.group(1)
+            return [f"duong {code}", code]
+        m_code = re.match(r"^(\d+[a-z]+)$", street_norm)
+        if m_code:
+            return [f"duong so {m_code.group(1)}"]
+        return []
+
     @classmethod
     def _interpolate_house_on_street(
         cls,
@@ -906,8 +929,12 @@ class SpatialService:
         if not clean_h or not clean_s:
             return None
         st_core = _SHORT_ROAD_PREFIX_RE.sub("", clean_s).strip() or clean_s
+        lookup_keys = [st_core, clean_s] + cls._numbered_street_aliases(clean_s)
+        if st_core != clean_s:
+            lookup_keys.extend(cls._numbered_street_aliases(st_core))
+        lookup_keys = list(dict.fromkeys(k for k in lookup_keys if k))
 
-        pts = house_map.get(st_core) or house_map.get(clean_s)
+        pts = next((house_map[k] for k in lookup_keys if k in house_map), None)
         if not pts and len(st_core) >= 4:
             for k, v in house_map.items():
                 if st_core in k or (len(k) >= 4 and k in st_core):
@@ -936,7 +963,7 @@ class SpatialService:
                             round(c_low[1] + t * (c_high[1] - c_low[1]), 6),
                         )
 
-        poly = polyline_map.get(st_core) or polyline_map.get(clean_s)
+        poly = next((polyline_map[k] for k in lookup_keys if k in polyline_map), None)
         if poly and len(poly) >= 2 and target_num is not None:
             frac = min(0.96, max(0.04, float(target_num) / 600.0))
             pos = frac * (len(poly) - 1)
@@ -968,13 +995,22 @@ class SpatialService:
             return None
 
         road_ids_map, alley_anchors_map = cls._get_road_ids_and_alleys(db_path)
+        primary_keys = [street_norm, f"duong {street_norm}", f"dai lo {street_norm}"]
         candidate_ids = list(
-            dict.fromkeys(
-                road_ids_map.get(street_norm, [])
-                + road_ids_map.get(f"duong {street_norm}", [])
-                + road_ids_map.get(f"dai lo {street_norm}", [])
-            )
+            dict.fromkeys(rid for k in primary_keys for rid in road_ids_map.get(k, []))
         )
+        matched_keys = list(primary_keys)
+        if not candidate_ids:
+            alias_keys = cls._numbered_street_aliases(street_norm)
+            candidate_ids = list(
+                dict.fromkeys(rid for k in alias_keys for rid in road_ids_map.get(k, []))
+            )
+            matched_keys.extend(alias_keys)
+        anchor_keys: Set[str] = {
+            k
+            for k in matched_keys + [_SHORT_ROAD_PREFIX_RE.sub("", k).strip() for k in matched_keys]
+            if k
+        }
         if not candidate_ids:
             cls._SQLITE_BACKBONE_CACHE[cache_key] = None
             return None
@@ -1080,16 +1116,17 @@ class SpatialService:
             cls._SQLITE_BACKBONE_CACHE[cache_key] = None
             return None
 
-        # Thu thập các mốc neo số nhà (hẻm từ SQLite + bảng places nếu có) trong phạm vi ~800m dọc trục
+        # Thu thập các mốc neo số nhà (hẻm từ SQLite + bảng places + danh bạ verified nếu có) trong phạm vi ~800m dọc trục
         raw_anchors_spatial: List[Tuple[int, float]] = []
-        for a_num, a_lat, a_lon in alley_anchors_map.get(street_norm, []):
-            pt = Point(a_lon, a_lat)
-            if backbone.distance(pt) * 111000.0 <= 800.0:
-                raw_anchors_spatial.append((a_num, float(backbone.project(pt, normalized=True))))
+        for a_key in anchor_keys:
+            for a_num, a_lat, a_lon in alley_anchors_map.get(a_key, []):
+                pt = Point(a_lon, a_lat)
+                if backbone.distance(pt) * 111000.0 <= 800.0:
+                    raw_anchors_spatial.append((a_num, float(backbone.project(pt, normalized=True))))
 
         _, places_hn_map = cls._get_sqlite_places_cache(db_path)
         for (p_hn, p_st), (p_coords, _) in places_hn_map.items():
-            if p_st == street_norm:
+            if p_st in anchor_keys:
                 m_int = re.match(r"^(\d+)", p_hn)
                 if m_int:
                     pt = Point(p_coords[1], p_coords[0])
@@ -1097,7 +1134,7 @@ class SpatialService:
                         raw_anchors_spatial.append((int(m_int.group(1)), float(backbone.project(pt, normalized=True))))
 
         for (k_hn, k_st), (k_coords, _) in KNOWN_HOUSE_NUMBER_ADDRESSES.items():
-            if k_st == street_norm:
+            if k_st in anchor_keys:
                 m_int = re.match(r"^(\d+)", k_hn)
                 if m_int:
                     pt = Point(k_coords[1], k_coords[0])
@@ -1166,7 +1203,9 @@ class SpatialService:
             elif q_num >= anchors[-1][0]:
                 n0, p0 = anchors[0]
                 nl, pl = anchors[-1]
-                step = (pl - p0) / max(1, nl - n0)
+                raw_step = (pl - p0) / max(1, nl - n0)
+                max_step = 8.0 / max(total_len_m, 100.0)
+                step = min(raw_step, max_step)
                 frac = min(0.98, pl + (q_num - nl) * step)
             else:
                 frac = anchors[0][1]
@@ -1220,9 +1259,19 @@ class SpatialService:
             return cls.haversine_distance_m(offline_res.coords, coords) <= 2500.0
 
         gmaps_key = os.environ.get("GOOGLE_MAPS_API_KEY")
-        if gmaps_key:
+        if gmaps_key and (offline_res is None or os.environ.get("PYTHON_DOTENV_DISABLED") != "1"):
             try:
                 from src.database.google_maps_service import GoogleMapsService
+                verified_coords = GoogleMapsService.geocode_verified_house_number(
+                    location_name, api_key=gmaps_key
+                )
+                if verified_coords is not None and _accept_online(verified_coords):
+                    return GeocodeResult(
+                        coords=verified_coords,
+                        confidence="exact_housenumber",
+                        matched_name=location_name,
+                        source="google_maps",
+                    )
                 g_coords = GoogleMapsService.geocode(location_name, api_key=gmaps_key, use_fallback=False)
                 if g_coords is not None and _accept_online(g_coords):
                     return GeocodeResult(coords=g_coords, confidence="exact_poi", matched_name=location_name, source="google_maps")
@@ -1453,7 +1502,13 @@ class SpatialService:
         # Bước 2b (Exact SQLite Road Match trên admin_stripped & cleaned_norm)
         for candidate in (admin_stripped, cleaned_norm):
             if candidate and candidate in exact_road_map:
-                return GeocodeResult(coords=exact_road_map[candidate], confidence="street_centroid", matched_name=candidate)
+                road_coords = exact_road_map[candidate]
+                if district_hint and not cls._in_district_bounds(road_coords, district_hint):
+                    road_coords = (
+                        cls._backbone_midpoint_in_district(target_db, candidate, district_hint)
+                        or road_coords
+                    )
+                return GeocodeResult(coords=road_coords, confidence="street_centroid", matched_name=candidate)
             if candidate and candidate in places_poi:
                 p_coords, p_label = places_poi[candidate]
                 return GeocodeResult(coords=p_coords, confidence="exact_poi", matched_name=p_label, source="sqlite_places")
@@ -1485,12 +1540,16 @@ class SpatialService:
                         )
 
         # Bước 4 (Substring SQLite Road & POI Match)
-        sqlite_coords = cls._lookup_road_in_sqlite(cleaned_norm or raw_norm, db_path=target_db)
+        sqlite_coords = cls._lookup_road_in_sqlite(
+            cleaned_norm or raw_norm, db_path=target_db, district_hint=district_hint
+        )
         if sqlite_coords is not None:
             return GeocodeResult(coords=sqlite_coords, confidence="street_centroid", matched_name=cleaned_norm or raw_norm)
 
         if raw_norm != cleaned_norm:
-            sqlite_raw_coords = cls._lookup_road_in_sqlite(raw_norm, db_path=target_db)
+            sqlite_raw_coords = cls._lookup_road_in_sqlite(
+                raw_norm, db_path=target_db, district_hint=district_hint
+            )
             if sqlite_raw_coords is not None:
                 return GeocodeResult(coords=sqlite_raw_coords, confidence="street_centroid", matched_name=raw_norm)
 
@@ -1566,10 +1625,28 @@ class SpatialService:
         return None
 
     @classmethod
+    def _backbone_midpoint_in_district(
+        cls,
+        db_path: str,
+        road_name: str,
+        district_hint: Optional[str],
+    ) -> Optional[Tuple[float, float]]:
+        """Trả về tọa độ trung điểm trục đường nằm trong khung Quận/Huyện gợi ý nếu có."""
+        if not district_hint:
+            return None
+        bb_info = cls._get_road_backbone_and_anchors(db_path, road_name, district_hint)
+        if bb_info is None:
+            return None
+        mid_pt = bb_info[0].interpolate(0.5, normalized=True)
+        bb_coords = (round(float(mid_pt.y), 6), round(float(mid_pt.x), 6))
+        return bb_coords if cls._in_district_bounds(bb_coords, district_hint) else None
+
+    @classmethod
     def _lookup_road_in_sqlite(
         cls,
         normalized_street: str,
         db_path: Optional[str] = None,
+        district_hint: Optional[str] = None,
     ) -> Optional[Tuple[float, float]]:
         """
         Tìm tọa độ (lat, lon) của một con đường bất kỳ từ RAM Cache của bảng road_master + routing_edges.
@@ -1577,21 +1654,38 @@ class SpatialService:
         if not normalized_street or len(normalized_street) < 2:
             return None
 
-        street_list, exact_map = cls._get_sqlite_cache(db_path or cls.DEFAULT_SQLITE_PATH)
+        target_db = db_path or cls.DEFAULT_SQLITE_PATH
+        street_list, exact_map = cls._get_sqlite_cache(target_db)
         if not street_list:
             return None
 
-        if normalized_street in exact_map:
-            return exact_map[normalized_street]
+        out_of_district_exact: Optional[Tuple[float, float]] = None
+        for cand in [normalized_street] + cls._numbered_street_aliases(normalized_street):
+            if cand in exact_map:
+                coords = exact_map[cand]
+                if cls._in_district_bounds(coords, district_hint):
+                    return coords
+                bb_coords = cls._backbone_midpoint_in_district(target_db, cand, district_hint)
+                if bb_coords is not None:
+                    return bb_coords
+                if cand == normalized_street and out_of_district_exact is None:
+                    out_of_district_exact = coords
 
         if len(normalized_street) < 4:
-            return None
+            return out_of_district_exact
 
+        fallback_coords: Optional[Tuple[float, float]] = out_of_district_exact
         for road_norm, coords in street_list:
             if normalized_street in road_norm or (len(road_norm) >= 4 and road_norm in normalized_street):
-                return coords
+                if cls._in_district_bounds(coords, district_hint):
+                    return coords
+                bb_coords = cls._backbone_midpoint_in_district(target_db, road_norm, district_hint)
+                if bb_coords is not None:
+                    return bb_coords
+                if fallback_coords is None:
+                    fallback_coords = coords
 
-        return None
+        return fallback_coords
 
     @staticmethod
     def haversine_distance_m(coord1: Tuple[float, float], coord2: Tuple[float, float]) -> float:

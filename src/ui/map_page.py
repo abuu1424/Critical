@@ -26,11 +26,13 @@ from src.ui.charts import build_ors_elevation_chart
 from src.ui.copy_button import copy_button
 from src.ui.embed import embed_hidden_script
 from src.ui.flood_data_explainer import render_flood_data_explainer
+from src.ui.flood_overview import load_flood_overview
 from src.ui.liquid_glass_theme import render_route_results_cards
 from src.ui.maps import render_2d_route_map, render_3d_map, render_default_support_map
 from src.ui.i18n import current_lang, t
 from src.ui.my_location import ERROR_MESSAGES, accuracy_note, location_from_payload, render_my_location_button
 from src.ui.rain_sensitivity_panel import render_rain_sensitivity
+from src.ui.safe_render import ROUTE_ERROR_KEY, ROUTE_ERROR_MESSAGE, record_ui_error, render_safely
 from src.ui.route_depth import path_max_water_depth_cm
 from src.ui.route_warnings import snap_gap_warnings
 from src.ui.session_actions import handle_user_chat_submit, run_route_search_from_form
@@ -580,26 +582,37 @@ def _render_map_viewport(
     handle_chat_submit_fn: Callable[..., None],
 ) -> None:
     """Khung điều khiển chế độ bản đồ 3D/2D/ORS/DEM3D, lớp hiển thị và nút Hỏi AI nổi."""
+    has_route = bool(trace and getattr(trace, "computation", None))
     with st.container(border=True, key="map_panel"):
         ctrl_left, ctrl_mid, ctrl_right = st.columns([1.35, 1.0, 0.75], vertical_alignment="bottom")
-        with ctrl_left:
-            map_mode_options = ["3D", "2D", "ORS", "DEM3D"]
-            map_mode = st.selectbox(
-                "Chế độ bản đồ",
-                options=map_mode_options,
-                index=map_mode_options.index(st.session_state.get("active_map_mode", "3D")),
-                format_func=lambda m: {
-                    "3D": "Bản đồ 3D đô thị",
-                    "2D": "Bản đồ 2D lộ trình",
-                    "ORS": "Mặt cắt cao độ",
-                    "DEM3D": "Địa hình 3D",
-                }[m],
-                label_visibility="collapsed",
-                key="ui_map_mode_radio",
-            )
-            st.session_state["active_map_mode"] = map_mode
-        with ctrl_mid:
-            show_water, show_buildings, show_routes = render_map_layer_picker(map_mode)
+        if not has_route:
+            # Chưa có tuyến: bản đồ luôn là bản đồ tình hình ngập 2D. Trước đây vẫn hiện ô "Bản đồ 3D đô thị" và
+            # "Lớp hiển thị", người xem tưởng đang xem 3D và bấm đổi chế độ mà không có tác dụng.
+            with ctrl_left:
+                st.markdown(
+                    '<div class="map-empty-title"><b>Bản đồ tình hình ngập</b></div>', unsafe_allow_html=True,
+                )
+            with ctrl_mid:
+                st.caption("Tìm đường để xem 3D, mặt cắt và địa hình dọc tuyến.")
+        else:
+            with ctrl_left:
+                map_mode_options = ["3D", "2D", "ORS", "DEM3D"]
+                map_mode = st.selectbox(
+                    "Chế độ bản đồ",
+                    options=map_mode_options,
+                    index=map_mode_options.index(st.session_state.get("active_map_mode", "3D")),
+                    format_func=lambda m: {
+                        "3D": "Bản đồ 3D đô thị",
+                        "2D": "Bản đồ 2D lộ trình",
+                        "ORS": "Mặt cắt cao độ",
+                        "DEM3D": "Địa hình 3D",
+                    }[m],
+                    label_visibility="collapsed",
+                    key="ui_map_mode_radio",
+                )
+                st.session_state["active_map_mode"] = map_mode
+            with ctrl_mid:
+                show_water, show_buildings, show_routes = render_map_layer_picker(map_mode)
         with ctrl_right:
             if st.button(
                 "Thu gọn" if is_full else "Toàn màn hình",
@@ -673,7 +686,7 @@ def _render_map_viewport(
                     rain_level=rain_for_map, tide_level=tide_for_map, vehicle_type=current_vehicle_enum,
                 )
         else:
-            render_default_support_map(map_height=target_map_h)
+            render_default_support_map(map_height=target_map_h, overview=load_flood_overview(orchestrator))
 
         render_map_ai_fab(orchestrator, handle_chat_submit_fn=handle_chat_submit_fn)
 
@@ -855,25 +868,32 @@ def render_page_map(
                     """,
                     unsafe_allow_html=True,
                 )
-                if preset_tide_level is None and not preset_dep_time:
-                    # Tìm đường thường (không phải kịch bản mẫu): tính mực triều lúc này (giờ Việt Nam).
-                    # Trước đây truyền None nên pipeline bỏ qua triều, kể cả lúc triều cường.
-                    tide_row = tide_now(orchestrator.db_manager)
-                    if tide_row is not None:
-                        preset_tide_level = float(tide_row["muc_nuoc_hon_dau"])
-                        preset_dep_time = now_vn().strftime("%Y-%m-%d %H:%M")
-                _run_route_search(
-                    orchestrator=orchestrator,
-                    origin_text=st.session_state["origin_input"],
-                    dest_text=st.session_state["dest_input"],
-                    rain_level=rain_options[st.session_state["rain_select"]][1],
-                    vehicle_type=current_vehicle_enum,
-                    force_offline=st.session_state.get("force_offline_mode", False),
-                    tide_level=preset_tide_level,
-                    departure_time=preset_dep_time,
-                )
-                st.session_state[SCROLL_TO_MAP_FLAG] = True
+                st.session_state.pop(ROUTE_ERROR_KEY, None)
+                try:
+                    if preset_tide_level is None and not preset_dep_time:
+                        # Tìm đường thường (không phải kịch bản mẫu): tính mực triều lúc này (giờ Việt Nam).
+                        # Trước đây truyền None nên pipeline bỏ qua triều, kể cả lúc triều cường.
+                        tide_row = tide_now(orchestrator.db_manager)
+                        if tide_row is not None:
+                            preset_tide_level = float(tide_row["muc_nuoc_hon_dau"])
+                            preset_dep_time = now_vn().strftime("%Y-%m-%d %H:%M")
+                    _run_route_search(
+                        orchestrator=orchestrator,
+                        origin_text=st.session_state["origin_input"],
+                        dest_text=st.session_state["dest_input"],
+                        rain_level=rain_options[st.session_state["rain_select"]][1],
+                        vehicle_type=current_vehicle_enum,
+                        force_offline=st.session_state.get("force_offline_mode", False),
+                        tide_level=preset_tide_level,
+                        departure_time=preset_dep_time,
+                    )
+                    st.session_state[SCROLL_TO_MAP_FLAG] = True
+                except Exception as exc:  # lỗi pipeline: báo dưới nút, giữ nguyên tuyến cũ và form
+                    record_ui_error("Tìm đường", exc)
+                    st.session_state[ROUTE_ERROR_KEY] = True
                 st.rerun()
+            if st.session_state.get(ROUTE_ERROR_KEY):
+                st.warning(ROUTE_ERROR_MESSAGE, icon=":material/error:")
 
             # Lên kế hoạch theo dự báo mưa/triều (khối thu gọn; kết quả hiện cạnh hoặc phía trên bản đồ)
             render_trip_plan_form(
@@ -891,7 +911,11 @@ def render_page_map(
     with col_main:
         if plan_slot is None:
             render_trip_plan_results(*plan_args)
-        _render_map_viewport(orchestrator, trace, current_vehicle_enum, is_full, handle_chat_submit_fn)
-        _render_turn_by_turn_timeline(trace)
+        # Bản đồ (tile mạng, PyDeck/WebGL, Folium) là phần dễ lỗi nhất: bọc riêng để form bên trái vẫn dùng được.
+        render_safely(
+            "Khung bản đồ", _render_map_viewport,
+            orchestrator, trace, current_vehicle_enum, is_full, handle_chat_submit_fn,
+        )
+        render_safely("Chỉ dẫn từng chặng", _render_turn_by_turn_timeline, trace)
     if st.session_state.pop(SCROLL_TO_MAP_FLAG, False):
         embed_hidden_script(_SCROLL_TO_MAP_JS, key="fa_hidden_js_scroll_map")

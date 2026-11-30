@@ -2,16 +2,24 @@
 
 import html
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 import streamlit as st
 
 from src.ai.conversation_context import ChatContext
 from src.ai.question_bank import get_question_categories
+from src.database.db_manager import DEFAULT_DB_PATH
 from src.database.firebase_service import FirebaseCommunityService
+from src.database.report_locator import nearest_road
+from src.deterministic.coordinate_input import parse_coordinates
+from src.deterministic.spatial_utils import SpatialService
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 from src.ui.liquid_glass_theme import render_chat_history
+from src.ui.my_location import ERROR_MESSAGES as LOCATION_ERRORS, coords_from_payload, render_my_location_button
+from src.ui.report_location import ReportPlace, place_caption, resolve_report_place
+from src.ui.safe_render import record_ui_error
 from src.ui.session_actions import (
     handle_user_chat_submit,
     render_address_autocomplete_suggestions,
@@ -125,7 +133,7 @@ def _render_agent_ui_actions(last_assistant_msg: Any, msg_count: int) -> None:
                     st.session_state.pop("ui_wx_area", None)
                 if act_type == "prefill_report" and act.get("report_road"):
                     st.session_state["report_road_input"] = act["report_road"]
-                    st.session_state.pop("ui_report_road_field", None)
+                    st.session_state[REPORT_FIELD_SYNC] = True
                 if target_page and target_page != st.session_state.get("active_page"):
                     st.session_state["page_pending"] = target_page
                 st.rerun()
@@ -310,6 +318,72 @@ def _render_firebase_auth_and_sync_panel() -> FirebaseCommunityService:
     return fb_svc
 
 
+REPORT_FIELD = "ui_report_road_field"
+REPORT_FIELD_SYNC = "report_field_sync_pending"
+
+
+def apply_report_field_sync(state: Any) -> None:
+    """Gọi trước khi vẽ ô địa điểm báo ngập: chép `report_road_input` vào ô nếu có hẹn cập nhật.
+
+    Xóa khóa của ô rồi st.rerun() không đủ: trình duyệt gửi lại giá trị cũ nên ô vẫn trống (lỗi tab Bản đồ đã
+    gặp, xem `map_page._sync_route_field`). Hẹn bằng cờ riêng, hoặc bằng `_route_field_sync` khi người dùng bấm
+    một gợi ý địa chỉ (hàm gợi ý dùng chung với tab Bản đồ).
+    """
+    pending = list(state.get("_route_field_sync", []) or [])
+    if REPORT_FIELD in pending:
+        state["_route_field_sync"] = [k for k in pending if k != REPORT_FIELD]
+        state[REPORT_FIELD_SYNC] = True
+    if state.pop(REPORT_FIELD_SYNC, False) or REPORT_FIELD not in state:
+        state[REPORT_FIELD] = state.get("report_road_input", "")
+
+
+REPORT_GPS_KEY = "report_gps_location"  # {"label": tên đường đã điền, "lat": ..., "lon": ...}
+
+
+def _db_path(orchestrator: Any) -> str:
+    return getattr(getattr(orchestrator, "db_manager", None), "db_path", None) or DEFAULT_DB_PATH
+
+
+def _resolve_place(orchestrator: Any, text: str) -> ReportPlace:
+    """Đoạn đường báo cáo sẽ được gắn vào (chỉ dùng bộ định vị ngoại tuyến, không gọi mạng)."""
+    db_path = _db_path(orchestrator)
+
+    def geocode(query: str) -> Any:
+        coords = parse_coordinates(query)
+        if coords is not None:
+            return SimpleNamespace(coords=coords, confidence="exact_poi")
+        return SpatialService.geocode_offline_with_metadata(query)
+
+    return resolve_report_place(
+        text, st.session_state.get(REPORT_GPS_KEY),
+        geocode=geocode, locate=lambda lat, lon: nearest_road(lat, lon, db_path=db_path),
+    )
+
+
+def _render_report_gps_button(orchestrator: Any) -> None:
+    """Nút "Báo tại vị trí của tôi": điền tên đường gần nhất và nhớ tọa độ để gắn báo cáo đúng đoạn."""
+    payload = render_my_location_button(
+        key="floodaware-report-location",
+        label="Báo tại vị trí của tôi",
+        help_text="Lấy vị trí hiện tại để gắn báo cáo vào đúng đoạn đường bạn đang đứng",
+    )
+    if payload is None:
+        return
+    coords, error = coords_from_payload(payload)
+    if error is not None:
+        st.warning(tr(LOCATION_ERRORS[error]), icon=":material/location_off:")
+        return
+    road = nearest_road(coords[0], coords[1], db_path=_db_path(orchestrator))
+    if road is None:
+        st.warning(tr("Không có đoạn đường nào trong khoảng 60 m quanh bạn. Hãy gõ tên đường hoặc số nhà."),
+                   icon=":material/location_off:")
+        return
+    st.session_state[REPORT_GPS_KEY] = {"label": road.road_name, "lat": coords[0], "lon": coords[1]}
+    st.session_state["report_road_input"] = road.road_name
+    st.session_state[REPORT_FIELD_SYNC] = True
+    st.rerun()
+
+
 def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list:
     """Render form báo ngập cộng đồng (Autocomplete + mức ngập + đồng thuận EWMA) và trả về log gần đây."""
     fb_svc = FirebaseCommunityService()
@@ -326,9 +400,9 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
         unsafe_allow_html=True,
     )
 
+    apply_report_field_sync(st.session_state)
     rep_road = st.text_input(
         "Đường hoặc địa điểm bạn thấy",
-        value=st.session_state.get("report_road_input", ""),
         placeholder="Gõ số nhà, tên đường (VD: 15 trần xuân, Huỳnh Tấn Phát)...",
         key="ui_report_road_field",
     )
@@ -340,8 +414,14 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
         widget_key="ui_report_road_field",
         prefix_id="report",
     )
+    _render_report_gps_button(orchestrator)
 
-    recent_logs = orchestrator.db_manager.get_recent_user_feedback(limit=20)
+    try:
+        recent_logs = orchestrator.db_manager.get_recent_user_feedback(limit=20)
+    except Exception as exc:  # CSDL bị khóa/thiếu: vẫn cho gửi báo ngập, dòng thời gian để trống
+        record_ui_error("Lịch sử báo ngập", exc)
+        st.caption("Chưa đọc được lịch sử báo ngập. Bạn vẫn có thể gửi báo ngập mới.")
+        recent_logs = []
 
     report_levels = {
         "dry": "Khô ráo · 0 cm",
@@ -363,8 +443,9 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
 
     depth_map = {"dry": 0.0, "shallow": 20.0, "deep": 55.0}
     fb_target_road = st.session_state["report_road_input"].strip()
+    place = _resolve_place(orchestrator, fb_target_road)
     if fb_target_road:
-        st.caption("Báo cáo theo tên đường được lưu để mọi người cùng xem; tuyến đường chỉ thay đổi khi xác định được đoạn cụ thể.")
+        st.caption(place_caption(place))
 
     if st.button(
         "Gửi báo cáo",
@@ -374,11 +455,17 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
         key="btn_submit_flood_report",
         disabled=not (fb_target_road and sel_status),
     ):
+        # Có tọa độ (GPS hoặc địa chỉ chính xác) thì gửi kèm tên đường của đoạn gần nhất để máy chủ gắn đúng đoạn,
+        # nhờ đó báo cáo được tính vào luật đồng thuận ≥ 3 báo cáo / 60 phút. Trước đây chỉ gửi tên đường.
         res_fb = orchestrator.record_community_feedback(
-            edge_or_road_name=fb_target_road,
+            edge_or_road_name=place.road_name,
             reported_status=sel_status,
             water_depth_cm=depth_map[sel_status],
+            latitude=place.latitude,
+            longitude=place.longitude,
+            location_source=place.source,
         )
+        st.session_state.pop(REPORT_GPS_KEY, None)
         fb_user = st.session_state.get("firebase_user")
         cloud_synced = False
         if fb_user and fb_user.get("idToken") and fb_svc.is_configured():

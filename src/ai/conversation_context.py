@@ -8,7 +8,7 @@ import time
 import logging
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -45,6 +45,7 @@ class PendingTask(str, Enum):
     REPORT = "report"
     FLOOD_CHOICE = "flood_choice"
     FLOOD_LOOKUP = "flood_lookup"
+    ROUTE_STATUS = "route_status"
 
 
 class SemanticTurn(BaseModel):
@@ -107,6 +108,8 @@ class ChatContext:
     report_status: Optional[FloodReportStatus] = None
     report_depth_cm: Optional[float] = None
     flood_subject: Optional[str] = None
+    status_focus: Optional[Literal["weather", "flood", "both"]] = None
+    status_weather_query: Optional[str] = None
 
     @property
     def pending(self) -> bool:
@@ -142,6 +145,8 @@ class ChatTurnResult:
     provider: Optional[str] = None
     follow_up_questions: tuple[str, ...] = ()
     queried_flood_road: Optional[str] = None
+    queried_weather_place: Optional[str] = None
+    weather_status_query: Optional[str] = None
 
 
 class SemanticConflict(ValueError):
@@ -291,10 +296,10 @@ def _secondary_weather_area(raw_query: str) -> Optional[str]:
 def _is_status_question(raw_query: str) -> bool:
     """Keep a question about rain or flooding separate from an observation."""
     text = normalize_for_security(raw_query)
-    return bool(
+    return StaticFallbackExtractor.asks_flood_status(raw_query, text) or bool(
         is_area_status_question(raw_query)
         and ("?" in raw_query or _RAIN_QUESTION.search(text)
-             or StaticFallbackExtractor.asks_flood_status_choice(text) or re.search(
+             or re.search(
             r"\b(?:khong|ko|k|hong|hok)$|\b(?:hay chi|sao|the nao|vay)\b", text
         ))
         and not re.match(r"^(?:bao ngap|bao cao|canh bao ngap)\b", text)
@@ -348,8 +353,57 @@ def _known_origin_before_destination(raw_query: str) -> Optional[str]:
 
 
 _NEW_REPORT = re.compile(r"\b(?:bao|bao cao)\s+(?:ngap\s+)?(?:cho|diem|noi)\s+(?:khac|moi)\b")
-_REPORT_PLACE_CUE = re.compile(r"\b(?:tai|ngap o|ngap tren|nga tu|duong)\s+(?!do\b|day\b)\w")
-_NEGATED_DEPTH = re.compile(r"\b(?:khong|chua)\s+ngap\s+(?:toi|den|ngang|qua|cham|nua)\b")
+_REPORT_PLACE_CUE = re.compile(r"\b(?:tai|o(?!\s+to\b)|gan|tren|nga tu|duong)\s+(?!do\b|day\b)[a-z]")
+_REPORT_PLACE_BEFORE_OBSERVATION = re.compile(
+    r"^\s*(?P<place>.+?)\s+(?:(?:đang|dang|bị|bi|có|co)\s+)?"
+    r"(?:ngập|ngap|nước|nuoc|khô ráo|kho rao)\b", re.I,
+)
+
+
+def _report_place_hints(raw_query: str) -> tuple[str, ...]:
+    """Collect distinct subjects of flood observations, including unresolved names."""
+    text = re.sub(
+        r"^\s*(?:báo ngập|bao ngap|báo cáo ngập|bao cao ngap)\s*:\s*", "", raw_query, flags=re.I,
+    )
+    clauses = []
+    for sentence in re.split(r"[,;!?]|\.(?=\s)", text):
+        parts = re.split(r"\s+(?:và|va)\s+|(?<!không)(?<!khong)\s+(?:còn|con)\s+", sentence, flags=re.I)
+        if all(_REPORT_PLACE_BEFORE_OBSERVATION.match(part) for part in parts):
+            clauses.extend(parts)
+        else:
+            clauses.append(sentence)
+    hints: dict[str, str] = {}
+    for clause in clauses:
+        match = _REPORT_PLACE_BEFORE_OBSERVATION.match(clause)
+        if not match:
+            continue
+        place = re.sub(
+            r"^(?:(?:mình|minh|tôi|toi|em)\s+(?:thấy|thay|đang ở|dang o)\s+)?"
+            r"(?:(?:tại|tai|ở|o)\s+(?!(?:đó|do|đây|day)\b))?",
+            "", match["place"].strip(), flags=re.I,
+        )
+        normalized = normalize_for_security(place)
+        if place and not re.match(
+            r"^(?:bao|canh bao|cap nhat|mua|nuoc|muc nuoc|cho minh|cho nay|duong nay|"
+            r"o do|tai do|o day|minh|toi|em|khong|chua|tu|di|tim duong|lo trinh)\b",
+            normalized,
+        ):
+            hints.setdefault(normalized, place)
+    return tuple(hints.values())
+
+
+def _report_location_from_context(
+    raw_query: str, context: ChatContext, *, has_new_place: bool,
+) -> Optional[str]:
+    """Reuse the saved location only for an observation about the same place."""
+    text = normalize_for_security(raw_query)
+    if has_new_place or not context.pending_report or _REPORT_PLACE_CUE.search(text):
+        return None
+    if (StaticFallbackExtractor.stated_report_status(text) is not None
+            or StaticFallbackExtractor.report_measurements(raw_query)
+            or re.search(r"\b(?:o do|tai do|o day|cho nay|duong nay)\b", text)):
+        return context.report_location
+    return None
 
 
 def _report_turn(
@@ -358,13 +412,13 @@ def _report_turn(
     """Use user-stated measurements and keep an unfinished report in the session."""
     text = normalize_for_security(raw_query)
     depths = set(StaticFallbackExtractor.report_measurements(raw_query))
-    negated = bool(_NEGATED_DEPTH.search(text))
+    negated = StaticFallbackExtractor.negates_report_depth(text)
     uncertain = negated or len(depths) > 1 or None in depths
     status = StaticFallbackExtractor.stated_report_status(text)
     if uncertain:
         draft = replace(draft, report_depth_cm=None, report_status=None)
         question = (
-            "Mình hiểu nước chưa tới mức đó. Bạn thấy nước tới mức nào?"
+            "Bạn thấy nước tới mức nào? Nếu biết, cho mình độ sâu quan sát được nhé."
             if negated else "Bạn xác nhận giúp mình một độ sâu ngập và đơn vị đo nhé."
         )
         return ChatTurnResult(ChatKind.REPORT, draft, clarification=question, source=source)
@@ -414,18 +468,143 @@ def _report_draft(
     )
 
 
-def _explicit_route_order(raw_query: str, parsed: SemanticTurn) -> tuple[bool, bool]:
-    """Check whether the two quoted names occur in each explicit travel direction."""
-    origin = _evidence(raw_query, parsed, "origin")
-    destination = _evidence(raw_query, parsed, "destination")
+def _explicit_route_order(
+    raw_query: str, origin: Optional[str], destination: Optional[str],
+) -> tuple[bool, bool, bool]:
+    """Find affirmative directions and whether a direction was explicitly denied."""
     if not origin or not destination:
-        return False, False
-    start, end = (re.escape(normalize_for_security(place)) for place in (origin, destination))
-    text = normalize_for_security(raw_query)
+        return False, False, False
+    prefixes = "|".join(re.escape(prefix) for prefix in _PLACE_TYPE_PREFIXES)
+    query = f" {normalize_for_security(raw_query)} "
+    names = []
+    for place in (origin, destination):
+        name = normalize_for_security(place)
+        if f" {name} " not in query:
+            name = re.sub(rf"^(?:{prefixes})", "", name, count=1)
+        names.append(rf"(?:{prefixes})?{re.escape(name)}")
+    start, end = names
     between = r"\s+(?:den|toi|ve|sang|qua)\s+"
-    return (
-        bool(re.search(rf"\btu\s+{start}{between}{end}\b", text)),
-        bool(re.search(rf"\btu\s+{end}{between}{start}\b", text)),
+    clauses = re.split(r"[,;.!?]|\b(?:nhưng|nhung|mà|ma|thay vào đó|thay vao do)\b", raw_query, flags=re.I)
+    directions = set()
+    denied = False
+    for source, target, forward in ((start, end, True), (end, start, False)):
+        pattern = (
+            rf"(?:\btu\s+{source}{between}{target}"
+            rf"|\b(?:di|den|toi|ve|sang|qua)\s+{target}\s+tu\s+{source}"
+            rf"|^{source}{between}{target})\b"
+        )
+        for clause in clauses:
+            text = normalize_for_security(clause)
+            for match in re.finditer(pattern, text):
+                if re.search(
+                    r"\b(?:khong|chua|chang)(?:\s+(?:muon|can|nen|di|xuat phat))*\s*$",
+                    text[:match.start()],
+                ):
+                    denied = True
+                else:
+                    directions.add(forward)
+    return True in directions, False in directions, denied
+
+
+_ORIGIN_REFERENCE = r"(?:diem di|noi xuat phat|diem xuat phat)"
+_DESTINATION_REFERENCE = r"(?:diem den|noi den|dich den|diem toi)"
+_ENDPOINT_REFERENCE = re.compile(rf"\b(?:{_ORIGIN_REFERENCE}|{_DESTINATION_REFERENCE})\b")
+_WEATHER_STATUS_WORDS = re.compile(r"\b(?:mua|thoi tiet|nhiet do|do am|toc do gio)\b")
+_FLOOD_STATUS_WORDS = re.compile(r"\bngap\b")
+
+
+def _separate_area_weather_question(raw_query: str) -> tuple[str, Optional[str]]:
+    """Separate a named area's weather question from an endpoint flood question."""
+    clauses = re.split(r"[,;]|(?<=[?!])\s*|\s+(?:còn|con|và|va)\s+", raw_query, flags=re.I)
+    weather_clauses = []
+    for index, clause in enumerate(clauses):
+        text = normalize_for_security(clause)
+        if (_WEATHER_STATUS_WORDS.search(text) and _area_in_text(clause)
+                and not (_FLOOD_STATUS_WORDS.search(text) or _ENDPOINT_REFERENCE.search(text))):
+            weather_clauses.append(index)
+    if len(weather_clauses) == 1:
+        weather = clauses.pop(weather_clauses[0]).strip()
+        remaining = " ".join(clauses)
+        if _FLOOD_STATUS_WORDS.search(normalize_for_security(remaining)):
+            return remaining, weather
+    return raw_query, None
+
+
+def _resolve_route_status(raw_query: str, context: ChatContext, source: str) -> Optional[ChatTurnResult]:
+    """Resolve a read-only status question about a route endpoint in the session."""
+    text = normalize_for_security(raw_query)
+    choosing = context.pending_task is PendingTask.ROUTE_STATUS
+    use_origin = use_destination = False
+    focus: Optional[Literal["weather", "flood", "both"]] = None
+    weather_query: Optional[str] = None
+    if choosing and context.status_focus:
+        use_origin = bool(re.fullmatch(_ORIGIN_REFERENCE, text)) or bool(
+            context.origin and text == normalize_for_security(context.origin)
+        )
+        use_destination = bool(re.fullmatch(_DESTINATION_REFERENCE, text)) or bool(
+            context.destination and text == normalize_for_security(context.destination)
+        )
+        if use_origin or use_destination:
+            focus = context.status_focus
+            weather_query = context.status_weather_query
+    if focus is None:
+        if not is_area_status_question(raw_query) or not (
+            _is_status_question(raw_query) or re.search(r"\b(?:xem|kiem tra)\b", text)
+        ):
+            return None
+        primary_query, weather_query = _separate_area_weather_question(raw_query)
+        text = normalize_for_security(primary_query)
+        use_origin = bool(re.search(rf"\b{_ORIGIN_REFERENCE}\b", text))
+        use_destination = bool(re.search(rf"\b{_DESTINATION_REFERENCE}\b", text))
+        there = bool(re.search(r"\b(?:o do|tai do|cho do|noi do)\b", text))
+        if not (use_origin or use_destination or (there and not context.pending_report)):
+            return None
+        if not (context.origin or context.destination) and there and not (use_origin or use_destination):
+            return None
+        if weather_query is None and _WEATHER_STATUS_WORDS.search(text):
+            weather_query = primary_query
+        weather = weather_query is not None
+        flood = bool(_FLOOD_STATUS_WORDS.search(text))
+        if not (weather or flood):
+            return None
+        focus = "both" if weather and flood else "flood" if flood else "weather"
+
+    if use_origin != use_destination:
+        place = context.origin if use_origin else context.destination
+        if place is None:
+            label = "điểm đi" if use_origin else "điểm đến"
+            return ChatTurnResult(
+                ChatKind.WEATHER, context, source=source,
+                clarification=f"Bạn cho mình tên {label} để kiểm tra nhé.",
+            )
+    elif context.origin and context.destination and (
+        normalize_for_security(context.origin) != normalize_for_security(context.destination)
+    ):
+        return ChatTurnResult(
+            ChatKind.WEATHER,
+            replace(context, pending_task=PendingTask.ROUTE_STATUS, status_focus=focus,
+                    status_weather_query=weather_query),
+            source=source, follow_up_questions=("Điểm đi", "Điểm đến"),
+            clarification=f"Bạn muốn kiểm tra ở {context.origin} (điểm đi) hay {context.destination} (điểm đến)?",
+        )
+    else:
+        place = context.origin or context.destination
+        if place is None:
+            return ChatTurnResult(ChatKind.WEATHER, context, source=source,
+                                  clarification="Bạn muốn mình kiểm tra ở địa điểm nào?")
+
+    if choosing:
+        context = replace(context, pending_task=PendingTask.NONE, status_focus=None, status_weather_query=None)
+    weather_place = place
+    if weather_query and not _ENDPOINT_REFERENCE.search(normalize_for_security(weather_query)):
+        weather_area = _area_in_text(weather_query)
+        if weather_area:
+            weather_place = AREA_REFERENCES[weather_area].area
+    return ChatTurnResult(
+        ChatKind.WEATHER, context, source=source,
+        queried_weather_place=weather_place if focus in ("weather", "both") else None,
+        queried_flood_road=place if focus in ("flood", "both") else None,
+        weather_status_query=weather_query,
     )
 
 
@@ -529,6 +708,7 @@ def _result_from_model(raw_query: str, parsed: SemanticTurn, context: ChatContex
             location = None
         names = StaticFallbackExtractor.report_location_mentions(normalized_query)
         quoted = _evidence(raw_query, parsed, "report_location")
+        hint = next(iter(_report_place_hints(raw_query)), None)
         if (
             not location and len(names) == 1 and quoted
             and normalize_for_security(quoted).removeprefix("duong ") == normalize_for_security(names[0])
@@ -536,17 +716,27 @@ def _result_from_model(raw_query: str, parsed: SemanticTurn, context: ChatContex
             == normalize_for_security(names[0])
         ):
             location = names[0]
-        if not location and not parsed.report_location and not _REPORT_PLACE_CUE.search(normalized_query):
-            if not reset and not names:
-                location = context.report_location
+        # A name mentioned in another clause cannot override the subject of the observation.
+        if location and hint and not _evidence(hint, parsed, "report_location"):
+            location = None
+        if not location and not reset:
+            location = _report_location_from_context(
+                raw_query, context, has_new_place=bool(parsed.report_location or names or hint),
+            )
+        reset |= bool(context.report_location and location != context.report_location)
         draft = _report_draft(context, location, area, reset=reset)
-        return _report_turn(raw_query, draft, source="llm")
+        return _report_turn(
+            raw_query, draft, source="llm",
+            clarification=f"Bạn thấy ngập ở đoạn đường hoặc điểm nào tại {hint}?" if hint and not location else None,
+        )
 
     origin_match = _place(raw_query, parsed, "origin", context)
     destination_match = _place(raw_query, parsed, "destination", context)
     if origin_match.value and destination_match.value and origin_match.value != destination_match.value:
-        forward, reverse = _explicit_route_order(raw_query, parsed)
-        if forward and reverse:
+        forward, reverse, denied = _explicit_route_order(
+            raw_query, _evidence(raw_query, parsed, "origin"), _evidence(raw_query, parsed, "destination"),
+        )
+        if (forward and reverse) or (denied and not (forward or reverse)):
             return ChatTurnResult(
                 ChatKind.ROUTE, context, clarification="Bạn muốn đi từ đâu và đến đâu?",
                 source="llm",
@@ -686,8 +876,11 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
     """Keep a limited, clearly labeled offline path when a model is unavailable."""
     text = normalize_for_security(raw_query)
     asks_how_to_report = (
-        bool(re.search(r"\b(?:muon|can|cach)\s+bao\b", text))
-        and bool(re.search(r"\b(?:cung cap|lam sao|the nao|gi)\b", text))
+        bool(re.search(r"\bcach\s+(?:gui\s+)?(?:bao ngap|bao cao (?:ngap|diem ngap))\b", text))
+        or (
+            bool(re.search(r"\b(?:muon|can|cach)\s+bao\b", text))
+            and bool(re.search(r"\b(?:cung cap|lam sao|the nao|gi|o dau|cho nao)\b", text))
+        )
     )
     if asks_how_to_report and not re.search(r"\b\d+\s*(?:cm|m|tac)\b", text):
         return ChatTurnResult(ChatKind.HELP, context)
@@ -711,7 +904,11 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
             area=short_area,
         )
     explicit_rain = explicit_rain_level(_rain_statement(text))
-    has_explicit_pair = bool(re.search(r"\btu\b.+\b(?:den|ve|toi|sang|qua|di|ra)\b", text))
+    has_explicit_pair = bool(re.search(
+        r"\btu\b(?!\s+\d+(?:\s+\d+)?(?:\s*(?:cm|met|m|tac))?\s+(?:den|toi)\s+\d+\b)"
+        r".+\b(?:den|ve|toi|sang|qua|di|ra)\b",
+        text,
+    ))
     if context.origin and context.destination and not has_explicit_pair:
         endpoint_update = re.match(
             r"^\s*(?:đổi|doi|sửa|sua|thay)\s+(?:điểm|diem)\s+"
@@ -745,35 +942,47 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
             )
             return _saved_route_turn(updated, (new_place.correction,) if new_place.correction else ())
     intent = StaticFallbackExtractor.extract(raw_query)
+    has_explicit_route_syntax = has_explicit_pair or bool(
+        re.search(r"\b(?:tim duong|chi duong|di duong nao|di nga nao|lo trinh|di den|di toi|di tu)\b", text)
+    )
     report_followup = context.pending_report and not (
-        (intent.origin and intent.destination)
-        or re.search(r"\b(?:di|tim|chi)\s+(?:duong|toi|den|tu)\b|^tu\s+", text)
+        (intent.origin and intent.destination) or has_explicit_route_syntax
+    )
+    uncertain_observation = not has_explicit_route_syntax and (
+        StaticFallbackExtractor.negates_report_depth(text)
+        or (re.search(r"\b(?:bao ngap|ngap|nuoc)\b", text)
+            and StaticFallbackExtractor.report_measurements(raw_query))
     )
     if not _is_status_question(raw_query) and (
-        report_followup or intent.is_community_report or _NEGATED_DEPTH.search(text) or _NEW_REPORT.search(text)
+        report_followup or intent.is_community_report or uncertain_observation or _NEW_REPORT.search(text)
     ):
         named_places = StaticFallbackExtractor.report_location_mentions(text)
+        hint = next(iter(_report_place_hints(raw_query)), None)
+        if hint:
+            subject = f" {normalize_for_security(hint)} "
+            named_places = [place for place in named_places if f" {normalize_for_security(place)} " in subject]
         reset = not context.pending_report or bool(_NEW_REPORT.search(text))
-        candidate = named_places[0] if len(named_places) == 1 else intent.report_location
+        candidate = named_places[0] if len(named_places) == 1 else hint or intent.report_location
         if report_followup and not candidate and not intent.is_community_report:
             candidate = raw_query
         # A catalog road name is enough for a road-level report, even if it has many segments.
         location = candidate if candidate in named_places else _fallback_place(candidate).value
         if location and normalize_for_security(location) in _AREA_MAP:
             location = None
-        if not location and not reset and not named_places and not _REPORT_PLACE_CUE.search(text):
-            location = context.report_location
+        if not location and not reset:
+            location = _report_location_from_context(raw_query, context, has_new_place=bool(named_places or hint))
         if len(named_places) > 1 and report_followup:
             location = None
+        reset |= bool(context.report_location and location != context.report_location)
         draft = _report_draft(context, location, _area_in_text(raw_query) or context.area, reset=reset)
-        return _report_turn(raw_query, draft, source="rule_based_fallback")
+        return _report_turn(
+            raw_query, draft, source="rule_based_fallback",
+            clarification=f"Bạn thấy ngập ở đoạn đường hoặc điểm nào tại {hint}?" if hint and not location else None,
+        )
     if re.search(r"\b(?:bon banh|xe bon banh)\b", text):
         intent = intent.model_copy(update={"vehicle_type": VehicleType.CAR})
-    has_explicit_route_syntax = has_explicit_pair or bool(
-        re.search(r"\b(?:tim duong|chi duong|di duong nao|di nga nao|lo trinh|di den|di toi|di tu)\b", text)
-    )
     vehicle_change = re.match(
-        r"^(?:(?:minh|toi|em)\s+)?(?:doi sang|chuyen sang|thay bang)\s+"
+        r"^(?:(?:khoan|a|ah|y minh la)\s+)?(?:(?:minh|toi|em)\s+)?(?:doi sang|chuyen sang|thay bang)\s+"
         r"(?:xe\s+)?(?:so|ga|hoi|o\s*to|bon banh|tay ga|"
         r"vision|lead|wave|vespa|sh|air\s*blade|sirius|winner|exciter|future)\b", text,
     )
@@ -794,11 +1003,24 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
             rain_level=explicit_rain or context.rain_level,
         )
         return _saved_route_turn(updated)
+    status_query = is_area_status_question(raw_query)
+    route_matches = None
+    route_order = None
+    if status_query and not has_explicit_route_syntax and intent.origin and intent.destination:
+        origin_text = _trim_place_phrase(intent.origin)
+        destination_text = _trim_place_phrase(intent.destination)
+        route_order = _explicit_route_order(raw_query, origin_text, destination_text)
+        forward, reverse, _ = route_order
+        if forward or reverse:
+            start, end = _fallback_place(origin_text), _fallback_place(destination_text)
+            if start.value and end.value:
+                route_matches = start, end
     route_like = (
         has_explicit_route_syntax
+        or route_matches is not None
         or (
             bool(intent.destination or (intent.origin and re.search(r"\btu\b", text)))
-            and not is_area_status_question(raw_query)
+            and not status_query
             and not _is_status_question(raw_query)
             and not re.search(
                 r"\b(?:diem ngap|du lieu ngap|du lieu lich su|lich su ngap|ngap lich su|ho so diem ngap|do sau ngap|bai bao|bao chi|hinh anh)\b",
@@ -814,23 +1036,39 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
         )
     ):
         return ChatTurnResult(ChatKind.UNSUPPORTED, context)
-    if is_area_status_question(raw_query) and not route_like and (
+    if status_query and not route_like and (
         not intent.is_community_report or _is_status_question(raw_query)
     ):
         area = _area_in_text(text)
+        needs_depth_location = (
+            area is None and context.area is None
+            and StaticFallbackExtractor.qualitative_report_status(text) is not None
+            and _is_status_question(raw_query)
+        )
         return ChatTurnResult(ChatKind.WEATHER,
                               replace(context, area=area or context.area,
                                       pending_task=(PendingTask.WEATHER if area is None else PendingTask.NONE),
                                       report_location=None),
-                              area=area or context.area)
+                              area=area or context.area,
+                              clarification=("Bạn muốn kiểm tra độ sâu ở đoạn đường hoặc điểm nào?"
+                                             if needs_depth_location else None))
     if not intent.is_valid_traffic_query:
         return ChatTurnResult(ChatKind.UNSUPPORTED, context)
     has_current_pair = has_explicit_pair or bool(intent.origin and intent.destination)
-    origin_match = _fallback_place(intent.origin)
-    destination_match = _fallback_place(intent.destination)
+    origin_match, destination_match = route_matches or (
+        _fallback_place(intent.origin), _fallback_place(intent.destination),
+    )
     if origin_match.ambiguous or destination_match.ambiguous:
         return ChatTurnResult(ChatKind.ROUTE, context,
                               clarification="Bạn muốn nói đến địa điểm nào? Hãy ghi rõ tên nhé.")
+    if origin_match.value and destination_match.value and origin_match.value != destination_match.value:
+        forward, reverse, denied = route_order or _explicit_route_order(
+            raw_query, _trim_place_phrase(intent.origin or ""), _trim_place_phrase(intent.destination or ""),
+        )
+        if (forward and reverse) or (denied and not (forward or reverse)):
+            return ChatTurnResult(ChatKind.ROUTE, context, clarification="Bạn muốn đi từ đâu và đến đâu?")
+        if reverse:
+            origin_match, destination_match = destination_match, origin_match
     origin, destination = origin_match.value, destination_match.value
     if origin is None and destination:
         origin = _known_origin_before_destination(raw_query)
@@ -895,6 +1133,8 @@ def _current_context(context: ChatContext) -> ChatContext:
             context = replace(context, report_location=None, report_status=None, report_depth_cm=None)
         if task not in (PendingTask.FLOOD_CHOICE, PendingTask.FLOOD_LOOKUP) and context.flood_subject:
             context = replace(context, flood_subject=None)
+        if task is not PendingTask.ROUTE_STATUS and (context.status_focus or context.status_weather_query):
+            context = replace(context, status_focus=None, status_weather_query=None)
         return context
     if task is not None:
         try:
@@ -920,6 +1160,8 @@ def _current_context(context: ChatContext) -> ChatContext:
         report_status=getattr(context, "report_status", None),
         report_depth_cm=getattr(context, "report_depth_cm", None),
         flood_subject=getattr(context, "flood_subject", None),
+        status_focus=getattr(context, "status_focus", None),
+        status_weather_query=getattr(context, "status_weather_query", None),
     )
 
 
@@ -937,13 +1179,24 @@ def understand_chat_turn(
     if detect_prompt_injection(raw_query):
         return ChatTurnResult(ChatKind.UNSUPPORTED, context)
     offline = force_fallback or model_choice == "offline"
-    if context.pending_task in (PendingTask.REPORT, PendingTask.FLOOD_CHOICE, PendingTask.FLOOD_LOOKUP):
+    if context.pending_task in (PendingTask.REPORT, PendingTask.FLOOD_CHOICE, PendingTask.FLOOD_LOOKUP,
+                                PendingTask.ROUTE_STATUS):
         if normalize_for_security(raw_query) in {"huy", "huy bao ngap", "bo qua", "thoi khong bao nua"}:
             cleared = replace(context, pending_task=PendingTask.NONE, report_location=None,
-                              report_status=None, report_depth_cm=None, flood_subject=None)
+                              report_status=None, report_depth_cm=None, flood_subject=None, status_focus=None,
+                              status_weather_query=None)
             return ChatTurnResult(ChatKind.SOCIAL, cleared, reply="Mình đã hủy yêu cầu đang nhập.",
                                   source="user_context")
-    choice = _resolve_flood_choice(raw_query, context, "rule_based_fallback" if offline else "user_context")
+    local_source = "rule_based_fallback" if offline else "user_context"
+    if len(_report_place_hints(raw_query)) > 1 and not _is_status_question(raw_query):
+        draft = _report_draft(context, None, _area_in_text(raw_query), reset=True)
+        return ChatTurnResult(
+            ChatKind.REPORT, draft, source=local_source,
+            clarification="Bạn muốn báo ngập ở địa điểm nào? Cho mình tên và mức ngập tại một điểm mỗi lần nhé.",
+        )
+    choice = _resolve_route_status(raw_query, context, local_source) or _resolve_flood_choice(
+        raw_query, context, local_source,
+    )
     if choice is not None:
         return choice
     load_dotenv()
