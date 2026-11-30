@@ -889,7 +889,8 @@ def test_sqlite_all_roads_geocoding_accuracy_and_ram_cache_speed(tmp_path, monke
         ]
         road_wkt_points.setdefault(norm_name, []).extend(pts)
 
-    assert len(unique_road_names) >= 2200
+    # Sau khi gộp & chuẩn hóa ~145 tên đường trùng tiền tố / lỗi NFC còn 2.088 tên duy nhất trên 8.620 road_master
+    assert len(unique_road_names) >= 2050
 
     # 1. Toàn bộ tên đường trong flood_route.db đều trả về tọa độ hợp lệ (0 đường bị None)
     missing = [r_name for r_name in unique_road_names if SpatialService.geocode_offline(r_name) is None]
@@ -1267,7 +1268,25 @@ def test_osm_places_ingestor_fts5_and_linear_house_interpolation(tmp_path, monke
 
     assert OSMPlacesIngestor.load_csv_to_sqlite(db_mgr, str(tmp_path / "missing.csv")) == 0
     reloaded = OSMPlacesIngestor.load_csv_to_sqlite(db_mgr)
-    assert reloaded == 16605
+    assert reloaded == 20218
+
+    # Kiểm chứng dữ liệu số nhà thật Overpass, gộp tên đường trùng tiền tố và phân tách quận đường mang số
+    with db_mgr.get_connection(use_row_factory=False) as check_conn:
+        ov_cnt = check_conn.execute(
+            "SELECT COUNT(*) FROM places WHERE source = 'osm_overpass_housenumber' AND category = 'house_number'"
+        ).fetchone()[0]
+        assert ov_cnt >= 2000
+        ntt_names = check_conn.execute(
+            "SELECT DISTINCT name FROM road_master WHERE name LIKE '%Nguyễn Thị Thập%' AND name NOT LIKE 'Hẻm%'"
+        ).fetchall()
+        assert ntt_names == [("Đường Nguyễn Thị Thập",)]
+        ds15_dists = {
+            r[0]
+            for r in check_conn.execute("SELECT DISTINCT district FROM places WHERE norm_street = 'duong so 15'").fetchall()
+        }
+        assert {"Quận 7", "Quận 8", "Huyện Nhà Bè"}.issubset(ds15_dists)
+        fts_4f = db_mgr.search_places("Đường 4F", limit=5)
+        assert any("4F" in hit["name"] for hit in fts_4f)
 
     class _FakeResp:
         def __init__(self, payload_dict: dict) -> None:
@@ -1311,7 +1330,14 @@ def test_osm_places_ingestor_fts5_and_linear_house_interpolation(tmp_path, monke
     pois = OSMPlacesIngestor.fetch_overpass_pois()
     assert len(pois) == 2
     assert pois[0]["house_number"] == "19"
+    assert pois[0]["source"] == "osm_overpass_housenumber"
+    assert pois[0]["category"] == "house_number"
     assert pois[1]["category"] == "mall"
+
+    hn_only = OSMPlacesIngestor.fetch_overpass_housenumbers()
+    assert len(hn_only) == 1
+    assert hn_only[0]["source"] == "osm_overpass_housenumber"
+    assert hn_only[0]["category"] == "house_number"
     db_mgr.close()
 
 
@@ -1343,7 +1369,7 @@ def test_data_provenance_json_completeness():
         "Quan 8": 35,
         "Huyen Nha Be": 25,
     }
-    assert records["osm_places_and_addresses"]["record_count"] == 16605
+    assert records["osm_places_and_addresses"]["record_count"] == 20218
     assert records["osm_places_and_addresses"]["sqlite_table"] == "places"
     assert records["tidal_forecast"]["record_count"] == 768
 
