@@ -106,7 +106,7 @@
 
 > `[Slide 21 & Slide 22]`
 > "Cảm ơn Nhật. Em là Văn Hải. Hai mẫu còn lại mô hình hóa hành vi người tham gia giao thông.
-> Với **Mẫu `B1` – Ngưỡng chịu đựng đi vòng**: thử nghiệm `100` chuyến đi *(`75` chuyến có mưa)* giữa `16` địa điểm thực tế cho thấy tại hệ số phạt $\beta = 450\%$ (`4,5`), mức giảm rủi ro đạt **`-39,6%`** với độ đi vòng trung bình **`+48,5%`** — vừa sát dưới ngưỡng **`50%`** mà người đi đường chấp nhận đánh đổi.
+> Với **Mẫu `B1` – Ngưỡng chịu đựng đi vòng**: thử nghiệm `100` chuyến đi giữa `16` địa điểm thực tế cho thấy tại hệ số phạt $\beta = 450\%$ (`4,5`), mức giảm rủi ro đạt **`-39,6%`** với độ đi vòng trung bình **`+48,5%`** — vừa sát dưới ngưỡng **`50%`** mà người đi đường chấp nhận đánh đổi.
 > Từ đó ở Slide 22, hệ thống kiểm tra biên vòng ngay sau khi định tuyến: nếu `≤ 50%` thì trả song song hai tuyến; nếu vượt `50%`, bộ hiệu chỉnh hạ dần cặp $(\beta, \gamma)$ tối đa **`27` phép thử** để tìm tuyến an toàn hợp lý nhất; còn trường hợp bất khả kháng vẫn ưu tiên an toàn kèm cảnh báo rõ."
 
 #### Slide 23–24: Mẫu `B2` *(Tin báo nhiễu)* & Lọc `EWMA` theo tiểu đoạn *(~50 giây)*
