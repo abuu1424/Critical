@@ -214,3 +214,20 @@ Nếu thầy mở trực tiếp code hoặc thư mục `evaluation/` để đố
 ### Tab 2 — Trợ lý AI & Báo ngập đúng đoạn *(Đình Quốc & Gia Huy thuyết minh)*
 - **Chống Prompt Injection (`src/ai/guardrails.py`):** Chạy **trước LLM**, xóa ký tự vô hình (`\u200b-\u200f`, `bidi override`), bỏ dấu tiếng Việt, quét `INJECTION_SUBSTRINGS` (`5` nhóm: ghi đè chỉ dẫn, moi `system prompt`, `jailbreak`, lộ `.env/API key`, `SQL injection`) và quét lại cả output của LLM chống lộ secret key.
 - **Báo ngập đúng tiểu đoạn:** Không có GPS/số nhà → `unlocated`; có GPS/địa chỉ định vị → `STRtree` (`≤ 60 m`) gắn vào `sub_edge_id` và áp EWMA (`α = 0,35`) khi đạt `≥ 3` báo cáo trong `60` phút.
+
+---
+
+## 🌍 PHẦN BỔ SUNG 2: TÍNH ỨNG DỤNG ĐỜI THỰC *("Công thức có chạy ngoài đời được không?")*
+
+> **Câu chốt 25 giây khi thầy hỏi:** *"Dạ **về khung thuật toán định tuyến thì dùng được ngay ngoài thực tế** — vì các app bản đồ lớn cũng cộng chi phí phạt lên từng khúc đường `50–100 m` rồi chạy A\*/Dijkstra có trần đường vòng. Còn **về tính độ sâu nước**, các hệ số `0,25` và `0,5` trong đồ án là **ước lượng xấp xỉ** thay cho bài toán thủy lực cống ngầm do thiếu dữ liệu hạ tầng kín. Nếu triển khai thương mại, nhóm giữ nguyên lõi `Dual-Dijkstra + Pareto` và chỉ cần **thay hàm ước lượng độ sâu bằng dữ liệu cảm biến mực nước IoT hoặc trạng thái đóng/mở cống ngăn triều**."*
+
+### 1. Phần áp dụng ĐÚNG ngoài đời thực
+- **Cơ chế cộng phạt lên cạnh `W = L × (1 + phạt)`:** Đúng chuẩn của các bộ định tuyến thực tế (Google Maps, Waze, GrabMaps, OSRM) khi né kẹt xe, đường xấu hay trạm thu phí bằng Dijkstra / Bidirectional A\*.
+- **Cắt đoạn `50–100 m` + tỉa theo gầm xe (`15/25/45 cm`) + trần đi vòng `50%`:** Rất sát thực tế TP.HCM vì đường ngập theo từng khúc trũng cục bộ và xe tay ga có giới hạn khác ô tô.
+- **Đồng thuận cộng đồng (`≥ 3` báo cáo / `60` phút, EWMA `α = 0,35`):** Đúng nguyên lý lọc tin nhiễu trước khi cập nhật bản đồ chung.
+
+### 2. Phần CHƯA sát 100% ngoài đời *(giới hạn cần thành thật)*
+1. **Chưa giải thủy lực cống ngầm (`EPA SWMM` / `Saint-Venant`):** `0,25` và `0,5` là hằng số ước lượng tuyến tính, chưa tính tiết diện cống, rác nghẹt miệng cống, trạm bơm, cống ngăn triều đóng/mở (Mương Chuối, Tân Thuận) hay lượng mưa tích lũy từ giờ trước.
+2. **Tham số `β = 4,5` chưa hiệu chuẩn bằng thước đo ngoài hiện trường:** Mới tối ưu trên `100` chuyến mô phỏng của đồ án (`evaluation/parameter_study.py`), chưa đối chiếu số đo ngập trực tiếp tại từng con hẻm.
+3. **Chưa tính kẹt xe giờ tan tầm & sóng nước xe lớn tạt:** Mới tối ưu theo *mét quy đổi `W`*, chưa tính tốc độ lưu thông tức thời hay sóng tạt làm xe máy ngã khi nước mới `12–13 cm`.
+4. **Dữ liệu DEM tĩnh (`30 m × 30 m`):** Độ trũng tương đối `sink_depth` khử phần lớn sai số nền vệ tinh, nhưng nếu một tuyến đường vừa nâng cốt nền sau ngày lấy ảnh DEM thì dữ liệu tĩnh chưa cập nhật kịp.
