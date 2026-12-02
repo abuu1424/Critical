@@ -2,7 +2,7 @@
 
 **Project:** Flood-Aware Route Assistant *(3D Terrain & Urban Hydrology Flood-Avoidance Routing)*  
 **Course:** CSC10014 – Computational Thinking (FIT – HCMUS)  
-**Slide Deck:** `docs/FloodAware-4-Pillars-15min-v20.pdf` *(32 slides)*  
+**Slide Deck:** `docs/Group1.pdf` *(32 slides)*  
 **Vietnamese Companion:** [Van_Noi_Thuyet_Trinh_Demo_Nhom01.md](file:///Users/phangiahuy290407gmail.com/Desktop/%C4%90%E1%BB%93%20%C3%A1n%20TDTT/Critical/docs/Van_Noi_Thuyet_Trinh_Demo_Nhom01.md)
 
 ### 🎤 4-Speaker Assignment (only 3 mic handoffs, synced to `15 min` slides + `5 min` demo)
@@ -180,7 +180,7 @@
 ### 1. Tab 1 – "Map & Route Finder" *(2 min 00 sec — Hoàng Nhật narrates)*
 
 > `[Huy keeps Tab 1 on the default pre-search view]`
-> **Nhật:** "Here is **Tab 1 – Map & Routing**. Before any query, the map overlays **100 historical flood spots from `2022–2026`** alongside recent **24-hour community reports**. The search boxes provide instant autocomplete across all **`2,267` street names**, numbered addresses, district filters, and a **'Use My Location' GPS** button.
+> **Nhật:** "Here is **Tab 1 – Map & Routing**. Before any query, the map overlays **100 historical flood spots from `2022–2026`** alongside recent **24-hour community reports**. The search boxes provide instant autocomplete across over **`2,000` street names** *(`2,088` normalized streets plus `20,218` addresses/places)*, district filters, and a **'Use My Location' GPS** button.
 >
 > `[Huy selects Scooter (15 cm) and runs Quick Test: Lotte Mart Q7 → TDTU under Heavy Rain + 1.78 m Tide]`
 > Now we select a **Scooter (`15 cm`)** and test **Lotte Mart Q7 → Ton Duc Thang University** under **Heavy Rain and a `1.78 m` peak tide**. The engine immediately prunes segments exceeding `15 cm`, routes around low alleys onto higher corridors, displays a `WARN` banner for the detour trade-off, and generates turn-by-turn steps with a Google Maps handoff button.

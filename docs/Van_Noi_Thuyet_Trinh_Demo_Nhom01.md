@@ -2,7 +2,7 @@
 
 **Đề tài:** Flood-Aware Route Assistant *(Trợ lý Tìm đường Tránh ngập dựa trên Địa hình Trục Z & Thủy văn Đô thị)*
 **Môn học:** CSC10014 – Tư duy Tính toán (FIT – HCMUS)
-**Bộ slide trình chiếu:** `docs/FloodAware-4-Pillars-15min-v20.pdf` *(32 slides)*
+**Bộ slide trình chiếu:** `docs/Group1.pdf` *(32 slides)*
 
 ### 🎤 Phân công 4 Người nói (chỉ chuyển mic đúng 3 lần, khớp `15 phút` slide + `5 phút` demo)
 
@@ -179,7 +179,7 @@
 ### 1. Tab 1 – "Bản đồ & Tìm đường" *(2 phút 00 giây — Hoàng Nhật đọc)*
 
 > `[Huy để Tab 1 ở màn hình mặc định chưa nhập tuyến]`
-> **Nhật:** "Đây là giao diện **Tab 1 – Bản đồ & Tìm đường**. Khi chưa tìm đường, bản đồ hiển thị sẵn **100 điểm ngập lịch sử giai đoạn 2022–2026** *(từ `data/raw/flood_observations.csv`)* kèm lớp **báo ngập 24h qua**. Ô nhập bên trái tự động gợi ý toàn bộ **`2.267` tên đường**, hỗ trợ địa chỉ đánh số, ranh giới quận và nút **'Dùng vị trí của tôi' (GPS)**.
+> **Nhật:** "Đây là giao diện **Tab 1 – Bản đồ & Tìm đường**. Khi chưa tìm đường, bản đồ hiển thị sẵn **100 điểm ngập lịch sử giai đoạn 2022–2026** *(từ `data/raw/flood_observations.csv`)* kèm lớp **báo ngập 24h qua**. Ô nhập bên trái tự động gợi ý hơn **`2.000` tên đường** *(`2.088` tên đường chuẩn hóa cùng `20.218` địa điểm/số nhà)*, hỗ trợ ranh giới quận và nút **'Dùng vị trí của tôi' (GPS)**.
 >
 > `[Huy chọn Xe ga 15 cm, bấm nút "Thử nhanh: Lotte Mart Q7 → ĐH Tôn Đức Thắng" với Mưa lớn + Triều 1,78 m]`
 > Em chọn **Xe ga (`15 cm`)** và chạy cung **Lotte Mart Q7 → ĐH Tôn Đức Thắng** lúc **Mưa lớn kết hợp triều `1,78 m`**. Hệ thống lập tức **tỉa bỏ** các tiểu đoạn ngập quá `15 cm` trên tuyến ngắn nhất, dẫn tuyến an toàn qua trục cao hơn và bật cảnh báo `WARN` kèm chỉ dẫn từng chặng có nút mở sang Google Maps.
