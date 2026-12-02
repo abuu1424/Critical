@@ -8,6 +8,12 @@ from typing import Any, Callable, Optional
 import streamlit as st
 
 from src.ai.conversation_context import ChatContext
+from src.ai.hf_inference_service import (
+    DEFAULT_SENTIMENT_MODEL,
+    DEFAULT_ZERO_SHOT_MODEL,
+    TOPIC_DISPLAY_VI,
+    HuggingFaceCommunityService,
+)
 from src.ai.question_bank import get_question_categories
 from src.database.db_manager import DEFAULT_DB_PATH
 from src.database.firebase_service import FirebaseCommunityService
@@ -568,6 +574,141 @@ def _render_feedback_timeline(recent_logs: list) -> None:
     st.markdown(f'<div class="feedback-timeline">{"".join(tl_html)}</div>', unsafe_allow_html=True)
 
 
+def _logs_to_report_texts(recent_logs: list) -> list[str]:
+    """Chuyển nhật ký báo ngập gần đây thành danh sách câu mô tả phục vụ phân tích chủ đề."""
+    texts: list[str] = []
+    for row in recent_logs[:8]:
+        road = str(row.get("location_name") or resolve_display_road_name(row) or "").strip()
+        status_code = str(row.get("reported_status") or "shallow").lower()
+        depth_cm = float(row.get("water_depth_cm") or 0.0)
+        if status_code == "deep":
+            texts.append(f"{road} đang ngập sâu khoảng {depth_cm:.0f} cm, cản trở giao thông.")
+        elif status_code == "shallow":
+            texts.append(f"{road} có mưa lớn, ngập nhẹ khoảng {depth_cm:.0f} cm và thoát nước chậm.")
+        else:
+            texts.append(f"{road} hiện đã khô ráo, đi lại bình thường.")
+    return texts
+
+
+def _render_huggingface_community_analyzer(recent_logs: list) -> None:
+    """Khung phân tích sắc thái & chủ đề báo cáo cộng đồng bằng Hugging Face Inference API."""
+    hf_svc = HuggingFaceCommunityService()
+    is_live = hf_svc.is_configured()
+
+    with st.expander("Phân tích phản hồi cộng đồng (Hugging Face)", icon=":material/psychology:", expanded=True):
+        if is_live:
+            st.success(
+                f"Đã kết nối Hugging Face Inference API (`{DEFAULT_SENTIMENT_MODEL}` & `{DEFAULT_ZERO_SHOT_MODEL}`).",
+                icon="🟢",
+            )
+        else:
+            st.info(
+                "Đang chạy chế độ mô phỏng ngoại tuyến (chưa cấu hình `HF_TOKEN` trong `.env`). "
+                "Vẫn dùng đầy đủ luồng phân loại sắc thái & chủ đề ngập.",
+                icon="🟡",
+            )
+
+        sample_reports = [
+            "Đường Huỳnh Tấn Phát đoạn Phú Thuận ngập sâu nửa bánh xe, xe chết máy nhiều.",
+            "Trần Xuân Soạn triều cường dâng cao kèm mưa lớn, thoát nước rất chậm.",
+            "Đại lộ Nguyễn Văn Linh qua cầu Ông Lớn hiện đã khô ráo, lưu thông bình thường.",
+        ]
+        def _set_hf_sample(val: str) -> None:
+            st.session_state["hf_sample_text"] = val
+
+        c_pre1, c_pre2, c_pre3 = st.columns(3, gap="small")
+        c_pre1.button("Mẫu ngập sâu", key="hf_preset_deep", width="stretch", on_click=_set_hf_sample, args=(sample_reports[0],))
+        c_pre2.button("Mẫu triều cường", key="hf_preset_tide", width="stretch", on_click=_set_hf_sample, args=(sample_reports[1],))
+        c_pre3.button("Mẫu khô ráo", key="hf_preset_dry", width="stretch", on_click=_set_hf_sample, args=(sample_reports[2],))
+
+        if "hf_sample_text" in st.session_state:
+            report_text = st.text_area(
+                "Nội dung phản ánh của người dân",
+                key="hf_sample_text",
+                height=78,
+                placeholder="Nhập mô tả tình hình đường ngập hoặc câu hỏi tuyến đường...",
+            )
+        else:
+            report_text = st.text_area(
+                "Nội dung phản ánh của người dân",
+                value=sample_reports[0],
+                key="hf_sample_text",
+                height=78,
+                placeholder="Nhập mô tả tình hình đường ngập hoặc câu hỏi tuyến đường...",
+            )
+
+        col_btn1, col_btn2 = st.columns(2, gap="small")
+        run_single = col_btn1.button(
+            "Phân tích phản ánh",
+            key="btn_hf_analyze_single",
+            type="primary",
+            width="stretch",
+            disabled=not bool(report_text.strip()),
+        )
+        run_batch = col_btn2.button(
+            "Tổng hợp xu hướng báo cáo",
+            key="btn_hf_analyze_batch",
+            width="stretch",
+        )
+
+        if run_single and report_text.strip():
+            st.session_state["hf_last_single"] = hf_svc.analyze_report(report_text)
+
+        if run_batch:
+            batch_inputs = _logs_to_report_texts(recent_logs) or [
+                *sample_reports,
+                "Đường Lê Văn Lương gần cầu Rạch Đỉa nước dâng do triều cường buổi chiều.",
+                "Cho mình hỏi từ Lotte Mart Quận 7 đi ĐH RMIT có đường nào tránh ngập không?",
+            ]
+            st.session_state["hf_last_batch"] = hf_svc.analyze_batch_reports(batch_inputs)
+
+        single_res = st.session_state.get("hf_last_single")
+        if single_res is not None:
+            m1, m2 = st.columns(2, gap="small")
+            m1.metric(
+                "Mức độ khẩn cấp",
+                single_res.urgency_label_vi,
+                f"{single_res.sentiment_label} · {single_res.sentiment_score * 100:.1f}%",
+            )
+            m2.metric(
+                "Chủ đề chính",
+                single_res.top_topic_vi,
+                f"Độ tin cậy {single_res.top_topic_score * 100:.1f}%",
+            )
+            st.caption(f"Nguồn: {single_res.source_mode} • Thời gian xử lý: {single_res.latency_ms:.1f} ms")
+            if single_res.topic_scores:
+                topic_rows = [
+                    {
+                        "Chủ đề": TOPIC_DISPLAY_VI.get(item["label"], item["label"]),
+                        "Độ tin cậy": f"{float(item['score']) * 100:.1f}%",
+                    }
+                    for item in single_res.topic_scores[:4]
+                ]
+                st.dataframe(topic_rows, hide_index=True, width="stretch")
+
+        batch_res = st.session_state.get("hf_last_batch")
+        if batch_res is not None:
+            st.divider()
+            b1, b2, b3 = st.columns(3, gap="small")
+            b1.metric("Số báo cáo", str(batch_res.total_reports))
+            b2.metric("Cảnh báo ngập", str(batch_res.urgent_count))
+            b3.metric("Thông thoáng", f"{batch_res.passable_rate_pct:.1f}%")
+            st.write(batch_res.summary_text)
+            if batch_res.top_topics:
+                st.dataframe(
+                    [
+                        {
+                            "Chủ đề nổi bật": t["topic_vi"],
+                            "Số lần": t["count"],
+                            "Liên quan": f"{t['avg_relevance'] * 100:.1f}%",
+                        }
+                        for t in batch_res.top_topics[:4]
+                    ],
+                    hide_index=True,
+                    width="stretch",
+                )
+
+
 def render_page_ai_and_crowdsourcing(
     orchestrator: FloodPipelineOrchestrator,
     *,
@@ -620,4 +761,5 @@ def render_page_ai_and_crowdsourcing(
         with st.container(border=True):
             recent_logs = _render_feedback_submission(orchestrator)
             _render_feedback_timeline(recent_logs)
+            _render_huggingface_community_analyzer(recent_logs)
             _render_firebase_auth_and_sync_panel()
