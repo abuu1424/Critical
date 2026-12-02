@@ -95,8 +95,7 @@ def flood_hint(rate_mm_h: Optional[float]) -> tuple:
     if level == "none":
         return level, f"Hiện không mưa ({rate_txt}). Đường thấp vẫn có thể ngập lúc triều cường."
     return level, (
-        f"Cường độ mưa {rate_txt} tương ứng mức <b>{RAIN_LEVEL_VN[level]}</b> trong mô hình tìm đường "
-        "(ngưỡng 2,5 và 7,5 mm/giờ)."
+        f"Đang mưa {rate_txt}, khi tìm đường app tính là <b>{RAIN_LEVEL_VN[level]}</b>"
     )
 
 

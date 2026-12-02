@@ -48,7 +48,7 @@ from src.ui import map_page
 from src.ui.maps import render_3d_map  # noqa: F401  (xuất lại cho `from app import ...`)
 from src.ui.safe_render import record_ui_error, render_safely
 from src.ui.session_actions import (
-    PAGE_KEYS, PAGE_LABELS, handle_user_chat_submit, init_session_state, start_quick_chat,
+    PAGE_KEYS, PAGE_LABELS, handle_user_chat_submit, init_session_state, resolve_auto_rain_level, start_quick_chat,
 )
 from src.ui.theme_mode import init_theme_state, render_theme_toggle
 from src.ui.i18n import finish_run as _finish_i18n_run, install_ui_translation
@@ -153,7 +153,7 @@ def _render_page_hydrology_and_terrain(
 
 def main() -> None:
     """Khung điều phối chính của ứng dụng Streamlit FloodAware (4 tab)."""
-    st.set_page_config(page_title="FloodAware — Trợ lý AI Tìm Đường Tránh Ngập 3D", page_icon="🌊", layout="wide")
+    st.set_page_config(page_title="FloodAware — Tìm đường tránh ngập", page_icon="🌊", layout="wide")
     install_ui_translation(st)  # dịch mọi nhãn theo ngôn ngữ đang chọn (Tiếng Việt: không đổi gì)
     init_theme_state()
     inject_liquid_glass_css()
@@ -187,7 +187,7 @@ def main() -> None:
         current_rain_enum = (
             st.session_state["last_trace"].intent.rain_level
             if st.session_state.get("last_trace")
-            else RainLevel.MEDIUM
+            else resolve_auto_rain_level(orchestrator, st_module=st)
         )
     current_vehicle_enum = vehicle_options.get(st.session_state["vehicle_select"], ("", VehicleType.SCOOTER))[1]
 

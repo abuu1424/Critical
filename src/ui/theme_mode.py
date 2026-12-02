@@ -156,6 +156,11 @@ def apply_plotly_theme(fig: Any) -> Any:
         yaxis=scene_axis,
         zaxis=scene_axis,
     )
+    # Nhãn có nền trắng (đặt để chữ không đè lên đường) thành ô trắng chói trên nền tối: đổi sang nền tối.
+    for ann in fig.layout.annotations or ():
+        bg = str(ann.bgcolor or "").replace(" ", "").lower()
+        if bg in ("#fff", "#ffffff", "white") or bg.startswith("rgba(255,255,255"):
+            ann.bgcolor = "rgba(38,45,53,0.85)"
     return fig
 
 

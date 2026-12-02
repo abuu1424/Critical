@@ -21,7 +21,9 @@ def test_phone_header_keeps_logo_and_weather_on_one_line():
     block = css[css.index("điện thoại: đầu trang một dòng"):]
     assert ".fa-chip-stat { display: none !important; }" in block and "flex-wrap: nowrap" in block
     header = inspect.getsource(liquid_glass_theme.render_hero_header)
-    assert header.count("fa-chip-stat") == 2  # hai nhãn thống kê; nhãn thời tiết vẫn hiện
+    # mọi nhãn thống kê (khu vực, điểm hay ngập, đoạn từng ngập) đều ẩn trên điện thoại; nhãn thời tiết vẫn hiện
+    assert header.count('fa-header-chip fa-chip-stat"') == 3
+    assert "chip active fa-header-chip" in header and 'class="chip fa-header-chip" ' not in header
 
 
 def _s(text, lat=10.7404, lon=106.7009, conf="exact_poi"):
