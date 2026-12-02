@@ -137,3 +137,43 @@ def test_untouched_selectbox_is_refreshed_on_language_change(monkeypatch):
     assert "ui_x" not in state and kwargs["index"] == 1
     i18n._keep_choice_after_language_change(kwargs, (), "en", "selectbox")
     assert state["ui_x"] == "b" and "index" not in kwargs
+
+
+def test_english_ui_covers_header_chat_reports_and_hydrology():
+    from src.ui import i18n
+
+    assert i18n.t("🌊 100 điểm ngập / 23.230 phân đoạn rủi ro · 1.361 đường", "en") == (
+        "🌊 100 flood spots / 23.230 risk segments · 1.361 roads"
+    )
+    assert "3D terrain around the route" in i18n.t_html('<h3 class="chart-card-title">Địa hình 3D quanh tuyến</h3>', "en")
+    assert i18n.t("Tuyến đã nhớ: Cầu Kênh Tẻ → ĐH RMIT.", "en") == "Saved route: Cầu Kênh Tẻ → ĐH RMIT."
+    assert i18n.t("🌐 Bản dịch (🇺🇸 English)", "en") == "🌐 Translation (🇺🇸 English)"
+    assert i18n.t("Xem số liệu và chỉ dẫn chi tiết", "en") == "View metrics and turn-by-turn directions"
+    assert i18n.t("Nguồn mưa: Open-Meteo.", "en") == "Rain source: Open-Meteo."
+    assert i18n.t("14 ngày trước · theo tên đường", "en") == "14 days ago · by street name"
+    assert i18n.t("🗺️ Xem lộ trình trên Bản đồ 3D", "en") == "🗺️ View route on 3D Map"
+    assert i18n.t("⛰️ Xem Mặt cắt cao độ tuyến", "en") == "⛰️ View route elevation profile"
+    assert i18n.t("🌦️ Xem Dự báo 7 ngày · Toàn khu", "en") == "🌦️ View 7-day forecast · Whole area"
+    assert "Nguyễn Hữu Thọ" in i18n.t("Đường Nguyễn Hữu Thọ có những điểm ngập lịch sử nào và nguyên nhân gì?", "en")
+    assert i18n.t("Đường Nguyễn Hữu Thọ có những điểm ngập lịch sử nào và nguyên nhân gì?", "en").startswith("What historical flood spots")
+    step_en = i18n.t(
+        "1. 🏁 Chặng 1: Từ Chân Cầu Kênh Tẻ, đi thẳng theo Đường Nguyễn Hữu Thọ (750m – Qua đoạn trũng ngập) → Đến Lotte Mart Quận 7.",
+        "en",
+    )
+    assert "Step 1: From Chân Cầu Kênh Tẻ, go straight on Đường Nguyễn Hữu Thọ" in step_en
+    assert "Through low flood-prone section" in step_en
+    md_route = i18n.t(
+        "- **Tuyến đạt ngưỡng mô hình:** 750m, điểm rủi ro mô hình 37.0/100; trùng tuyến ngắn nhất, không cần đi vòng.",
+        "en",
+    )
+    assert "Route within model threshold: 750m" in md_route and "no detour needed" in md_route
+    same_en = i18n.t(
+        "Từ Cầu Kênh Tẻ đến ĐH RMIT: tuyến ngắn nhất 2600 m cũng là tuyến ít rủi ro nhất, không cần đi vòng. Đây là ước lượng, không đảm bảo không ngập.",
+        "en",
+    )
+    assert same_en.startswith("From Cầu Kênh Tẻ to ĐH RMIT: the shortest route (2600 m)")
+    rain_en = i18n.t(
+        "🌧️ Mưa 0.0 mm/giờ (không mưa) lúc 07:30 02/12 tại điểm giữa tuyến. Ước tính/dự báo mưa Open-Meteo: không ghi nhận mưa tại điểm mẫu, không phải đo tại mặt đường. Nguồn: Open-Meteo.",
+        "en",
+    )
+    assert rain_en.startswith("🌧️ Rain 0.0 mm/h (no rain) at 07:30 02/12") and "Source: Open-Meteo." in rain_en

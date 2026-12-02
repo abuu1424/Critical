@@ -415,58 +415,88 @@ def render_2d_route_map(
 
 
 def _overview_popup(point: Any) -> str:
+    extra = (
+        f'<div style="color:#5B6573;margin-top:2px;">Phạm vi ảnh hưởng: ~{point.radius_m:.0f} m</div>'
+        if getattr(point, "kind", "") == "history" and getattr(point, "radius_m", 0) > 0
+        else ""
+    )
     body = "".join(f"<div>{html.escape(line)}</div>" for line in point.lines)
-    return f'<div style="font-size:13px; min-width:200px;"><b>{html.escape(point.title)}</b>{body}</div>'
+    return f'<div style="font-size:13px; min-width:200px;"><b>{html.escape(point.title)}</b>{body}{extra}</div>'
 
 
 def add_flood_overview_layers(m: folium.Map, overview: Any) -> None:
-    """Hai lớp bật/tắt được: nơi hay ngập (vòng tròn theo bán kính ảnh hưởng) và báo ngập 24 giờ qua (chấm)."""
+    """Hai lớp bật/tắt được: nơi hay ngập (chấm màu gọn) và báo ngập 24 giờ qua (chấm lớn viền trắng)."""
     history_layer = folium.FeatureGroup(name="Nơi hay ngập (2022–2026)", show=True)
     for p in overview.history:
-        folium.Circle(
-            location=(p.lat, p.lon), radius=p.radius_m, color=p.color, weight=1.5, opacity=0.8,
-            fill=True, fill_color=p.color, fill_opacity=0.18,
+        folium.CircleMarker(
+            location=(p.lat, p.lon), radius=6, color="#FFFFFF", weight=1.5, opacity=0.95,
+            fill=True, fill_color=p.color, fill_opacity=0.84,
             tooltip=html.escape(p.title), popup=folium.Popup(_overview_popup(p), max_width=320),
         ).add_to(history_layer)
     history_layer.add_to(m)
     report_layer = folium.FeatureGroup(name="Báo ngập 24 giờ qua", show=True)
     for p in overview.reports:
         folium.CircleMarker(
-            location=(p.lat, p.lon), radius=8, color="#FFFFFF", weight=2,
-            fill=True, fill_color=p.color, fill_opacity=0.95,
+            location=(p.lat, p.lon), radius=8, color="#FFFFFF", weight=2.5, opacity=1.0,
+            fill=True, fill_color=p.color, fill_opacity=0.96,
             tooltip=html.escape(f"{p.title} · {p.lines[0]}"), popup=folium.Popup(_overview_popup(p), max_width=320),
         ).add_to(report_layer)
     report_layer.add_to(m)
 
 
+def _landmark_pill_icon(short_label: str, dot_hex: str, is_dark: bool = False) -> folium.DivIcon:
+    """Nhãn mốc địa điểm dạng pill nhỏ gọn, không che tên đường hay đè lên nhau."""
+    bg = "rgba(24, 32, 43, 0.92)" if is_dark else "rgba(255, 255, 255, 0.92)"
+    fg = "#F1F5F9" if is_dark else "#1B2430"
+    border = "rgba(148, 163, 184, 0.35)" if is_dark else "rgba(31, 95, 153, 0.28)"
+    badge_html = (
+        f'<div style="display:inline-flex;align-items:center;gap:5px;'
+        f'background:{bg};color:{fg};border:1px solid {border};border-radius:999px;'
+        f'padding:2px 8px;font-size:11px;font-weight:600;line-height:1.35;white-space:nowrap;'
+        f'box-shadow:0 2px 6px rgba(15,23,42,0.14);backdrop-filter:blur(4px);">'
+        f'<span style="width:7px;height:7px;border-radius:50%;background:{dot_hex};'
+        f'display:inline-block;flex-shrink:0;"></span>'
+        f'<span>{html.escape(short_label)}</span></div>'
+    )
+    return folium.DivIcon(html=badge_html, icon_size=(0, 0), icon_anchor=(6, 11))
+
+
 def render_default_support_map(map_height: int = 580, overview: Any = None) -> None:
-    """Bản đồ khi chưa tìm đường (Quận 7, Quận 8, Nhà Bè): điểm mốc, nơi hay ngập và báo ngập 24 giờ qua."""
+    """Bản đồ khi chưa tìm đường (Quận 7, Quận 8, Nhà Bè): nền tối giản, điểm mốc gọn và lớp tình hình ngập."""
     m_default = folium.Map(location=[10.7365, 106.7025], zoom_start=13, tiles=None)
     # control=False: lớp nền không hiện trong bảng bật/tắt lớp (trước đó hiện nguyên địa chỉ ảnh nền "https://mt1…")
     folium.TileLayer(
-        tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}", attr="Google Maps", name="Bản đồ", control=False,
+        tiles="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
+        attr="Google Maps",
+        name="Bản đồ",
+        control=False,
     ).add_to(m_default)
+    if not st.session_state.get("ui_dark_mode", False):
+        m_default.get_root().header.add_child(folium.Element(
+            "<style>.leaflet-tile-pane { filter: saturate(0.68) contrast(0.96) brightness(1.02); }</style>"
+        ))
     Fullscreen(
         position="topright",
         title="Mở toàn màn hình",
         title_cancel="Thoát toàn màn hình",
         force_separate_button=True,
     ).add_to(m_default)
+    is_dark = bool(st.session_state.get("ui_dark_mode", False))
     landmarks = [
-        ("Lotte Mart Quận 7", (10.7420, 106.7012), "cadetblue"),
-        ("ĐH Tôn Đức Thắng (TDTU)", (10.7325, 106.6992), "green"),
-        ("ĐH RMIT Việt Nam", (10.7295, 106.6945), "purple"),
-        ("Crescent Mall (Phú Mỹ Hưng)", (10.7290, 106.7215), "orange"),
-        ("Cầu Kênh Tẻ", (10.7485, 106.7018), "red"),
-        ("Cầu Phú Mỹ", (10.7412, 106.7425), "blue"),
+        ("Lotte Mart Quận 7", "Lotte Mart Q7", (10.7420, 106.7012), "#1F5F99"),
+        ("ĐH Tôn Đức Thắng (TDTU)", "ĐH TDTU", (10.7325, 106.6992), "#2A7F52"),
+        ("ĐH RMIT Việt Nam", "ĐH RMIT", (10.7295, 106.6945), "#6E56CF"),
+        ("Crescent Mall (Phú Mỹ Hưng)", "Crescent Mall", (10.7290, 106.7215), "#C47B2B"),
+        ("Cầu Kênh Tẻ", "Cầu Kênh Tẻ", (10.7485, 106.7018), "#C8382E"),
+        ("Cầu Phú Mỹ", "Cầu Phú Mỹ", (10.7412, 106.7425), "#2F7EC1"),
     ]
     landmark_layer = folium.FeatureGroup(name="Địa điểm mẫu", show=True)
-    for name, coords, color in landmarks:
+    for full_name, short_label, coords, dot_hex in landmarks:
         folium.Marker(
             coords,
-            tooltip=name,
-            popup=f"<b>{name}</b>",
-            icon=folium.Icon(color=color, icon="info-sign"),
+            tooltip=full_name,
+            popup=f"<b>{html.escape(full_name)}</b>",
+            icon=_landmark_pill_icon(short_label, dot_hex, is_dark=is_dark),
         ).add_to(landmark_layer)
     landmark_layer.add_to(m_default)
     if overview is not None:

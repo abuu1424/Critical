@@ -231,3 +231,72 @@ Nếu thầy mở trực tiếp code hoặc thư mục `evaluation/` để đố
 2. **Tham số `β = 4,5` chưa hiệu chuẩn bằng thước đo ngoài hiện trường:** Mới tối ưu trên `100` chuyến mô phỏng của đồ án (`evaluation/parameter_study.py`), chưa đối chiếu số đo ngập trực tiếp tại từng con hẻm.
 3. **Chưa tính kẹt xe giờ tan tầm & sóng nước xe lớn tạt:** Mới tối ưu theo *mét quy đổi `W`*, chưa tính tốc độ lưu thông tức thời hay sóng tạt làm xe máy ngã khi nước mới `12–13 cm`.
 4. **Dữ liệu DEM tĩnh (`30 m × 30 m`):** Độ trũng tương đối `sink_depth` khử phần lớn sai số nền vệ tinh, nhưng nếu một tuyến đường vừa nâng cốt nền sau ngày lấy ảnh DEM thì dữ liệu tĩnh chưa cập nhật kịp.
+
+---
+
+## 🧠 PHẦN BỔ SUNG 3: GIẢI THÍCH "VÌ SAO CÓ" TỪNG CÔNG THỨC & THAM SỐ *(CHỐNG THẦY HỎI KHÓ)*
+
+> Mẹo trả lời khi thầy hỏi *"Tại sao lại đặt ra công thức/hệ số này? Bỏ nó đi thì sao?"*: luôn trả lời theo khung **1 câu mục đích + 1 câu hậu quả nếu bỏ đi**.
+
+### 1. Công thức trọng số $W = L \times \big(1 + \gamma \times \min(4,\; \beta \times R) \times \text{vehicle\_factor}\big)$
+- **Luồng chạy 5 bước dễ hiểu (ví dụ đoạn `80 m` trên Slide 15):**
+  1. **Gốc thật (`L`):** Bắt đầu từ chiều dài thật `80 m`.
+  2. **Nhân giá rủi ro (`min(4, β × R)`):** Lấy rủi ro `R` (ví dụ `0,5`) nhân `β = 4,5` → `+225%` *(nếu `R` rất cao thì khóa trần tối đa ở `4` = `+400%`)*.
+  3. **Nhân theo mưa (`× γ`):** Trời nắng (`0`) → cả cụm phạt bằng `0`; mưa vừa (`1`) → giữ `2,25`; mưa to (`2`) → nhân đôi lên `4,5` (`+450%`).
+  4. **Nhân theo gầm xe (`× vehicle_factor`):** Xe còn qua được → bằng `1`; chỉ khi bất khả kháng (`RELAXED_FALLBACK`) đoạn sâu quá gầm mới nhân nặng thêm tối đa `3` lần.
+  5. **Ra "mét quy đổi" (`W`):** Lúc mưa to, `80 × (1 + 4,5) = 440 m` *(gấp `5,5` lần thật)*. Dijkstra không cần hiểu nước ngập là gì — chỉ thấy đi qua đoạn này tốn `440 m`, đắt hơn đi vòng đường cao `250 m`, nên **tự động bẻ sang đường cao**.
+- **Câu nói 25 giây khi trình bày/vấn đáp:** *"Thầy cứ hiểu công thức này biến rủi ro ngập thành mét cộng thêm: từ chiều dài thật `80 m`, nhân rủi ro `R` với hệ số phạt `β = 4,5` (chốt trần `4`), rồi nhân mức mưa `γ` — trời nắng phạt bằng `0`, mưa to nhân đôi — làm khúc `80 m` bị ngập thành `440 m` trong mắt Dijkstra để máy tự né sang đường cao."*
+- **Vì sao dùng phép NHÂN theo $L$ mà không CỘNG hằng số (`L + phạt`)?**  
+  → Nếu cộng cố định (ví dụ `+100 m`), một vũng nước ngắn `10 m` và một đoạn ngập dài `100 m` bị phạt như nhau — sai thực tế. Nhân theo $L$ giúp phạt tỉ lệ thuận với quãng đường phải lội nước và giữ nguyên đơn vị **"mét quy đổi"** để Dijkstra cộng dồn.
+- **Vì sao có `1 + ...`?**  
+  → Đảm bảo mọi cạnh luôn thỏa **$W \ge L > 0$** (trọng số dương chặt cho Dijkstra, đồng thời đảm bảo khoảng cách chim bay Haversine luôn là chặn dưới hợp lệ cho Bidirectional A\*). Khi trời khô ($\gamma = 0$), công thức tự rút về $W = L$ (tìm đường ngắn nhất bình thường).
+- **Vì sao phải có chốt chặn `min(4, β × R)` ở mức `4` (`+400%`)?**  
+  → Ở điều kiện chuẩn ($\gamma = 1$), chốt `4` nghĩa là đoạn cực kỳ rủi ro tốn tối đa gấp **`5` lần** đường khô (`100 m → 500 m`) — đủ nặng để né sang trục cao bên cạnh. Nếu bỏ chốt `4`, khi $R \approx 1$ nhân chồng thêm mưa to ($\gamma = 2$) và `vehicle_factor = 3` sẽ đẩy trọng số lên tới **`28×`** (`100 m` thành `2,8 km`), bẻ đường vòng vô lý. Còn đoạn ngập *quá gầm xe* thì Bước Prune đã cắt thẳng từ trước rồi.
+- **Vì sao chọn $\beta = 4,5$ (`450%`) mà không phải `2,0` hay `8,0`?**  
+  → Không chọn cảm tính: quét lưới `0.0 → 10.0` trong `evaluation/parameter_study.py` (`beta_sweep.csv`), rủi ro ngập giảm mạnh dần và **đạt đỉnh bão hòa `40,79%` đúng tại $\beta = 4,5$**. Dưới `4,5` thì né ngập chưa tới; trên `4,5` rủi ro không giảm thêm mà chỉ làm đường vòng dài ra.
+- **Vì sao có $\gamma \in \{0; 0,5; 1; 2\}$?**  
+  → Biểu diễn 4 mức mưa tăng phi tuyến (mưa to gấp đôi mưa vừa vì lượng nước vượt nhanh khả năng thoát cống). Ngoài ra khi triều vượt `1,35 m` dù trời tạnh ($\gamma = 0$), code nâng `base_gamma = max(gamma, 0.5)` (`pathfinder.py:1661`) để triều cường vẫn kích hoạt né vùng trũng.
+- **Vì sao cần `vehicle_factor ∈ [1, 3]` nếu Bước Prune đã cắt đoạn sâu quá gầm xe?**  
+  → Bình thường (`depth ≤ C_v`) thì `vehicle_factor = 1,0`. Nhưng khi mưa/triều quá lớn khiến **mọi đường đều ngập** (Prune làm đứt đồ thị), hệ thống phải bật **`RELAXED_FALLBACK`** giữ lại các cạnh ngập. Lúc này `vehicle_factor = 1 + min(2, (depth/C_v - 1)*0.5)` tăng lũy tiến từ `1 → 3` để đẩy thuật toán chọn đường *ít ngập nhất có thể* thay vì báo lỗi không tìm thấy đường.
+
+### 2. Công thức độ sâu ngập $\text{depth} = 0,25 \times \gamma \times \text{sink} + \max(0,\; (\text{tide} - 1,35) \times 0,5)$
+- **Vì sao tách thành 2 vế cộng lại (`mưa + triều`)?**  
+  → Vì ngập Nam Sài Gòn có đúng 3 dạng (`RAIN`, `TIDE`, `COMPOUND` trong `flood_observations.csv`). Tách 2 vế giúp mô hình xử lý đúng cả lúc *chỉ mưa*, *chỉ triều cường trời nắng*, và *ngập kép mưa + triều*.
+- **Vì sao nhân `0,25` ở vế mưa?**  
+  → Hố trũng `sink` không tích kín 100% nước vì có rãnh/cống thoát bớt: mưa vừa ($\gamma = 1$) ước lượng đọng `25%` độ trũng, mưa to ($\gamma = 2$) đọng tối đa `50%` độ trũng. *(Nói thẳng: đây là tham số ước lượng tuyến tính thay cho mô hình cống ngầm).*
+- **Vì sao lấy mốc `1,35 m`, dùng `max(0, ...)` và nhân `0,5` ở vế triều?**  
+  → `1,35 m` (mốc Hòn Dấu) là mực sông Sài Gòn tại Phú An bắt đầu tràn mép các tuyến trũng ven rạch Q7–Q8–Nhà Bè (ngay dưới Báo động I `1,40 m`). Hàm `max(0, ...)` chặn không cho triều thấp sinh số âm làm giảm sai độ sâu mưa. Hệ số `0,5` mô phỏng độ suy giảm từ sông vào mặt đường đô thị qua đê bao và cống (sông dâng thêm `40 cm` vượt `1,35 m` → mặt đường ước tính dâng `~20 cm`).
+- **Vì sao cần hằng số bù trắc địa `C = -0,18 m`?**  
+  → Mực triều Phú An đo theo **mốc Hòn Dấu**, còn địa hình vệ tinh DEM đo theo mặt chuẩn toàn cầu **Geoid EGM2008** (chênh nhau ~`18 cm` tại Nam Bộ). Nếu không quy đổi `-0,18 m` khi so lên DEM ở Tab 3, triều sẽ bị đánh giá cao ảo `18 cm` — đủ báo ngập oan hàng loạt đường khô cho xe tay ga `15 cm`.
+
+### 3. Độ trũng tương đối $\Delta h$ & Cắt đoạn `50–100 m`
+- **Vì sao tính độ trũng tương đối $\Delta h = \max(0, h_{\text{nội suy}}(u, v) - h_{\text{segment}})$ thay vì lấy thẳng cao độ tuyệt đối của DEM?**  
+  → Sai số đứng tuyệt đối của ảnh vệ tinh DEM là `~1,12–1,61 m` (lớn gấp 7–10 lần gầm xe ga `15 cm`), nếu lấy thẳng cao độ tuyệt đối trừ mực nước sẽ sai hoàn toàn. Nhờ sai số DEM mang tính **sai số hệ thống theo vùng**, phép trừ giữa đoạn con và đường nối 2 giao lộ lân cận sẽ **triệt tiêu phần lớn sai số nền**. Nội suy tuyến tính theo `fraction ∈ [0, 1]` còn đảm bảo **đường dốc đều có $\Delta h = 0$**, không báo trũng nhầm.
+- **Vì sao cắt đúng `50–100 m` *(mục tiêu `75 m`)* chứ không để nguyên cạnh hay cắt `10 m`?**  
+  → Ảnh DEM gốc có ô lưới **`30 m × 30 m`**. Để nguyên cạnh dài vài trăm mét sẽ san phẳng rốn trũng `~80 m`; còn cắt xuống `10 m` chỉ lặp lại cùng 1 ô DEM (tạo nội suy ảo) và làm số cạnh tăng gấp 5–7 lần gây chậm. `50–100 m` khớp đẹp `2–3` ô DEM và giữ `45.761` đoạn chạy dưới `50 ms`.
+
+### 4. Trần đi vòng `50%` & Lưới `27` phép thử Pareto (`7 × 4 - 1`)
+- **Vì sao có trần `detour ≤ 50%` và không chấp nhận đi vòng vô hạn?**  
+  → Vì nếu đường tránh ngập dài gấp `3–4` lần đường thường, người đi đường sẽ bỏ app quay lại đường cũ. Trần `50%` cân bằng giữa an toàn và tính thực dụng.
+- **Vì sao quét đúng `27` lần thử?**  
+  → Khi đường an toàn đầu tiên vòng quá `50%`, thay vì bỏ cuộc, hệ thống hạ dần cặp $(\beta, \gamma_{\text{scale}})$ qua lưới **`7` mức $\beta$** `(4.5 → 0.5)` × **`4` mức $\gamma_{\text{scale}}$** `(1.0 → 0.3)` bỏ cặp gốc `(4.5, 1.0)` = đúng **`27` phép thử** để tìm tuyến rủi ro thấp nhất nằm trong trần `50%`. Nếu cả `27` lần đều vượt, mới giữ tuyến an toàn kèm cảnh báo `WARN`.
+
+### 5. Lọc báo ngập cộng đồng (`EWMA α = 0,35` · `≥ 3` tin / `60` phút · `STRtree ≤ 60 m`)
+- **Công thức từ đâu ra?**  
+  → Mượn từ công thức **EWMA (Trung bình trượt hàm mũ)** dùng để ước lượng thời gian khứ hồi (RTT) trong **giao thức mạng TCP** (*kỹ thuật Template Matching trên Slide 11 & Slide 23*):  
+  `giá_trị_mới = (1 - α) × giá_trị_cũ + α × tin_báo_mới` *(với `α = 0,35`, tức giữ `65%` dữ liệu nền cũ + pha `35%` tin báo mới)*.
+- **Luồng chạy dễ hiểu (số thật trong `evaluation/results/alpha_sensitivity.csv`):**  
+  Giả sử khúc đường đang ở mức nền khô **`5 cm`**, có người báo **`40 cm`**:
+  1. **Khi chưa đủ `3` tin trong `60` phút:** Hệ thống **lưu lại trong SQLite chứ chưa đổi đường đi của người khác** *(chặn tin đồn/bấm nhầm đơn lẻ)*.
+  2. **Khi đạt đồng thuận `≥ 3` tin cùng khớp trong `60` phút (`STRtree ≤ 60 m`):** Công thức EWMA cập nhật từng bước lên khúc đường `50–100 m` đó: sau tin 1 lên `17,25 cm` → sau tin 2 lên `25,21 cm` → sau tin 3 lên **`30,39 cm`** *(chính thức vượt cả ngưỡng xe ga `15 cm` và xe số `25 cm`)*.
+- **Vì sao chọn `α = 0,35` mà không chọn `α = 1,0` hay `α = 0,125`?**  
+  → Nếu **`α = 1,0`** (bỏ làm mượt, tin tuyệt đối báo cáo mới), chỉ `1` tin sai đã đẩy mức đường nhảy thẳng lên `40 cm` làm đổi bản đồ ngay. Nếu **`α = 0,125`** (quá lì), phải cần tới `7` báo cáo mới vượt ngưỡng xe số `25 cm` — quá chậm khi mưa ngập thật. Chọn **`α = 0,35`** vừa giữ `65%` độ ổn định, vừa đủ nhạy để sau `3` tin hợp lệ là cập nhật kịp thời.
+- **Nếu bỏ `α` đi thì sao?**  
+  → Bỏ thành `α = 1,0` thì hệ thống bị giật cục theo mọi tin báo nhiễu/trò đùa; còn bỏ luôn cập nhật (`α = 0`) thì bản đồ trở nên "điếc" trước các điểm ngập mới phát sinh ngoài dữ liệu lịch sử.
+- **Câu nói 20 giây khi thầy hỏi:** *"Dạ $\alpha = 0,35$ là **trọng số tin cậy của tin báo mới** trong công thức làm mượt kiểu TCP EWMA: hệ thống giữ `65%` trạng thái nền cũ và chỉ nhận `35%` từ mỗi tin mới. Kết hợp với chốt phải có `≥ 3` báo cáo trong `60` phút mới kích hoạt, cách này giúp bản đồ không bị nhảy loạn vì `1` tin sai nhưng vẫn phản ứng kịp khi ngập thật ạ."*
+- **Vì sao cần cả `3` chốt: `≥ 3` tin, trong `60` phút, và bán kính `≤ 60 m`?**  
+  → **`≥ 3` tin** chống tin nhầm/troll đơn lẻ; **`60` phút** loại bỏ tin cũ khi nước đã rút; **`≤ 60 m`** (qua `STRtree`) đảm bảo chỉ cập nhật đúng tiểu đoạn `50–100 m` đó chứ không làm kẹt oan cả con đường dài vài km.
+
+### 6. Ngưỡng gầm xe `15 / 25 / 45 cm`
+- **Vì sao gom hết mọi loại xe về đúng 3 con số này?**  
+  → Trừu tượng hóa đối tượng (*Entity Abstraction*): gắn với chiều cao dễ chết máy thực tế của 3 nhóm phổ biến ở TP.HCM — xe tay ga (lọc gió/CVT thấp ~`15 cm`), xe số (cổ pô cao hơn ~`25 cm`), và ô tô con phổ thông (~`45 cm`). Khi người dùng không chọn xe, hệ thống mặc định mức chặt nhất **`15 cm`** để ưu tiên an toàn.
