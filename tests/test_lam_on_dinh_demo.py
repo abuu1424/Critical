@@ -199,9 +199,10 @@ def test_bieu_do_trieu_dung_bang_lich_trieu() -> None:
 
     from src.ui.charts import build_tide_schedule_chart
 
-    rows = [{"thoi_diem": f"2026-11-29 {h:02d}:00:00", "muc_nuoc_hon_dau": 1.0 + h / 100} for h in range(24)]
+    rows = [{"thoi_diem": f"2026-11-29 {h:02d}:00:00", "muc_nuoc_hon_dau": round(1.0 + h * 0.04, 2)} for h in range(24)]
     fig = build_tide_schedule_chart(rows, datetime(2026, 11, 29, 9, 30))
-    assert any("Bây giờ: 1.09 m" in (a.text or "") for a in fig.layout.annotations)  # đúng số giờ 09:00
+    # 09:30 nằm giữa 1.36 m (09:00) và 1.40 m (10:00): nội suy như thẻ "Mực triều", không làm tròn về giờ chẵn
+    assert any("Bây giờ: 1.38 m" in (a.text or "") for a in fig.layout.annotations)
     assert {t.name for t in fig.data} >= {"Đã qua", "Sắp tới"}
     assert build_tide_schedule_chart([], datetime(2026, 11, 29)) is None
 
@@ -218,3 +219,52 @@ def test_chu_giao_dien_khong_con_giong_may() -> None:
         "src/ui/map_page.py", "src/ui/session_actions.py", "src/ui/liquid_glass_theme.py", "app.py"))
     for phrase in ("✨", "thông minh (nhấn", "🤖", "AI trực tuyến", "Trợ lý AI Tìm Đường"):
         assert phrase not in srcs, phrase
+
+
+def test_bieu_tuong_khong_phu_thuoc_google_fonts() -> None:
+    # Font Material tải từ Google Fonts đè lên bản Streamlit đóng gói sẵn; mất mạng thì biểu tượng thành chữ "map", "bolt".
+    for css in ("assets/theme.css", "assets/ui_v2.css"):
+        text = (ROOT / css).read_text(encoding="utf-8")
+        assert "fonts.googleapis.com" not in text and "@import" not in text.replace("Không @import", ""), css
+
+
+def test_nhan_gio_ke_hoach_chot_ngon_ngu_luc_ve() -> None:
+    from datetime import datetime
+
+    from src.ui import trip_plan_panel as panel
+
+    now = datetime(2026, 11, 25, 9, 0)
+    assert panel._hour_label("2026-11-25 14:00", now, "en") == "14:00 today"
+    assert panel._hour_label("2026-11-25 14:00", now, "vi") == "14:00 hôm nay"
+
+
+def test_muc_mua_tu_dong_lay_theo_mua_thuc_te(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from src.schemas.pipeline_schemas import RainLevel
+    from src.ui.session_actions import resolve_auto_rain_level
+
+    calls = []
+
+    def fetch_light(lat: float, lon: float) -> SimpleNamespace:
+        calls.append((lat, lon))
+        return SimpleNamespace(rain_level=RainLevel.LIGHT)
+
+    def fetch_fail(lat: float, lon: float) -> SimpleNamespace:
+        calls.append((lat, lon))
+        raise TimeoutError("mất mạng")
+
+    fake_st = SimpleNamespace(session_state={})
+    orch = SimpleNamespace(rain_service=SimpleNamespace(fetch=fetch_light))
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "0")
+    assert resolve_auto_rain_level(orch, st_module=fake_st) == RainLevel.MEDIUM and not calls
+
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    assert resolve_auto_rain_level(orch, st_module=fake_st) == RainLevel.LIGHT
+    assert resolve_auto_rain_level(orch, st_module=fake_st) == RainLevel.LIGHT and len(calls) == 1  # dùng cache
+
+    fake_st.session_state.clear()
+    calls.clear()
+    orch = SimpleNamespace(rain_service=SimpleNamespace(fetch=fetch_fail))
+    assert resolve_auto_rain_level(orch, st_module=fake_st) == RainLevel.MEDIUM
+    assert resolve_auto_rain_level(orch, st_module=fake_st) == RainLevel.MEDIUM and len(calls) == 1  # không thử lại liền

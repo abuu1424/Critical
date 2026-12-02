@@ -664,6 +664,7 @@ EN.update({
     "Mực triều trạm Phú An": "Tide level at Phu An station",
     "Cấp báo động:": "Alert level:",
     "Mực triều đã dùng khi tìm đường": "Tide level used for route search",
+    "Đã dùng khi tìm đường; lịch triều lúc này {0} m": "Used for route search; tide table now {0} m",
     "Mức mưa đang tính": "Rain level in use",
     "Không mưa": "No rain",
     "Chỗ trũng không đọng nước mưa": "Low spots hold no rainwater",

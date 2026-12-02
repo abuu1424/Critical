@@ -6,7 +6,8 @@
    .badge-risk-{safe|low|mid|high}).
    ============================================================================ */
 
-@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap');
+/* Không @import font Material Symbols từ Google Fonts: Streamlit đã đóng gói sẵn font cùng tên. Bản tải từ mạng
+   đè lên bản có sẵn, nên khi mạng chậm/mất (wifi hội trường) mọi biểu tượng hiện thành chữ "map", "bolt"... */
 
 :root {
     /* 1. Màu chủ đạo (xanh nước & phụ) */

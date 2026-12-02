@@ -445,7 +445,9 @@ def build_ors_elevation_chart(
             line_color="#C8382E",
             line_width=1.6,
             annotation_text=f"Ngưỡng chết máy {vehicle_labels.get(vehicle_type, '')}: cốt đường < {critical_road_elev:.2f} m",
-            annotation_position="bottom right",
+            # Phía trên đường kẻ, có nền: đặt phía dưới thì chữ đỏ đè lên đường tuyến an toàn ngay sát bên dưới.
+            annotation_position="top right",
+            annotation_bgcolor="rgba(255,255,255,0.85)",
             annotation_font=dict(color="#C8382E", size=11, family=SAAS_FONT_STACK),
         )
 
@@ -657,6 +659,20 @@ def build_flood_hub_forecast_chart(
     return fig
 
 
+def _interpolate_tide_level(points: List[Tuple[datetime, float]], when: datetime) -> float:
+    """Mực triều lúc `when`, nội suy tuyến tính giữa hai mốc giờ kề nhau (làm tròn 2 số như bảng triều)."""
+    before = [p for p in points if p[0] <= when]
+    after = [p for p in points if p[0] >= when]
+    if not before:
+        return after[0][1]
+    if not after:
+        return before[-1][1]
+    (t0, v0), (t1, v1) = before[-1], after[0]
+    span = (t1 - t0).total_seconds()
+    alpha = (when - t0).total_seconds() / span if span > 0 else 0.0
+    return round((1.0 - alpha) * v0 + alpha * v1, 2)
+
+
 def build_tide_schedule_chart(rows: List[Dict[str, Any]], now: datetime) -> Optional[go.Figure]:
     """Mực triều Phú An theo giờ, lấy từ bảng `tide_schedule` (đúng số mà phần tìm đường dùng).
 
@@ -672,9 +688,13 @@ def build_tide_schedule_chart(rows: List[Dict[str, Any]], now: datetime) -> Opti
             continue
     if not points:
         return None
-    hour = now.replace(minute=0, second=0, microsecond=0)
-    past = [(t, v) for t, v in points if t <= hour]
-    future = [(t, v) for t, v in points if t >= hour]
+    points.sort(key=lambda p: p[0])
+    # "Bây giờ" đặt đúng phút hiện tại và nội suy như thẻ "Mực triều" (db_manager.get_tide_by_departure_time_ologn);
+    # trước đây làm tròn xuống giờ chẵn nên thẻ ghi 1.18 m mà biểu đồ ngay dưới ghi 1.02 m.
+    hour = now.replace(second=0, microsecond=0)
+    now_level = _interpolate_tide_level(points, hour)
+    past = [(t, v) for t, v in points if t < hour] + [(hour, now_level)]
+    future = [(hour, now_level)] + [(t, v) for t, v in points if t > hour]
     fig = go.Figure()
     if past:
         fig.add_trace(go.Scatter(
@@ -695,7 +715,6 @@ def build_tide_schedule_chart(rows: List[Dict[str, Any]], now: datetime) -> Opti
             x=[x0, x1], y=[y_val, y_val], mode="lines", name=f"{name} ({y_val:.2f} m)",
             line=dict(color=color, width=1.4, dash="dash"), hoverinfo="skip",
         ))
-    now_level = min(points, key=lambda p: abs((p[0] - hour).total_seconds()))[1]
     fig.add_vline(x=hour, line_dash="dash", line_color="#4A5361", line_width=1.4)
     fig.add_annotation(
         x=hour, y=min(1.9, now_level + 0.12), text=f"<b>Bây giờ: {now_level:.2f} m</b>", showarrow=False,

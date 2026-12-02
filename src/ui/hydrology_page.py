@@ -80,6 +80,11 @@ def _render_hydrology_kpis(
                 tide_warn_str = _tide_missing_text()
         else:
             tide_warn_str = "Mực triều đã dùng khi tìm đường"
+            # Kịch bản demo (VD: Mưa + Triều 1,78 m) khác lịch triều lúc này mà biểu đồ ngay dưới đánh dấu "Bây giờ":
+            # ghi rõ cả hai số để người xem không tưởng thẻ và biểu đồ mâu thuẫn nhau.
+            t_row = tide_now(orchestrator.db_manager)
+            if t_row is not None and abs(float(t_row["muc_nuoc_hon_dau"]) - float(tide_val)) >= 0.05:
+                tide_warn_str = f"Đã dùng khi tìm đường; lịch triều lúc này {float(t_row['muc_nuoc_hon_dau']):.2f} m"
         tide_value_html = (
             f'<span class="count-up-num" data-target="{tide_val:.2f}" data-decimals="2" data-suffix=" m">{tide_val:.2f} m</span>'
             if tide_val is not None

@@ -156,7 +156,8 @@ def render_hero_header(active_rain: RainLevel = RainLevel.HEAVY, active_page: st
         risk_segs = flood_info.get("risk_segments") or flood_info.get("segments_with_history")
         if flood_pts is not None and risk_segs:
             flood_chip_html = (
-                '<span class="chip fa-header-chip" '
+                # fa-chip-stat: điện thoại ẩn nhãn thống kê (ui_v2.css), nếu không nó đè mất chữ "FloodAware"
+                '<span class="chip fa-header-chip fa-chip-stat" '
                 f'title="Điểm hay ngập ghi nhận 2022–2026; dữ liệu có {_fmt_int(risk_segs)} đoạn đường có rủi ro ngập" '
                 'style="background:#F1EFEA; color:#1B2430; border:1px solid #E3E0D8;">'
                 f'{_fmt_int(flood_pts)} điểm hay ngập</span>'
