@@ -23,6 +23,7 @@ from src.deterministic.coordinate_input import parse_coordinates
 from src.deterministic.spatial_utils import SpatialService
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
+from src.ui.hf_chat_panel import render_hf_chat_copilot_panel
 from src.ui.liquid_glass_theme import render_chat_history
 from src.ui.my_location import ERROR_MESSAGES as LOCATION_ERRORS, coords_from_payload, render_my_location_button
 from src.ui.report_location import ReportPlace, place_caption, resolve_report_place
@@ -771,6 +772,8 @@ def render_page_ai_and_crowdsourcing(
                 force_offline=bool(st.session_state.get("force_offline_mode", False)),
             )
             st.rerun()
+
+        render_hf_chat_copilot_panel(st.session_state.get("chat_messages", []))
 
     with col_crowd:
         with st.container(border=True):
