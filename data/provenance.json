@@ -57,13 +57,13 @@
     "osm_places_and_addresses": {
       "source_name": "OpenStreetMap Overpass POIs, House Numbers & Shapely Linear Referencing",
       "data_provider": "OpenStreetMap Contributors (Overpass API) & SQLite Road Geometries",
-      "acquisition_date": "2026-11-21",
-      "record_count": 16605,
+      "acquisition_date": "2026-11-30",
+      "record_count": 20218,
       "indexed_search": "SQLite FTS5 (places_fts)",
       "file_path": "data/raw/osm_places_q7_q8_nhabe.csv",
       "sqlite_table": "places",
       "license": "ODbL (Open Database License)",
-      "notes": "Houses 16,605 POIs, verified landmarks, transit stops, and linearly interpolated house numbers across District 7, District 8, and Nha Be for accurate address lookup."
+      "notes": "Houses 20,218 POIs, verified landmarks, 2,377 real Overpass house numbers (osm_overpass_housenumber), transit stops, and linearly interpolated house numbers across District 7, District 8, and Nha Be for accurate address lookup."
     },
     "tidal_forecast": {
       "source_name": "Lich du bao thuy trieu theo gio Tram Phu An (Song Sai Gon) & Tram Nha Be",

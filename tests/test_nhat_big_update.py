@@ -14,8 +14,10 @@ import sqlite3
 import networkx as nx
 import pytest
 
+from src.database.google_maps_service import GoogleMapsService
 from src.deterministic.pathfinder import FloodAwarePathfinder
 from src.deterministic.spatial_utils import (
+    DISTRICT_BOUNDS,
     GeocodeResult,
     SpatialService,
     extract_house_number_and_street,
@@ -44,6 +46,8 @@ from src.ui.charts import _build_3d_terrain_surface_figure, build_ors_elevation_
         ("số 281A đường Lê Văn Lương, xã Phước Kiển, Nhà Bè", "281a", 281, "le van luong", "nha be"),
         ("547–549 Tạ Quang Bửu, P. 4, Q. 8", "547-549", 547, "ta quang buu", "quan 8"),
         ("Đường số 7, Quận 7", None, None, "duong so 7", "quan 7"),
+        ("22F Đường Số 4F, Quận 7", "22f", 22, "duong so 4f", "quan 7"),
+        ("45 Đường số 15, Quận 7", "45", 45, "duong so 15", "quan 7"),
         ("4 Dương Quang Đông, Quận 4", "4", 4, "duong quang dong", "quan 4"),
         ("   ", None, None, "", None),
     ],
@@ -274,6 +278,80 @@ def test_geocode_with_metadata_upgrades_interpolated_and_rejects_far_online(
     monkeypatch.setattr(SpatialService, "_geocode_nominatim_bounded", classmethod(lambda cls, q: far_pt))
     kept = SpatialService.geocode_with_metadata("15 Trần Xuân Soạn")
     assert kept is not None and kept.source == "offline" and kept.coords == offline_15.coords
+
+
+def test_real_sqlite_numbered_street_district_and_slope_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Đường mang số (4F, 15, 17) đúng Quận 7 và đường có neo ngắn (Lâm Văn Bền) không tụ về cuối đường."""
+    _copy_real_db_and_patch(tmp_path, monkeypatch)
+
+    r4f_so = SpatialService.geocode_offline_with_metadata("22F Đường Số 4F, Quận 7")
+    r4f_plain = SpatialService.geocode_offline_with_metadata("22f Đường 4F, Quận 7")
+    assert r4f_so is not None and r4f_plain is not None
+    assert r4f_so.confidence == "interpolated_along_street"
+    assert r4f_plain.confidence == "interpolated_along_street"
+    assert r4f_so.coords == r4f_plain.coords
+    assert 10.748 <= r4f_so.coords[0] <= 10.752 and 106.715 <= r4f_so.coords[1] <= 106.718
+
+    q7_lat_lo, q7_lat_hi, q7_lon_lo, q7_lon_hi = DISTRICT_BOUNDS["quan 7"]
+    for addr in ("45 Đường số 15, Quận 7", "120 Đường số 17, Quận 7"):
+        res = SpatialService.geocode_offline_with_metadata(addr)
+        assert res is not None
+        assert res.confidence == "interpolated_along_street"
+        assert q7_lat_lo <= res.coords[0] <= q7_lat_hi
+        assert q7_lon_lo <= res.coords[1] <= q7_lon_hi
+
+    lvb_150 = SpatialService.geocode_offline_with_metadata("150 Lâm Văn Bền, Quận 7")
+    lvb_450 = SpatialService.geocode_offline_with_metadata("450 Lâm Văn Bền, Quận 7")
+    assert lvb_150 is not None and lvb_450 is not None
+    assert SpatialService.haversine_distance_m(lvb_150.coords, lvb_450.coords) > 100.0
+
+
+def test_geocode_with_metadata_upgrades_interpolated_when_google_rooftop_available(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nâng cấp kết quả nội suy lên rooftop Google Maps khi có API key; fallback offline khi vắng key."""
+    _copy_real_db_and_patch(tmp_path, monkeypatch)
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "test-key")
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
+
+    monkeypatch.setattr(
+        GoogleMapsService,
+        "geocode_verified_house_number",
+        classmethod(lambda cls, addr, api_key=None: (10.738912, 106.709715)),
+    )
+    upgraded = SpatialService.geocode_with_metadata("262 Đường Nguyễn Thị Thập, Quận 7")
+    assert upgraded is not None
+    assert upgraded.source == "google_maps"
+    assert upgraded.confidence == "exact_housenumber"
+    assert upgraded.coords == (10.738912, 106.709715)
+
+    monkeypatch.setattr(
+        GoogleMapsService,
+        "geocode_verified_house_number",
+        classmethod(lambda cls, addr, api_key=None: None),
+    )
+    monkeypatch.setattr(
+        GoogleMapsService,
+        "geocode",
+        classmethod(lambda cls, addr, api_key=None, use_fallback=False: None),
+    )
+    fallback_none = SpatialService.geocode_with_metadata("262 Đường Nguyễn Thị Thập, Quận 7")
+    assert fallback_none is not None
+    assert fallback_none.source == "offline"
+    assert fallback_none.confidence == "interpolated_along_street"
+
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    monkeypatch.setattr(
+        GoogleMapsService,
+        "geocode_verified_house_number",
+        classmethod(lambda cls, addr, api_key=None: (10.738912, 106.709715)),
+    )
+    offline_only = SpatialService.geocode_with_metadata("262 Đường Nguyễn Thị Thập, Quận 7")
+    assert offline_only is not None
+    assert offline_only.source == "offline"
+    assert offline_only.confidence == "interpolated_along_street"
 
 
 # =====================================================================

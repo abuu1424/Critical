@@ -889,7 +889,8 @@ def test_sqlite_all_roads_geocoding_accuracy_and_ram_cache_speed(tmp_path, monke
         ]
         road_wkt_points.setdefault(norm_name, []).extend(pts)
 
-    assert len(unique_road_names) >= 2200
+    # Sau khi gộp & chuẩn hóa ~145 tên đường trùng tiền tố / lỗi NFC còn 2.088 tên duy nhất trên 8.620 road_master
+    assert len(unique_road_names) >= 2050
 
     # 1. Toàn bộ tên đường trong flood_route.db đều trả về tọa độ hợp lệ (0 đường bị None)
     missing = [r_name for r_name in unique_road_names if SpatialService.geocode_offline(r_name) is None]
@@ -1267,7 +1268,25 @@ def test_osm_places_ingestor_fts5_and_linear_house_interpolation(tmp_path, monke
 
     assert OSMPlacesIngestor.load_csv_to_sqlite(db_mgr, str(tmp_path / "missing.csv")) == 0
     reloaded = OSMPlacesIngestor.load_csv_to_sqlite(db_mgr)
-    assert reloaded == 16605
+    assert reloaded == 20218
+
+    # Kiểm chứng dữ liệu số nhà thật Overpass, gộp tên đường trùng tiền tố và phân tách quận đường mang số
+    with db_mgr.get_connection(use_row_factory=False) as check_conn:
+        ov_cnt = check_conn.execute(
+            "SELECT COUNT(*) FROM places WHERE source = 'osm_overpass_housenumber' AND category = 'house_number'"
+        ).fetchone()[0]
+        assert ov_cnt >= 2000
+        ntt_names = check_conn.execute(
+            "SELECT DISTINCT name FROM road_master WHERE name LIKE '%Nguyễn Thị Thập%' AND name NOT LIKE 'Hẻm%'"
+        ).fetchall()
+        assert ntt_names == [("Đường Nguyễn Thị Thập",)]
+        ds15_dists = {
+            r[0]
+            for r in check_conn.execute("SELECT DISTINCT district FROM places WHERE norm_street = 'duong so 15'").fetchall()
+        }
+        assert {"Quận 7", "Quận 8", "Huyện Nhà Bè"}.issubset(ds15_dists)
+        fts_4f = db_mgr.search_places("Đường 4F", limit=5)
+        assert any("4F" in hit["name"] for hit in fts_4f)
 
     class _FakeResp:
         def __init__(self, payload_dict: dict) -> None:
@@ -1311,7 +1330,14 @@ def test_osm_places_ingestor_fts5_and_linear_house_interpolation(tmp_path, monke
     pois = OSMPlacesIngestor.fetch_overpass_pois()
     assert len(pois) == 2
     assert pois[0]["house_number"] == "19"
+    assert pois[0]["source"] == "osm_overpass_housenumber"
+    assert pois[0]["category"] == "house_number"
     assert pois[1]["category"] == "mall"
+
+    hn_only = OSMPlacesIngestor.fetch_overpass_housenumbers()
+    assert len(hn_only) == 1
+    assert hn_only[0]["source"] == "osm_overpass_housenumber"
+    assert hn_only[0]["category"] == "house_number"
     db_mgr.close()
 
 
@@ -1343,9 +1369,79 @@ def test_data_provenance_json_completeness():
         "Quan 8": 35,
         "Huyen Nha Be": 25,
     }
-    assert records["osm_places_and_addresses"]["record_count"] == 16605
+    assert records["osm_places_and_addresses"]["record_count"] == 20218
     assert records["osm_places_and_addresses"]["sqlite_table"] == "places"
     assert records["tidal_forecast"]["record_count"] == 768
+
+
+def test_week4_1n_vs_denormalized_benchmark_and_chart(tmp_path, monkeypatch):
+    """Kiểm thử script Tuần 4 đo ưu thế CSDL 1-N vs 1 bảng gộp về RAM, dung lượng đĩa và xuất PNG."""
+    import sys
+    from pathlib import Path
+    from evaluation.db_1n_normalization_benchmark import _render_chart, run_1n_normalization_benchmark
+    from src.database.db_manager import DatabaseManager
+
+    sample_db = tmp_path / "sample_1n.db"
+    mgr = DatabaseManager(str(sample_db))
+    mgr.init_db(drop_existing=True)
+
+    conn = mgr.get_connection(use_row_factory=False)
+    try:
+        roads = [
+            (i, f"osm_{i}", f"Đường Kiểm Thử Chuẩn Hóa Số {i} Nam Sài Gòn TP.HCM", "secondary", 50, 0, "2026-11-21")
+            for i in range(1, 21)
+        ]
+        nodes = [(f"N_{i}", 10.70 + i * 0.0005, 106.70 + i * 0.0005, 0) for i in range(1, 201)]
+        edges = [
+            (
+                j,
+                f"sub_{j}",
+                (j % 20) + 1,
+                f"N_{(j % 195) + 1}",
+                f"N_{((j + 1) % 195) + 1}",
+                0,
+                j,
+                75.0,
+                2.1,
+                2.0,
+                2.2,
+                0.0,
+                0.1,
+                f"LINESTRING ({106.70 + j * 0.0001:.6f} {10.70 + j * 0.0001:.6f}, {106.7005 + j * 0.0001:.6f} {10.7005 + j * 0.0001:.6f})",
+                "2026-11-21",
+                0.1,
+            )
+            for j in range(1, 1501)
+        ]
+        conn.executemany("INSERT INTO road_master VALUES (?, ?, ?, ?, ?, ?, ?)", roads)
+        conn.executemany("INSERT INTO routing_nodes VALUES (?, ?, ?, ?)", nodes)
+        conn.executemany("INSERT INTO routing_edges VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", edges)
+        conn.commit()
+    finally:
+        conn.close()
+    mgr.close()
+
+    out_json = tmp_path / "bench_1n.json"
+    out_png = tmp_path / "bench_1n.png"
+    res = run_1n_normalization_benchmark(
+        source_db_path=str(sample_db),
+        output_json_path=str(out_json),
+        output_chart_path=str(out_png),
+    )
+
+    assert res["edge_count"] == 1500
+    assert res["ram_reduction_percent"] > 20.0
+    assert res["disk_1n_mb"] < res["disk_flat_mb"]
+    assert res["disk_reduction_percent"] > 5.0
+    assert Path(out_json).exists() and Path(out_json).stat().st_size > 100
+    assert Path(out_png).exists() and Path(out_png).stat().st_size > 5000
+
+    # Đảm bảo vẫn dựng được biểu đồ PNG bằng Pillow khi môi trường CI không cài matplotlib
+    fallback_png = tmp_path / "bench_1n_pillow.png"
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    monkeypatch.setitem(sys.modules, "matplotlib.pyplot", None)
+    _render_chart(res, str(fallback_png))
+    assert Path(fallback_png).exists() and Path(fallback_png).stat().st_size > 5000
 
 
 
