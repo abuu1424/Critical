@@ -104,9 +104,9 @@ class FloodOverview:
     reports: List[OverviewPoint]
 
     def caption(self) -> str:
-        parts = [f"{len(self.history)} nơi hay ngập (vòng tròn, theo dữ liệu thoát nước và báo chí 2022–2026)"]
+        parts = [f"{len(self.history)} nơi hay ngập (chấm màu, theo dữ liệu thoát nước và báo chí 2022–2026)"]
         if self.reports:
-            parts.append(f"{len(self.reports)} báo cáo của người dùng trong 24 giờ qua (chấm tròn)")
+            parts.append(f"{len(self.reports)} báo cáo của người dùng trong 24 giờ qua (chấm lớn viền trắng)")
         else:
             parts.append("chưa có báo cáo nào trong 24 giờ qua")
         return "Bản đồ đang hiện " + "; ".join(parts) + ". Bấm vào từng điểm để xem chi tiết."

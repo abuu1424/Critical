@@ -85,8 +85,9 @@ def test_layers_are_drawn_on_folium_map():
     page = m.get_root().render()
     for name in ("Nơi hay ngập (2022–2026)", "Báo ngập 24 giờ qua"):
         assert json.dumps(name) in page  # folium ghi tên lớp dạng JSON (ơ…)
-    assert page.count("L.circle(") == 1 and page.count("L.circleMarker(") == 1
+    assert page.count("L.circleMarker(") == 2 and page.count("L.circle(") == 0
     assert "Huỳnh Tấn Phát đoạn KCX" in page
+    assert "280 m" in page
 
 
 def test_base_tile_is_hidden_from_layer_control():

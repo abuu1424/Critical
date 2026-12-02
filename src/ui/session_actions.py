@@ -2,6 +2,7 @@
 
 import inspect
 import os
+import time
 from dataclasses import replace
 from typing import Any, Callable, List, Optional
 
@@ -102,6 +103,40 @@ def init_session_state(st_module: Any = st) -> None:
         st_module.session_state["chat_memory_command"] = "read"
         st_module.session_state["chat_memory_route"] = None
         st_module.session_state["chat_memory_loaded"] = False
+
+
+_AUTO_RAIN_KEY = "auto_rain_cache"
+_AUTO_RAIN_OK_TTL_S = 600     # mưa đổi chậm; dịch vụ mưa cũng giữ cache 15 phút
+_AUTO_RAIN_FAIL_TTL_S = 300   # mất mạng: không thử lại mỗi lượt vẽ (mỗi lần thử có thể chờ tới 3 giây)
+
+
+def resolve_auto_rain_level(orchestrator: Any, st_module: Any = st) -> RainLevel:
+    """Mức mưa của chế độ "Tự động" khi chưa tìm đường: lấy mưa Open-Meteo ở trung tâm Quận 7 như bước tìm đường.
+
+    Trước đây đầu trang và tab Thủy văn luôn ghi "Mưa vừa" (mức mặc định) trong khi tab Thời tiết ghi
+    "khi tìm đường app tính là Mưa nhỏ". Không lấy được số liệu (tắt mưa trực tiếp, mất mạng) thì vẫn là Mưa vừa,
+    đúng mức mặc định mà bước tìm đường dùng trong trường hợp đó.
+    """
+    if os.getenv("RAIN_LIVE_ENABLED", "1") != "1":
+        return RainLevel.MEDIUM
+    now = time.monotonic()
+    cached = st_module.session_state.get(_AUTO_RAIN_KEY)
+    if cached:
+        stamp, level = cached
+        if now - stamp < (_AUTO_RAIN_OK_TTL_S if level is not None else _AUTO_RAIN_FAIL_TTL_S):
+            return RainLevel(level) if level is not None else RainLevel.MEDIUM
+    level_value: Optional[str] = None
+    try:
+        from src.weather.areas import AREAS_BY_KEY, DEFAULT_AREA_KEY
+
+        area = AREAS_BY_KEY[DEFAULT_AREA_KEY]
+        service = getattr(orchestrator, "rain_service", None)
+        if service is not None:
+            level_value = RainLevel(service.fetch(area.latitude, area.longitude).rain_level).value
+    except Exception:  # noqa: BLE001 — số liệu phụ cho đầu trang, lỗi thì dùng mức mặc định
+        level_value = None
+    st_module.session_state[_AUTO_RAIN_KEY] = (now, level_value)
+    return RainLevel(level_value) if level_value is not None else RainLevel.MEDIUM
 
 
 def run_route_search_from_form(
@@ -315,7 +350,7 @@ def render_address_autocomplete_suggestions(
         return
 
     st_module.markdown(
-        '<div class="ac-header-caption">✨ Gợi ý địa chỉ thông minh (nhấn để điền nhanh):</div>',
+        '<div class="ac-header-caption">Gợi ý địa chỉ:</div>',
         unsafe_allow_html=True,
     )
     for idx, sug in enumerate(suggestions[:3]):

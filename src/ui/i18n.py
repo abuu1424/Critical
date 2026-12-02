@@ -342,6 +342,134 @@ def lookup(template: str, lang: str) -> Optional[str]:
     return _CACHE.get(lang, {}).get(template)
 
 
+_EN_VEHICLE_PHRASES = {
+    "xe tay ga": "scooter",
+    "xe ga": "scooter",
+    "xe số": "motorbike",
+    "ô tô": "car",
+}
+_EN_RAIN_PHRASES = {
+    "mưa tự động theo open-meteo": "auto rain via Open-Meteo",
+    "mưa lớn": "heavy rain",
+    "mưa rất to": "very heavy rain",
+    "mưa vừa": "moderate rain",
+    "mưa nhỏ": "light rain",
+    "khô ráo": "dry",
+    "không mưa": "no rain",
+}
+_EN_TURN_VERBS = {
+    "đi thẳng theo": "go straight on",
+    "rẽ trái vào": "turn left onto",
+    "rẽ phải vào": "turn right onto",
+    "tiếp tục theo": "continue along",
+    "quay đầu tại": "make a U-turn at",
+}
+
+
+def _translate_en_dynamic(core: str) -> Optional[str]:
+    """Dịch ngoại tuyến các mẫu câu động có chứa tên đường/địa điểm/nhãn ngôn ngữ sang tiếng Anh."""
+    if "**" in core:
+        plain = core.replace("**", "")
+        if plain != core:
+            translated_plain = t(plain, "en")
+            if translated_plain != plain:
+                return translated_plain
+
+    m = re.match(r"^Tuyến đã nhớ:\s*(.+)$", core)
+    if m:
+        return f"Saved route: {m.group(1)}"
+
+    m = re.match(r"^Bản dịch\s*\((.+)\)$", core)
+    if m:
+        return f"Translation ({m.group(1)})"
+
+    m = re.match(r"^Xem Dự báo (\d+) ngày\s*·\s*(.+)$", core)
+    if m:
+        area = m.group(2).strip()
+        area_en = "Whole area" if area == "Toàn khu" else area
+        return f"View {m.group(1)}-day forecast · {area_en}"
+
+    m = re.match(r"^(.+?)\s*·\s*(theo tên đường|đúng đoạn đường|từ tài khoản đồng bộ)$", core)
+    if m:
+        left_en = t(m.group(1).strip(), "en")
+        right_en = t(m.group(2).strip(), "en")
+        return f"{left_en} · {right_en}"
+
+    m = re.match(
+        r"^(⚠️\s*Chỉ để tham khảo:[^.]+\.\s*)?Từ (.+?) đến (.+?):\s*"
+        r"tuyến ngắn nhất (\d+(?:[.,]\d+)?)\s*m cũng là tuyến ít rủi ro nhất, không cần đi vòng\.\s*"
+        r"Đây là ước lượng, không đảm bảo không ngập\.?$",
+        core,
+    )
+    if m:
+        lead_vi, orig, dest, dist = m.group(1), m.group(2), m.group(3), m.group(4)
+        lead_en = ""
+        if lead_vi:
+            lead_en = (
+                "⚠️ Reference only: route has segments above the model threshold. "
+                if "vượt ngưỡng" in lead_vi
+                else "⚠️ Reference only: route threshold not confirmed. "
+            )
+        return (
+            f"{lead_en}From {orig} to {dest}: the shortest route ({dist} m) is also the lowest-risk route, "
+            "no detour needed. This is an estimate and does not guarantee flood-free travel."
+        )
+
+    m = re.match(r"^Từ (.+?) đến (.+?)([:.])$", core)
+    if m:
+        return f"From {m.group(1)} to {m.group(2)}{m.group(3)}"
+
+    m = re.match(r"^Tìm đường:\s*(.+?)\s*→\s*(.+?)\s*\((.+)\)$", core)
+    if m:
+        orig, dest, meta = m.group(1), m.group(2), m.group(3)
+        parts_en = []
+        for chunk in meta.split(","):
+            c_strip = chunk.strip()
+            c_low = c_strip.lower()
+            parts_en.append(_EN_VEHICLE_PHRASES.get(c_low) or _EN_RAIN_PHRASES.get(c_low) or c_strip)
+        return f"Find route: {orig} → {dest} ({', '.join(parts_en)})"
+
+    m = re.match(r"^Đường (.+?) có những điểm ngập lịch sử nào và nguyên nhân gì\??$", core)
+    if m:
+        return f"What historical flood spots and causes are on {m.group(1)}?"
+
+    m = re.match(r"^(.+?) có những điểm ngập lịch sử nào và hình ảnh quá khứ ra sao\??$", core)
+    if m:
+        return f"What historical flood spots and past photos exist in {m.group(1)}?"
+
+    m = re.match(
+        r"^((?:\d+\.\s*)?(?:[^\w\s]+\s*)?)Chặng (\d+):\s*Từ (.+?),\s*(đi thẳng theo|rẽ trái vào|rẽ phải vào|tiếp tục theo|quay đầu tại)\s+"
+        r"(.+?)\s*\((\d+(?:[.,]\d+)?\s*m)(?:\s*[–-]\s*([^)]+))?\)\s*→\s*Đến (.+?)\.?$",
+        core,
+    )
+    if m:
+        prefix, step_n, start_lbl, verb_vi, road_lbl, dist_lbl, note_vi, end_lbl = m.groups()
+        verb_en = _EN_TURN_VERBS.get(verb_vi, verb_vi)
+        if note_vi:
+            note_en = t(note_vi.strip(), "en")
+            paren = f"({dist_lbl} – {note_en})"
+        else:
+            paren = f"({dist_lbl})"
+        return f"{prefix}Step {step_n}: From {start_lbl}, {verb_en} {road_lbl} {paren} → Arrive at {end_lbl}."
+
+    m = re.match(
+        r"^Mưa (\d+(?:[.,]\d+)?)\s*mm/giờ\s*\(([^)]+)\)\s*lúc\s+(.+?)\s+tại điểm giữa tuyến\.\s*(.*)$",
+        core,
+    )
+    if m:
+        mm_val, rain_lbl, time_lbl, rest = m.groups()
+        rain_en = _EN_RAIN_PHRASES.get(rain_lbl.strip().lower(), rain_lbl.strip())
+        rest_en = rest.strip()
+        if "không ghi nhận mưa tại điểm mẫu" in rest_en:
+            rest_en = "Open-Meteo estimate/forecast: no rain recorded at the sample point, not a street-level sensor reading. Source: Open-Meteo."
+        elif rest_en:
+            rest_en = t(rest_en, "en")
+        tail = f" {rest_en}" if rest_en else ""
+        return f"Rain {mm_val} mm/h ({rain_en}) at {time_lbl} at the route midpoint.{tail}"
+
+    return None
+
+
 def t(text: Any, lang: Optional[str] = None) -> Any:
     """Dịch một nhãn giao diện. Giữ nguyên biểu tượng đầu câu, số, và chữ không phải tiếng Việt."""
     lang = _norm_lang(lang)
@@ -356,6 +484,10 @@ def t(text: Any, lang: Optional[str] = None) -> Any:
         filled = _fill(found, nums)
         if filled is not None:
             return f"{lead}{filled}{trail}"
+    if lang == "en":
+        dyn = _translate_en_dynamic(core)
+        if dyn is not None:
+            return f"{lead}{dyn}{trail}"
     if lang == "en" and not _is_free_text(core):
         return text  # tiếng Anh: chỉ dịch tự động câu dài, còn lại đã có bản dịch viết sẵn
     with _LOCK:

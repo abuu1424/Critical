@@ -156,7 +156,7 @@ EN: Dict[str, str] = {
     "Ẩn bảng tìm đường": "Hide route form",
     "Đóng kế hoạch": "Close plan",
     "Tuyến đang xem": "Route shown",
-    "Thử nhanh: Lotte Mart Q{0} → ĐH Tôn Đức Thắng": "Quick try: Lotte Mart D{0} → Ton Duc Thang University",
+    "Thử ngay: Lotte Mart Q{0} → ĐH Tôn Đức Thắng khi mưa lớn, triều cường": "Try it: Lotte Mart D{0} → Ton Duc Thang University in heavy rain and high tide",
     "đi vòng": "detour",
     "trùng tuyến ngắn nhất": "same as the shortest route",
     # ---- lời nhắc rủi ro + mô tả cho trình đọc màn hình
@@ -664,6 +664,7 @@ EN.update({
     "Mực triều trạm Phú An": "Tide level at Phu An station",
     "Cấp báo động:": "Alert level:",
     "Mực triều đã dùng khi tìm đường": "Tide level used for route search",
+    "Đã dùng khi tìm đường; lịch triều lúc này {0} m": "Used for route search; tide table now {0} m",
     "Mức mưa đang tính": "Rain level in use",
     "Không mưa": "No rain",
     "Chỗ trũng không đọng nước mưa": "Low spots hold no rainwater",
@@ -674,7 +675,7 @@ EN.update({
     "Tuyến an toàn tránh mọi đoạn sâu hơn mức này": "The safe route avoids every segment deeper than this",
     "Nước sâu nhất trên tuyến ngắn nhất": "Deepest water on the shortest route",
     "Độ cao mặt đường dọc tuyến": "Road elevation along the route",
-    "Địa hình 3D quanh tuyến": "3D terrain around the route",
+    "Địa hình {0}D quanh tuyến": "{0}D terrain around the route",
     "Đặt lại góc nhìn": "Reset view",
 })
 
@@ -697,8 +698,8 @@ EN.update({
 
 # ---- lớp tình hình ngập trên bản đồ mặc định (src/ui/flood_overview.py) — 28/11
 EN.update({
-    "Bản đồ đang hiện {0} nơi hay ngập (vòng tròn, theo dữ liệu thoát nước và báo chí {1}–{2}); chưa có báo cáo nào trong {3} giờ qua. Bấm vào từng điểm để xem chi tiết.": "The map shows {0} flood-prone spots (circles, from drainage and news data {1}–{2}); no reports in the last {3} hours. Click a spot for details.",
-    "Bản đồ đang hiện {0} nơi hay ngập (vòng tròn, theo dữ liệu thoát nước và báo chí {1}–{2}); {3} báo cáo của người dùng trong {4} giờ qua (chấm tròn). Bấm vào từng điểm để xem chi tiết.": "The map shows {0} flood-prone spots (circles, from drainage and news data {1}–{2}); {3} user reports in the last {4} hours (dots). Click a spot for details.",
+    "Bản đồ đang hiện {0} nơi hay ngập (chấm màu, theo dữ liệu thoát nước và báo chí {1}–{2}); chưa có báo cáo nào trong {3} giờ qua. Bấm vào từng điểm để xem chi tiết.": "The map shows {0} flood-prone spots (colored dots, from drainage and news data {1}–{2}); no reports in the last {3} hours. Click a spot for details.",
+    "Bản đồ đang hiện {0} nơi hay ngập (chấm màu, theo dữ liệu thoát nước và báo chí {1}–{2}); {3} báo cáo của người dùng trong {4} giờ qua (chấm lớn viền trắng). Bấm vào từng điểm để xem chi tiết.": "The map shows {0} flood-prone spots (colored dots, from drainage and news data {1}–{2}); {3} user reports in the last {4} hours (larger white-ring dots). Click a spot for details.",
 })
 
 # ---- thông báo của lớp bảo vệ giao diện khi một phần bị lỗi (src/ui/safe_render.py) — 28/11
@@ -708,4 +709,113 @@ EN.update({
     "Chưa đọc được lịch sử báo ngập. Bạn vẫn có thể gửi báo ngập mới.": "Couldn't load past flood reports. You can still send a new report.",
     "Không nạp được dữ liệu bản đồ (đồ thị đường hoặc CSDL trong data/processed). Kiểm tra lại thư mục dữ liệu rồi tải lại trang.": "Couldn't load the map data (road graph or database in data/processed). Check the data folder and reload the page.",
     "Đang nạp bản đồ và dữ liệu ngập (chỉ lâu ở lần mở đầu tiên)...": "Loading the map and flood data (slow only the first time)...",
+})
+
+# ---- bổ sung dịch đầy đủ thanh đầu trang, trợ lý chat, nút mở nhanh và nhật ký báo ngập — 02/12
+EN.update({
+    "Tổng điểm ngập lịch sử ({0}–{1}) & số phân đoạn rủi ro trong mô hình": "Total historical flood spots ({0}–{1}) & risk segments in the model",
+    "{0} điểm ngập / {1} phân đoạn rủi ro · {2} đường": "{0} flood spots / {1} risk segments · {2} roads",
+    "Tuyến đã nhớ:": "Saved route:",
+    "Bản dịch": "Translation",
+    "Xem số liệu và chỉ dẫn chi tiết": "View metrics and turn-by-turn directions",
+    "Nguồn mưa: Open-Meteo.": "Rain source: Open-Meteo.",
+    "Nguồn mưa: theo mô tả của bạn.": "Rain source: from your description.",
+    "Nguồn mưa: mức mặc định do chưa có dữ liệu hiện tại.": "Rain source: default level (no live data available).",
+    "Tuyến đạt ngưỡng mô hình: {0}m, điểm rủi ro mô hình {1}/{2}; trùng tuyến ngắn nhất, không cần đi vòng.": "Route within model threshold: {0}m, model risk score {1}/{2}; same as the shortest route, no detour needed.",
+    "Chỉ để tham khảo: {0}m, điểm rủi ro mô hình {1}/{2}; trùng tuyến ngắn nhất, không cần đi vòng.": "Reference only: {0}m, model risk score {1}/{2}; same as the shortest route, no detour needed.",
+    "Chỉ để tham khảo: {0}m, điểm rủi ro mô hình {1}/{2}; dài hơn {3}m ({4}%), giảm điểm rủi ro {5}%.": "Reference only: {0}m, model risk score {1}/{2}; {3}m longer ({4}%), risk score down {5}%.",
+    "Xem lộ trình trên Bản đồ {0}D": "View route on {0}D Map",
+    "Xem Mặt cắt cao độ tuyến": "View route elevation profile",
+    "Xem Dự báo {0} ngày": "View {0}-day forecast",
+    "Toàn khu": "Whole area",
+    "Vừa xong": "Just now",
+    "vừa xong": "just now",
+    "{0} phút trước": "{0} minutes ago",
+    "{0} giờ trước": "{0} hours ago",
+    "{0} ngày trước": "{0} days ago",
+    "Hôm qua": "Yesterday",
+    "Gần đây": "Recently",
+    "từ tài khoản đồng bộ": "from synced account",
+    "đúng đoạn đường": "exact road segment",
+    "Qua đoạn trũng ngập": "Through low flood-prone section",
+    "Qua trục cốt nền cao": "Along higher-elevation road",
+    "Đoạn đường khô ráo": "Dry road section",
+    "không mưa": "no rain",
+    "mưa nhỏ": "light rain",
+    "mưa vừa": "moderate rain",
+    "mưa lớn": "heavy rain",
+})
+
+# ---- cảnh báo của bộ định tuyến sau khi giao diện thêm dấu (src/ui/router_text.py) — 29/11
+EN_REAL.update({
+    "Mưa rất to có thể gây ngập cục bộ trên hầu hết các tuyến đường.": "Very heavy rain may cause local flooding on most roads.",
+    "[CẢNH BÁO RỦI RO CAO] Mưa rất to có thể gây ngập cục bộ trên hầu hết các tuyến đường.": "[HIGH RISK WARNING] Very heavy rain may cause local flooding on most roads.",
+    "Triều cường đang ở mức cao (1.78 m, từ báo động II trở lên), nguy cơ ngập sâu tại các đoạn đường ven kênh.": "The tide is high (1.78 m, alert level II or above); roads along canals risk deep flooding.",
+    "Dữ liệu ngập chưa được đồng bộ mới nhất. Kết quả định tuyến dựa trên ước lượng lịch sử.": "Flood data is not fully up to date. The routing result is based on historical estimates.",
+    "Địa danh bạn cung cấp chưa đủ cụ thể để định vị trên bản đồ. Bạn có thể nêu rõ số nhà, tên đường hoặc địa điểm lân cận không?": "The place you gave is not specific enough to locate on the map. Could you add a house number, street name or a nearby landmark?",
+})
+
+# ---- chữ giao diện viết lại cho gọn, bớt "giọng máy" (29/11)
+EN.update({
+    "Gợi ý địa chỉ:": "Address suggestions:",
+    "Mở trong tab Trợ lý": "Open in the Assistant tab",
+    "Nguồn tin": "Sources",
+    "Bạn có thể hỏi tiếp:": "You could also ask:",
+    "Xem chi tiết, ảnh và nguồn tin": "See details, photos and sources",
+    "Đang trả lời": "Answering",
+    "Tìm đường tránh ngập": "Flood-aware routing",
+    "{0} điểm hay ngập": "{0} flood-prone spots",
+    "{0} đoạn đường từng ngập": "{0} road segments with past flooding",
+    "Điểm hay ngập ghi nhận {0}–{1}; dữ liệu có {2} đoạn đường có rủi ro ngập": "Flood-prone spots recorded {0}–{1}; the data has {2} road segments with flood risk",
+    "Lịch triều mô phỏng · cùng số dùng khi tìm đường": "Simulated tide table · same values used for routing",
+    "Chưa có lịch triều cho khoảng thời gian này.": "No tide data for this period yet.",
+    "Đã qua": "Past",
+    "Sắp tới": "Upcoming",
+    "Mực nước (m)": "Water level (m)",
+    "Chưa có chỉ dẫn từng chặng.": "No step-by-step directions yet.",
+    "Tuyến ít ngập nhất vẫn có đoạn nước có thể sâu hơn mức xe chịu được, nên chỉ để tham khảo. So sánh hai tuyến ở cột bên trái.": "Even the least-flooded route has stretches that may be deeper than your vehicle can handle, so it is for reference only. Compare both routes in the left column.",
+    "Tuyến ít ngập:": "Least-flooded route:",
+    "Tuyến ngắn nhất:": "Shortest route:",
+    "Tuyến ngắn nhất cũng là tuyến ít ngập nhất:": "The shortest route is also the least flooded:",
+})
+EN_REAL.update({
+    "Chọn xong sẽ tự điền & tính lại tuyến ngay (hoặc bấm nút dưới để đổi sang Điểm đi / Điểm đến).": "Picking a street fills it in and recalculates the route right away (or use the buttons below to set it as start / destination).",
+    "Lưu ý: Kết quả chỉ là ước lượng rủi ro ngập từ địa hình, mưa và triều, không đảm bảo 100% không ngập. Luôn quan sát thực tế trước khi di chuyển.": "Note: Results are only flood-risk estimates from terrain, rain and tide, not a 100% guarantee of no flooding. Always check conditions on the ground before you go.",
+    "Tìm đường để xem 3D, mặt cắt và địa hình dọc tuyến.": "Find a route to see 3D, the elevation profile and the terrain along it.",
+})
+EN.update({
+    "Xem mặt cắt cao độ": "View the elevation profile",
+    "Dự báo {0} ngày · Toàn khu": "{0}-day forecast · whole district",
+    "Bản dịch": "Translation",
+    "Mở nhanh:": "Quick open:",
+    "Vừa xong · theo tên đường": "Just now · by street name",
+    "Vừa xong · đúng đoạn đường": "Just now · on the exact segment",
+    "{0} phút trước · theo tên đường": "{0} min ago · by street name",
+    "{0} phút trước · đúng đoạn đường": "{0} min ago · on the exact segment",
+    "{0} giờ trước · theo tên đường": "{0} h ago · by street name",
+    "{0} giờ trước · đúng đoạn đường": "{0} h ago · on the exact segment",
+    "{0} ngày trước · theo tên đường": "{0} days ago · by street name",
+    "{0} ngày trước · đúng đoạn đường": "{0} days ago · on the exact segment",
+    "Vượt ngưỡng xe {0} cm · tuyến an toàn ~{1} cm": "Above the {0} cm vehicle limit · safe route ~{1} cm",
+    "Dưới ngưỡng xe {0} cm · tuyến an toàn ~{1} cm": "Below the {0} cm vehicle limit · safe route ~{1} cm",
+    "Vượt ngưỡng xe {0} cm · tuyến an toàn: —": "Above the {0} cm vehicle limit · safe route: —",
+    "Dưới ngưỡng xe {0} cm · tuyến an toàn: —": "Below the {0} cm vehicle limit · safe route: —",
+})
+EN_REAL.update({
+    "Báo động I (1.40 m)": "Alert level I (1.40 m)",
+    "Báo động II (1.50 m)": "Alert level II (1.50 m)",
+    "Báo động III (1.60 m)": "Alert level III (1.60 m)",
+    "Bây giờ: 1.63 m": "Now: 1.63 m",
+})
+EN_REAL.update({
+    "Đang mưa 1,2 mm/giờ, khi tìm đường app tính là": "Raining 1,2 mm/h; for routing the app counts this as",
+    "Đang mưa 12 mm/giờ, khi tìm đường app tính là": "Raining 12 mm/h; for routing the app counts this as",
+})
+EN_REAL.update({
+    "Xem tuyến trên bản đồ 3D": "View the route on the 3D map",
+    "Địa hình 3D quanh tuyến": "3D terrain around the route",
+})
+EN.update({
+    "Chỉ tham khảo": "Reference only",
+    "Tuyến tìm được": "Route found",
 })

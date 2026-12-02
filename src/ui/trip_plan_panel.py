@@ -66,9 +66,12 @@ def _day_word(when: datetime, today: datetime) -> str:
     return when.strftime("%d/%m")
 
 
-def _hour_label(value: str, today: Optional[datetime] = None) -> str:
+def _hour_label(value: str, today: Optional[datetime] = None, lang: Optional[str] = None) -> str:
+    """Nhãn giờ trong ô chọn. `lang` được chốt lúc vẽ: Streamlit gọi lại hàm này khi so lựa chọn trình duyệt
+    gửi về, nên nhãn phải giống hệt lúc vẽ dù được gọi ở đâu."""
     when = datetime.strptime(value, "%Y-%m-%d %H:%M")
-    return f"{when:%H:%M} {tr(_day_word(when, today or now_vn()))}"
+    day = _day_word(when, today or now_vn())
+    return f"{when:%H:%M} {_translate(day, lang or current_lang())}"
 
 
 def _tide_text(slot: SlotPlan) -> str:
@@ -92,16 +95,17 @@ def render_trip_plan_form(orchestrator: Any, vehicle: VehicleType, origin: str, 
     with st.expander(tr("Lên kế hoạch theo dự báo"), expanded=False, icon=":material/schedule:"):
         st.caption(tr("So sánh các giờ đi theo dự báo mưa và triều để chọn giờ ít ngập nhất."))
         now = now_vn()
+        lang = current_lang()
         options = _hour_options(now)
         col_from, col_to = st.columns(2, gap="small")
         with col_from:
             start_val = st.selectbox(
-                tr("Từ giờ"), options, index=0, key="ui_plan_from", format_func=lambda v: _hour_label(v, now)
+                tr("Từ giờ"), options, index=0, key="ui_plan_from", format_func=lambda v: _hour_label(v, now, lang)
             )
         with col_to:
             end_val = st.selectbox(
                 tr("Đến giờ"), options, index=min(6, len(options) - 1), key="ui_plan_to",
-                format_func=lambda v: _hour_label(v, now),
+                format_func=lambda v: _hour_label(v, now, lang),
                 help="Chọn cùng một giờ ở hai ô nếu chỉ muốn xem một giờ cụ thể.",
             )
         include_tide = st.toggle(
