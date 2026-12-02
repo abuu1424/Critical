@@ -3,7 +3,7 @@
 Kiểm tra:
   1. Thư viện giao diện cài đủ (streamlit, folium, streamlit-folium, streamlit-searchbox, pydeck, plotly).
   2. File dữ liệu có đủ trong data/processed và CSDL SQLite không hỏng (`PRAGMA quick_check`).
-  3. Khóa API trong .env đã khai báo chưa (chỉ báo có/không, KHÔNG in giá trị khóa).
+  3. Khóa Gemini/Groq trong .env có dùng được không: gọi thử API liệt kê model (KHÔNG in giá trị khóa).
   4. Mạng tới các dịch vụ app dùng: nền bản đồ Google/Carto, Open-Meteo, Gemini, Nominatim.
      Mạng hỏng thì app vẫn chạy (đã có lớp dự phòng) nhưng bản đồ nền có thể trống: nên đổi sang hotspot.
   5. Chạy thử tuyến demo "Lotte Mart Quận 7 → ĐH Tôn Đức Thắng" ở chế độ offline và đo thời gian.
@@ -65,6 +65,30 @@ def check_data() -> None:
             report("TRƯỢT", "CSDL SQLite mở được", f"{type(exc).__name__}: {exc}")
 
 
+def _key_status(name: str, value: str, url: str, headers: dict) -> bool:
+    """Gọi thử endpoint liệt kê model (không tốn lượt sinh văn bản); không bao giờ in giá trị khóa."""
+    if not value:
+        report("CẢNH BÁO", f"Khóa {name}", "chưa khai báo trong .env")
+        return False
+    if value.lower().startswith(("your", "xxx", "<", "changeme")) or "here" in value.lower():
+        report("CẢNH BÁO", f"Khóa {name}", "vẫn là chữ mẫu trong .env, chưa phải khóa thật")
+        return False
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "FloodAware-demo-check/1.0", **headers})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            code = resp.status
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+    except Exception as exc:
+        report("CẢNH BÁO", f"Khóa {name}", f"không kiểm tra được ({type(exc).__name__}), có thể do mạng")
+        return False
+    if code == 200:
+        report("ĐẠT", f"Khóa {name}", "hợp lệ (API trả lời)")
+        return True
+    report("CẢNH BÁO", f"Khóa {name}", f"API từ chối khóa (HTTP {code}) → xin lại khóa hoặc kiểm tra hạn mức")
+    return False
+
+
 def check_env_keys() -> None:
     try:
         from dotenv import load_dotenv
@@ -72,12 +96,14 @@ def check_env_keys() -> None:
         load_dotenv(os.path.join(ROOT, ".env"))
     except Exception:
         pass
-    has_llm = any(os.environ.get(k) for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"))
-    report(
-        "ĐẠT" if has_llm else "CẢNH BÁO",
-        "Khóa AI (Gemini/Groq) trong .env",
-        "có" if has_llm else "chưa có: trợ lý chạy chế độ dự phòng (câu trả lời mẫu), vẫn demo được",
-    )
+    gemini = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+    groq = (os.environ.get("GROQ_API_KEY") or "").strip()
+    gemini_ok = _key_status("Gemini", gemini, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+                {"x-goog-api-key": gemini})
+    groq_ok = _key_status("Groq", groq, "https://api.groq.com/openai/v1/models", {"Authorization": f"Bearer {groq}"})
+    if not (gemini_ok or groq_ok):
+        print("           → Không khóa AI nào dùng được: trợ lý chỉ trả lời bằng câu mẫu (chế độ dự phòng). "
+              "Tìm đường, bản đồ vẫn chạy bình thường.", flush=True)
 
 
 def check_network() -> None:

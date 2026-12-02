@@ -1,6 +1,7 @@
 """Tab 2 (`PAGE_AI_REPORT`): Trợ lý AI hội thoại đa lượt và Trung tâm Báo ngập Cộng đồng."""
 
 import html
+import re
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
@@ -31,7 +32,7 @@ from src.ui.session_actions import (
     render_address_autocomplete_suggestions,
     start_quick_chat,
 )
-from src.ui.translate_service import SUPPORTED_LANGUAGES, tr, translate_bulk, translate_text
+from src.ui.translate_service import tr, translate_bulk, translate_text
 
 
 def format_relative_time_vn(raw_ts: Optional[str]) -> str:
@@ -119,6 +120,20 @@ def _sync_browser_route_memory() -> None:
             st.rerun()
 
 
+_PLAIN_ACTION_LABELS = {
+    "Xem lộ trình trên Bản đồ 3D": "Xem tuyến trên bản đồ 3D",
+    "Xem Mặt cắt cao độ tuyến": "Xem mặt cắt cao độ",
+}
+
+
+def plain_action_label(label: str) -> str:
+    """Nhãn nút gọn, không emoji đầu câu (nhãn gốc do module AI sinh, VD "🗺️ Xem lộ trình trên Bản đồ 3D")."""
+    text = re.sub(r"^[^\wÀ-ỹ]+", "", str(label or "")).strip()
+    if text.startswith("Xem Dự báo"):
+        text = "Dự báo" + text[len("Xem Dự báo"):]
+    return _PLAIN_ACTION_LABELS.get(text, text) or str(label)
+
+
 def _render_agent_ui_actions(last_assistant_msg: Any, msg_count: int) -> None:
     """Render các nút điều hướng nhanh (`ui_actions`) của Web Master Agent."""
     ui_actions = (getattr(last_assistant_msg, "ui_actions", None) or [])[:3] if last_assistant_msg else []
@@ -128,7 +143,8 @@ def _render_agent_ui_actions(last_assistant_msg: Any, msg_count: int) -> None:
     act_cols = st.columns(len(ui_actions), gap="small")
     for a_idx, act in enumerate(ui_actions):
         with act_cols[a_idx]:
-            if st.button(act["label"], key=f"btn_agent_ui_action_{msg_count}_{a_idx}", width="stretch"):
+            if st.button(plain_action_label(act["label"]), key=f"btn_agent_ui_action_{msg_count}_{a_idx}",
+                         width="stretch"):
                 act_type = act.get("action_type")
                 target_page = act.get("page")
                 if act_type == "open_map_mode" and act.get("map_mode"):
@@ -734,8 +750,7 @@ def render_page_ai_and_crowdsourcing(
             )
             active_lang = st.session_state.get("ui_lang", "vi")
             if active_lang != "vi" and last_assistant_msg and getattr(last_assistant_msg, "content", ""):
-                lang_label = SUPPORTED_LANGUAGES.get(active_lang, active_lang)
-                with st.expander(f"🌐 Bản dịch ({lang_label})", expanded=True):
+                with st.expander("Bản dịch", expanded=True):
                     st.markdown(translate_text(last_assistant_msg.content, dest_lang=active_lang))
             _render_agent_ui_actions(last_assistant_msg, msg_count)
             followup_prompt = _render_followups_and_question_bank(last_assistant_msg, msg_count)

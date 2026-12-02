@@ -1,7 +1,7 @@
 """Tab 3 (`PAGE_HYDROLOGY`): Chỉ số thủy văn γ / C_v, biểu đồ triều Phú An, mặt cắt ORS & DEM 3D."""
 
 import html
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 import streamlit as st
@@ -10,7 +10,7 @@ from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.schemas.pipeline_schemas import RainLevel, VehicleType
 from src.ui.charts import (
     _build_3d_terrain_surface_figure,
-    build_flood_hub_forecast_chart,
+    build_tide_schedule_chart,
     build_ors_elevation_chart,
 )
 from src.ui.liquid_glass_theme import render_flood_risk_legend_card
@@ -43,6 +43,19 @@ def _tide_missing_text(now: Optional[datetime] = None) -> str:
     return "Bảng triều chưa có số liệu cho giờ này"
 
 
+def _tide_schedule_figure(orchestrator: Any, now: Optional[datetime] = None) -> Any:
+    """Biểu đồ triều 24 giờ qua + 48 giờ tới từ bảng tide_schedule; None nếu không đọc được."""
+    now = now or now_vn()
+    fmt = "%Y-%m-%d %H:%M:%S"
+    try:
+        rows = orchestrator.db_manager.get_tide_forecast_window(
+            (now - timedelta(hours=24)).strftime(fmt), (now + timedelta(hours=48)).strftime(fmt)
+        )
+    except Exception:
+        return None
+    return build_tide_schedule_chart(rows, now)
+
+
 def _render_hydrology_kpis(
     orchestrator: FloodPipelineOrchestrator,
     trace: Any,
@@ -67,6 +80,11 @@ def _render_hydrology_kpis(
                 tide_warn_str = _tide_missing_text()
         else:
             tide_warn_str = "Mực triều đã dùng khi tìm đường"
+            # Kịch bản demo (VD: Mưa + Triều 1,78 m) khác lịch triều lúc này mà biểu đồ ngay dưới đánh dấu "Bây giờ":
+            # ghi rõ cả hai số để người xem không tưởng thẻ và biểu đồ mâu thuẫn nhau.
+            t_row = tide_now(orchestrator.db_manager)
+            if t_row is not None and abs(float(t_row["muc_nuoc_hon_dau"]) - float(tide_val)) >= 0.05:
+                tide_warn_str = f"Đã dùng khi tìm đường; lịch triều lúc này {float(t_row['muc_nuoc_hon_dau']):.2f} m"
         tide_value_html = (
             f'<span class="count-up-num" data-target="{tide_val:.2f}" data-decimals="2" data-suffix=" m">{tide_val:.2f} m</span>'
             if tide_val is not None
@@ -175,17 +193,21 @@ def render_page_hydrology_and_terrain(
                 """
                 <div class="chart-card-header">
                     <h3 class="chart-card-title">Mực triều trạm Phú An</h3>
-                    <span class="chip">Mô phỏng • không phải số đo hiện tại</span>
+                    <span class="chip">Lịch triều mô phỏng · cùng số dùng khi tìm đường</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
-            themed_plotly_chart(
-                build_flood_hub_forecast_chart(current_rain_enum),
-                alt="Biểu đồ đường: mực nước thủy triều trạm Phú An, mô phỏng quá khứ và dự báo, so với ba mức báo động.",
-                width="stretch",
-                config={"displayModeBar": False},
-            )
+            tide_fig = _tide_schedule_figure(active_orchestrator)
+            if tide_fig is None:
+                st.caption("Chưa có lịch triều cho khoảng thời gian này.")
+            else:
+                themed_plotly_chart(
+                    tide_fig,
+                    alt="Biểu đồ đường: mực triều trạm Phú An theo giờ, 24 giờ qua và 48 giờ tới, so với ba mức báo động.",
+                    width="stretch",
+                    config={"displayModeBar": False},
+                )
     with r1_col2:
         with st.container(border=True):
             render_flood_risk_legend_card()

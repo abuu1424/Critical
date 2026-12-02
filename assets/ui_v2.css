@@ -1241,3 +1241,55 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     .stApp .fa-header .fa-chip-stat { display: none !important; }
     .stApp .fa-header-chip { white-space: nowrap !important; }
 }
+
+/* ---------------------------------------------------------------- nút tuyến mẫu / kịch bản mưa
+   Cột trái hẹp (~340px ở 1366×768) nên nhãn bị cắt thành "Khô r…", "Mưa …", "Cầu Kênh Tẻ ➔ R…" — người trình
+   bày không phân biệt được nút. Cho chữ xuống dòng thay vì cắt. */
+.stApp [class*="st-key-btn_preset_"] button { height: auto !important; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
+.stApp [class*="st-key-btn_preset_"] button p,
+.stApp [class*="st-key-btn_preset_"] button div {
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    line-height: 1.25 !important;
+}
+
+/* ---------------------------------------------------------------- tuyến chỉ để tham khảo: không có chỉ dẫn */
+.stApp .turn-no-steps {
+    border-left: 3px solid var(--risk-high, #C8382E);
+    background: rgba(200, 56, 46, 0.06);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 14px;
+    line-height: 1.5;
+}
+.stApp .turn-no-steps ul { margin: 6px 0 0 18px; padding: 0; }
+.stApp .turn-no-steps li { margin: 2px 0; }
+
+/* ---------------------------------------------------------------- dải kết quả ngay trên bản đồ */
+.stApp .route-summary-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 18px;
+    font-size: 14px;
+    line-height: 1.45;
+    padding: 2px 2px 4px;
+}
+.stApp .route-summary-strip .rs-safe b { color: var(--risk-safe, #2E7D4F); }
+.stApp .route-summary-strip .rs-short b { color: var(--risk-high, #C8382E); }
+.stApp .route-summary-strip .rs-water.over { color: var(--risk-high, #C8382E); font-weight: 600; }
+.stApp .route-summary-strip .rs-limit { margin-left: auto; color: var(--muted-text-on-page, #6B7380); font-size: 13px; }
+
+/* ---------------------------------------------------------------- tuyến ít ngập vẫn vượt mức xe: "Chỉ tham khảo" */
+.stApp .route-compact-box .route-reference-badge {
+    display: inline-flex !important;
+    border-radius: 999px !important;
+    padding: 1px 8px !important;
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    line-height: 1.5 !important;
+    background: #FFFFFF !important;
+    color: #84470F !important;
+    border: 1px solid #E8C36A !important;
+}
