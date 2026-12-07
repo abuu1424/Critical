@@ -611,7 +611,7 @@ def _render_huggingface_community_analyzer(recent_logs: list) -> None:
     hf_svc = HuggingFaceCommunityService()
     is_live = hf_svc.is_configured()
 
-    with st.expander("Phân tích phản hồi cộng đồng (Hugging Face)", icon=":material/psychology:", expanded=True):
+    with st.expander("Phân tích phản hồi cộng đồng (Hugging Face)", icon=":material/psychology:", expanded=False):
         if is_live:
             st.success(
                 f"Đã kết nối Hugging Face Inference API (`{DEFAULT_SENTIMENT_MODEL}` & `{DEFAULT_ZERO_SHOT_MODEL}`).",

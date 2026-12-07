@@ -156,6 +156,9 @@ def check_demo_route() -> None:
 
 
 def main() -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     print("=== Kiểm tra máy demo FloodAware ===\n", flush=True)
     for step in (check_packages, check_data, check_env_keys, check_network, check_demo_route):
         step()
