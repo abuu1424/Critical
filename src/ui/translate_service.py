@@ -149,9 +149,24 @@ def _active_ui_lang(dest_lang: Optional[str] = None) -> str:
         return "vi"
 
 
+def _translate_ui_label(text: str, lang: str) -> str:
+    """Ưu tiên tra từ điển ngoại tuyến i18n trước khi gọi Google Translate để tránh lag/HTTP 429."""
+    if not text or lang == "vi":
+        return text
+    try:
+        from src.ui.i18n import t as _i18n_t
+
+        offline = _i18n_t(text, lang)
+        if isinstance(offline, str) and offline != text:
+            return offline
+    except Exception:
+        pass
+    return translate_text(text, dest_lang=lang)
+
+
 def tr(text: str, dest_lang: Optional[str] = None) -> str:
     """Dich nhanh 1 nhan UI theo ngon ngu dang chon trong session_state['ui_lang']."""
-    return translate_text(text, dest_lang=_active_ui_lang(dest_lang))
+    return _translate_ui_label(text, _active_ui_lang(dest_lang))
 
 
 def tr_icon_label(raw_label: str, dest_lang: Optional[str] = None) -> str:
@@ -161,5 +176,5 @@ def tr_icon_label(raw_label: str, dest_lang: Optional[str] = None) -> str:
         return raw_label
     if raw_label.startswith(":") and ": " in raw_label:
         icon_prefix, text_part = raw_label.split(": ", 1)
-        return f"{icon_prefix}: {translate_text(text_part, dest_lang=lang)}"
-    return translate_text(raw_label, dest_lang=lang)
+        return f"{icon_prefix}: {_translate_ui_label(text_part, lang)}"
+    return _translate_ui_label(raw_label, lang)
