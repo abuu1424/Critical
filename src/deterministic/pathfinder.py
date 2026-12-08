@@ -517,6 +517,7 @@ class FloodAwarePathfinder:
         enable_edge_splitting: bool = True,
         graph: Optional[nx.Graph] = None,
         optimize_ram: bool = True,
+        copy_graph: bool = True,
     ):
         self._is_corridor_graph = False
         self._use_road_tier_cost = False
@@ -530,7 +531,7 @@ class FloodAwarePathfinder:
         self._edge_strtree_graph_id: int = -1
         self._admissible_h_scale: float = 0.0
         if graph is not None:
-            self.graph = graph.copy()
+            self.graph = graph.copy() if copy_graph else graph
             self._assign_default_flood_risks(preserve_existing=True)
         elif os.path.exists(graph_path):
             raw_graph = nx.read_graphml(graph_path)
@@ -675,11 +676,11 @@ class FloodAwarePathfinder:
             largest_scc = max(nx.strongly_connected_components(g), key=len)
             if len(largest_scc) > 1:
                 g = g.subgraph(largest_scc).copy()
-            detail_pf = cls(graph=g, enable_edge_splitting=False, optimize_ram=False)
+            # g đã là đồ thị mới độc lập sau subgraph.copy(); __init__ sẽ tự dựng STRtree 1 lần duy nhất
+            detail_pf = cls(graph=g, enable_edge_splitting=False, optimize_ram=False, copy_graph=False)
             detail_pf._is_corridor_graph = False
             detail_pf._use_road_tier_cost = True
             detail_pf._is_geographic_admissible = True
-            detail_pf._rebuild_edge_spatial_index()
             cls._SQLITE_DETAIL_PATHFINDER_CACHE[db_path] = detail_pf
             return detail_pf
         except Exception:
@@ -776,6 +777,7 @@ class FloodAwarePathfinder:
         """
         Xây dựng chỉ mục không gian cạnh shapely.STRtree (LineString lon, lat) trong RAM
         gắn theo id(self.graph) để truy vấn Snap-to-Edge đạt độ trễ < 1 ms.
+        Tối ưu cache chuỗi WKT để cặp cạnh thuận/ngược (_rev) chỉ parse WKT đúng 1 lần duy nhất.
         """
         geoms: List[LineString] = []
         records: List[Tuple[Any, Any, Any, LineString, float]] = []
@@ -786,27 +788,65 @@ class FloodAwarePathfinder:
             if is_multi
             else ((u, v, None, ed) for u, v, ed in self.graph.edges(data=True))
         )
+        wkt_parse_cache: Dict[str, Optional[Tuple[LineString, List[Tuple[float, float]], Tuple[Tuple[float, float], ...]]]] = {}
+        wkt_rev_cache: Dict[str, Tuple[LineString, Tuple[Tuple[float, float], ...]]] = {}
         min_h_ratio = float("inf")
         for u, v, key, ed in edges_iter:
             nu = nodes.get(u)
             nv = nodes.get(v)
             if not nu or not nv or "y" not in nu or "x" not in nu or "y" not in nv or "x" not in nv:
                 continue
-            u_coords = (float(nu["y"]), float(nu["x"]))
-            v_coords = (float(nv["y"]), float(nv["x"]))
-            line = EdgeSplitter._orient_linestring(ed.get("geometry"), u_coords, v_coords)
+            uy, ux = float(nu["y"]), float(nu["x"])
+            vy, vx = float(nv["y"]), float(nv["x"])
+            raw_geom = ed.get("geometry")
+            line: Optional[LineString] = None
+            oriented_coords: Optional[Tuple[Tuple[float, float], ...]] = None
+
+            if isinstance(raw_geom, str) and "LINESTRING" in raw_geom.upper():
+                parsed = wkt_parse_cache.get(raw_geom)
+                if parsed is None and raw_geom not in wkt_parse_cache:
+                    try:
+                        geom_obj = wkt.loads(raw_geom)
+                        if isinstance(geom_obj, LineString):
+                            pts = list(geom_obj.coords)
+                            if len(pts) >= 2:
+                                fwd_coords = tuple((round(float(py), 6), round(float(px), 6)) for px, py in pts)
+                                parsed = (geom_obj, pts, fwd_coords)
+                    except Exception:
+                        parsed = None
+                    wkt_parse_cache[raw_geom] = parsed
+                if parsed is not None:
+                    geom_obj, pts, fwd_coords = parsed
+                    p0x, p0y = pts[0][0], pts[0][1]
+                    p1x, p1y = pts[-1][0], pts[-1][1]
+                    d_fwd = (p0x - ux) ** 2 + (p0y - uy) ** 2 + (p1x - vx) ** 2 + (p1y - vy) ** 2
+                    d_rev = (p1x - ux) ** 2 + (p1y - uy) ** 2 + (p0x - vx) ** 2 + (p0y - vy) ** 2
+                    if d_rev < d_fwd:
+                        rev_entry = wkt_rev_cache.get(raw_geom)
+                        if rev_entry is None:
+                            rev_entry = (LineString(list(reversed(pts))), tuple(reversed(fwd_coords)))
+                            wkt_rev_cache[raw_geom] = rev_entry
+                        line, oriented_coords = rev_entry
+                    else:
+                        line, oriented_coords = geom_obj, fwd_coords
+            elif isinstance(raw_geom, LineString) and not raw_geom.is_empty:
+                line = EdgeSplitter._orient_linestring(raw_geom, (uy, ux), (vy, vx))
+                if line is not None:
+                    oriented_coords = tuple(
+                        (round(float(lat_v), 6), round(float(lon_v), 6)) for lon_v, lat_v in line.coords
+                    )
+
             if line is None:
-                line = LineString([(u_coords[1], u_coords[0]), (v_coords[1], v_coords[0])])
+                line = LineString([(ux, uy), (vx, vy)])
+                oriented_coords = ((round(uy, 6), round(ux, 6)), (round(vy, 6), round(vx, 6)))
             if line.is_empty or line.length <= 1e-12:
                 continue
             length_m = float(ed.get("length_m", ed.get("length", 100.0)))
             eff_len_m = float(ed.get("effective_length_m", length_m))
-            dh = SpatialService.haversine_distance_m(u_coords, v_coords)
+            dh = SpatialService.haversine_distance_m((uy, ux), (vy, vx))
             if dh > 1.0:
                 min_h_ratio = min(min_h_ratio, eff_len_m / dh)
-            ed["_oriented_coords"] = tuple(
-                (round(float(lat_v), 6), round(float(lon_v), 6)) for lon_v, lat_v in line.coords
-            )
+            ed["_oriented_coords"] = oriented_coords
             geoms.append(line)
             records.append((u, v, key, line, length_m))
 
@@ -1369,38 +1409,65 @@ class FloodAwarePathfinder:
         water_depth_cm: Optional[float] = None,
         max_distance_m: float = 60.0,
     ) -> int:
-        """Update only the closest named graph segment to a confirmed report point."""
+        """
+        Update the closest named graph segment (and its reverse pair `_rev` on two-way roads)
+        to a confirmed report point using STRtree when indexed.
+        """
         if not (10.64 <= latitude <= 10.77 and 106.61 <= longitude <= 106.77):
             return 0
+
         def road_key(value: str) -> str:
             value = re.sub(r"\([^)]*\)", "", (value or "").split(",", 1)[0])
             value = strip_vietnamese_accents(value).casefold()
             value = re.sub(r"^\s*(?:\d+[a-z]?\s+)?(?:duong\s+)?", "", value)
             return " ".join(re.findall(r"[a-z0-9]+", value))
+
         target = road_key(road_name)
         if len(target) < 5:
             return 0
-        lon_scale = 111_320.0 * 0.982
+        cos_lat = max(1e-6, math.cos(math.radians(float(latitude))))
+        lon_scale = 111_320.0 * cos_lat
         point = Point(longitude * lon_scale, latitude * 111_320.0)
         closest: tuple[float, Optional[str]] = (float("inf"), None)
-        for u, v, data in self.graph.edges(data=True):
-            if road_key(str(data.get("name", ""))) != target:
-                continue
-            edge_id = data.get("sub_edge_id")
-            if not edge_id:
-                continue
-            try:
-                geometry = data.get("geometry")
-                line = wkt.loads(geometry) if isinstance(geometry, str) else geometry
-                if line is None:
-                    start, end = self.graph.nodes[u], self.graph.nodes[v]
-                    line = LineString([(float(start["x"]), float(start["y"])),
-                                       (float(end["x"]), float(end["y"]))])
-                distance = point.distance(scale(line, xfact=lon_scale, yfact=111_320.0, origin=(0, 0)))
-            except (ValueError, TypeError, KeyError):
-                continue
-            if distance < closest[0]:
-                closest = (distance, str(edge_id))
+
+        if getattr(self, "_edge_strtree", None) is not None and getattr(self, "_edge_strtree_graph_id", -1) == id(self.graph):
+            search_radius_m = float(max_distance_m) + 5.0
+            dlat = search_radius_m / 111_320.0
+            dlon = search_radius_m / lon_scale
+            q_box = box(longitude - dlon, latitude - dlat, longitude + dlon, latitude + dlat)
+            for idx in self._edge_strtree.query(q_box):
+                u, v, key, line, _ = self._edge_records[int(idx)]
+                data = self._get_single_edge_dict(u, v, key=key)
+                if road_key(str(data.get("name", ""))) != target:
+                    continue
+                edge_id = data.get("sub_edge_id")
+                if not edge_id:
+                    continue
+                try:
+                    distance = point.distance(scale(line, xfact=lon_scale, yfact=111_320.0, origin=(0, 0)))
+                except (ValueError, TypeError):
+                    continue
+                if distance < closest[0]:
+                    closest = (distance, str(edge_id))
+        else:
+            for u, v, data in self.graph.edges(data=True):
+                if road_key(str(data.get("name", ""))) != target:
+                    continue
+                edge_id = data.get("sub_edge_id")
+                if not edge_id:
+                    continue
+                try:
+                    geometry = data.get("geometry")
+                    line = wkt.loads(geometry) if isinstance(geometry, str) else geometry
+                    if line is None:
+                        start, end = self.graph.nodes[u], self.graph.nodes[v]
+                        line = LineString([(float(start["x"]), float(start["y"])),
+                                           (float(end["x"]), float(end["y"]))])
+                    distance = point.distance(scale(line, xfact=lon_scale, yfact=111_320.0, origin=(0, 0)))
+                except (ValueError, TypeError, KeyError):
+                    continue
+                if distance < closest[0]:
+                    closest = (distance, str(edge_id))
 
         updated_local = 0
         if closest[0] <= max_distance_m and closest[1] is not None:
@@ -1410,6 +1477,7 @@ class FloodAwarePathfinder:
                 water_depth_cm=water_depth_cm,
                 strict_edge_id=True,
                 _propagate_detail=False,
+                sync_reverse_pair=True,
             )
 
         if self._is_corridor_graph:
@@ -1437,6 +1505,7 @@ class FloodAwarePathfinder:
         alpha_ewma: float = 0.35,
         strict_edge_id: bool = False,
         _propagate_detail: bool = True,
+        sync_reverse_pair: bool = False,
     ) -> int:
         """
         [Pattern B2: Noisy reports]
@@ -1447,6 +1516,12 @@ class FloodAwarePathfinder:
         target_norm = strip_vietnamese_accents(location_or_road_name or "")
         if not target_norm:
             return 0
+        target_ids = {target_norm}
+        if strict_edge_id and sync_reverse_pair:
+            if target_norm.endswith("_rev"):
+                target_ids.add(target_norm[:-4])
+            else:
+                target_ids.add(f"{target_norm}_rev")
 
         status_clean = (reported_status or "shallow").strip().lower()
         target_risk_map = {
@@ -1468,7 +1543,7 @@ class FloodAwarePathfinder:
         for _, _, data in self.graph.edges(data=True):
             edge_name_norm = strip_vietnamese_accents(str(data.get("name", "")))
             sub_id_norm = strip_vietnamese_accents(str(data.get("sub_edge_id", "")))
-            if (sub_id_norm and target_norm == sub_id_norm) or (
+            if (sub_id_norm and sub_id_norm in target_ids) or (
                 not strict_edge_id and target_norm in edge_name_norm
             ):
                 old_risk = float(data.get("risk_score", 0.10))
@@ -1490,6 +1565,7 @@ class FloodAwarePathfinder:
                         alpha_ewma=alpha_ewma,
                         strict_edge_id=strict_edge_id,
                         _propagate_detail=False,
+                        sync_reverse_pair=sync_reverse_pair,
                     )
         return updated_count
 
@@ -1515,7 +1591,7 @@ class FloodAwarePathfinder:
 
         sink_depth = float(edge_data.get("sink_depth_m", 0.0))
         tidal_surge = max(0.0, (tide_level - 1.35) * 0.5) if tide_level else 0.0
-        return round(max(0.0, (sink_depth * 0.25 * gamma) + tidal_surge), 3)
+        return max(0.0, (sink_depth * 0.25 * gamma) + tidal_surge)
 
     def is_edge_passable_for_vehicle(
         self,
@@ -2363,7 +2439,7 @@ class FloodAwarePathfinder:
                 s_val = attr.get("sink_depth_m", 0.0)
                 static_mult = sink_mult_cache.get(s_val)
                 if static_mult is None:
-                    est_depth_m = round(max(0.0, float(s_val) * water_mult + tidal_surge), 3)
+                    est_depth_m = max(0.0, float(s_val) * water_mult + tidal_surge)
                     static_mult = _compute_static_mult_for_depth(est_depth_m)
                     sink_mult_cache[s_val] = static_mult
             return (length_val, risk_val, static_mult)

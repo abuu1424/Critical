@@ -408,6 +408,78 @@ class TestFloodAwarePathfinder(unittest.TestCase):
         )
         self.assertLess(bench["avg_latency_ms"], 15.0)
 
+    def test_core_engine_optimizations_wkt_cache_reverse_ewma_and_depth_parity(self):
+        """
+        Kiểm tra 3 tối ưu phần lõi thuật toán:
+        1. copy_graph=False dùng trực tiếp graph đầu vào và cache WKT LineString cho cặp cạnh xuôi/ngược.
+        2. apply_community_feedback_at_point() dùng STRtree và cập nhật đối xứng cả cạnh xuôi lẫn _rev.
+        3. estimate_edge_water_depth_m() khớp chính xác (không làm tròn round(..., 3)) với route_verifier.
+        """
+        import networkx as nx
+        from src.deterministic.route_verifier import estimate_water_depth
+
+        g = nx.DiGraph()
+        g.add_node("A", y=10.7400, x=106.7000)
+        g.add_node("B", y=10.7400, x=106.7010)
+        shared_wkt = "LINESTRING (106.7000 10.7400, 106.7005 10.7400, 106.7010 10.7400)"
+        g.add_edge(
+            "A",
+            "B",
+            sub_edge_id="seg_202",
+            name="Đường Test Hai Chiều",
+            length_m=110.0,
+            effective_length_m=110.0,
+            sink_depth_m=0.20,
+            risk_score=0.10,
+            geometry=shared_wkt,
+            oneway=False,
+        )
+        g.add_edge(
+            "B",
+            "A",
+            sub_edge_id="seg_202_rev",
+            name="Đường Test Hai Chiều",
+            length_m=110.0,
+            effective_length_m=110.0,
+            sink_depth_m=0.20,
+            risk_score=0.10,
+            geometry=shared_wkt,
+            oneway=False,
+        )
+
+        pf = FloodAwarePathfinder(graph=g, enable_edge_splitting=False, copy_graph=False)
+        self.assertIs(pf.graph, g)
+        self.assertIsNotNone(pf._edge_strtree)
+        self.assertEqual(len(pf._edge_records), 2)
+        self.assertEqual(g["A"]["B"]["_oriented_coords"][0], (10.7400, 106.7000))
+        self.assertEqual(g["B"]["A"]["_oriented_coords"][0], (10.7400, 106.7010))
+
+        # 2. Phản hồi cộng đồng trên đường 2 chiều phải cập nhật đối xứng cả seg_202 và seg_202_rev
+        changed = pf.apply_community_feedback_at_point(
+            road_name="Đường Test Hai Chiều",
+            latitude=10.7400,
+            longitude=106.7005,
+            reported_status="deep",
+            water_depth_cm=40.0,
+            max_distance_m=50.0,
+        )
+        self.assertEqual(changed, 2)
+        self.assertEqual(g["A"]["B"]["risk_score"], g["B"]["A"]["risk_score"])
+        self.assertEqual(g["A"]["B"]["water_depth_m"], g["B"]["A"]["water_depth_m"])
+        self.assertGreater(g["A"]["B"]["water_depth_m"], 0.10)
+
+        # 3. Đồng bộ chính xác ước lượng mực nước (không làm tròn 3 chữ số) tại ngưỡng 0.15m
+        boundary_edge = {"sink_depth_m": 0.601, "risk_score": 0.70}
+        tide = 1.35
+        gamma = float(pf.RAIN_GAMMA_MAP[RainLevel.MEDIUM])
+        depth_pf = pf.estimate_edge_water_depth_m(boundary_edge, RainLevel.MEDIUM, tide_level=tide)
+        depth_rv = estimate_water_depth(boundary_edge, gamma, tide)
+        self.assertAlmostEqual(depth_pf, depth_rv, places=12)
+        self.assertGreater(depth_pf, 0.15)
+        self.assertFalse(
+            pf.is_edge_passable_for_vehicle(boundary_edge, RainLevel.MEDIUM, VehicleType.SCOOTER, tide)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
