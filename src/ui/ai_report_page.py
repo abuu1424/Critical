@@ -613,7 +613,7 @@ def _render_huggingface_community_analyzer(recent_logs: list) -> None:
     """Khung phân tích sắc thái & chủ đề báo cáo cộng đồng bằng Hugging Face Inference API."""
     hf_svc = HuggingFaceCommunityService()
 
-    with st.expander("Phân tích phản hồi cộng đồng (Hugging Face)", icon=":material/psychology:", expanded=True):
+    with st.expander("Phân tích phản hồi cộng đồng (Hugging Face)", icon=":material/psychology:", expanded=False):
 
         sample_reports = [
             "Đường Huỳnh Tấn Phát đoạn Phú Thuận ngập sâu nửa bánh xe, xe chết máy nhiều.",

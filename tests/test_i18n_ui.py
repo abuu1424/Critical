@@ -177,3 +177,20 @@ def test_english_ui_covers_header_chat_reports_and_hydrology():
         "en",
     )
     assert rain_en.startswith("🌧️ Rain 0.0 mm/h (no rain) at 07:30 02/12") and "Source: Open-Meteo." in rain_en
+
+
+def test_tr_uses_offline_i18n_before_google_translate(monkeypatch):
+    from src.ui import translate_service
+
+    monkeypatch.setattr(
+        translate_service,
+        "_create_translator",
+        lambda: (_ for _ in ()).throw(AssertionError("Không được gọi Google Translate cho nhãn đã có trong i18n")),
+    )
+    assert translate_service.tr("Báo ngập", dest_lang="en") == "Flood report"
+    assert i18n.t("Bản đồ tình hình ngập", "en") == "Flood overview map"
+    assert i18n.t("Cấp báo động: Báo động I", "en") == "Alert level: Alert I"
+    assert i18n.t("Phân tích phản hồi cộng đồng (Hugging Face)", "en") == "Community report analysis (Hugging Face)"
+    assert i18n.t("Đang mưa 0,3 mm/giờ, khi tìm đường app tính là Mưa nhỏ", "en") == (
+        "Raining 0,3 mm/h; for routing the app counts this as Light rain"
+    )
