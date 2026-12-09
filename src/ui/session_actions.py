@@ -252,40 +252,51 @@ def handle_user_chat_submit(
         return
 
     now_str = now_vn().strftime("%H:%M")
-    st_module.session_state["chat_messages"].append(
-        ChatMessage(role="user", content=cleaned, timestamp=now_str)
-    )
+    user_msg = ChatMessage(role="user", content=cleaned, timestamp=now_str)
 
     active_model = "auto"
     groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
     st_module.session_state.pop("chat_quick_topic", None)
 
     ui_surface = st_module.session_state.pop("chat_ui_surface", "tab_chat")
-    with st_module.spinner("Đang xử lý câu hỏi..."):
-        understood = understand_fn(
-            cleaned,
-            st_module.session_state.get("chat_context", ChatContext()),
-            force_fallback=force_offline,
-            model_choice=active_model,
-            groq_api_key=groq_k,
+    recent_hist = [
+        {"role": m.role, "content": m.content}
+        for m in st_module.session_state.get("chat_messages", [])[-6:]
+    ]
+    try:
+        with st_module.spinner("Đang xử lý câu hỏi..."):
+            understood = understand_fn(
+                cleaned,
+                st_module.session_state.get("chat_context", ChatContext()),
+                force_fallback=force_offline,
+                model_choice=active_model,
+                groq_api_key=groq_k,
+            )
+            chat_kwargs = {
+                "raw_query": cleaned,
+                "orchestrator": orchestrator,
+                "force_fallback": force_offline,
+                "model_choice": active_model,
+                "groq_api_key": groq_k,
+                "understanding": understood,
+                "prior_trace": st_module.session_state.get("last_trace"),
+                "recent_history": recent_hist,
+            }
+            if "ui_surface" in inspect.signature(process_chat_fn).parameters:
+                chat_kwargs["ui_surface"] = ui_surface
+            assistant_msg, new_trace = process_chat_fn(**chat_kwargs)
+    except Exception:
+        st_module.session_state["chat_messages"].append(user_msg)
+        st_module.session_state["chat_messages"].append(
+            ChatMessage(
+                role="assistant",
+                content="Trợ lý tạm thời chưa xử lý kịp câu hỏi này. Bạn vui lòng gửi lại giúp mình nhé.",
+                timestamp=now_str,
+                branch_code="CLARIFY",
+            )
         )
-        recent_hist = [
-            {"role": m.role, "content": m.content}
-            for m in st_module.session_state.get("chat_messages", [])[-7:-1]
-        ]
-        chat_kwargs = {
-            "raw_query": cleaned,
-            "orchestrator": orchestrator,
-            "force_fallback": force_offline,
-            "model_choice": active_model,
-            "groq_api_key": groq_k,
-            "understanding": understood,
-            "prior_trace": st_module.session_state.get("last_trace"),
-            "recent_history": recent_hist,
-        }
-        if "ui_surface" in inspect.signature(process_chat_fn).parameters:
-            chat_kwargs["ui_surface"] = ui_surface
-        assistant_msg, new_trace = process_chat_fn(**chat_kwargs)
+        return
+    st_module.session_state["chat_messages"].append(user_msg)
     if ui_surface == "map_fab" and hasattr(assistant_msg, "response_depth"):
         assistant_msg.response_depth = "concise"
     applied_turn = getattr(assistant_msg, "applied_turn", None)

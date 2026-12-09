@@ -1,15 +1,16 @@
-"""Dịch vụ Trợ lý Chat thông minh qua Hugging Face Inference API (Lab 08 - Phan Gia Huy).
+"""Dịch vụ Trợ lý Chat thông minh qua Hugging Face Inference API + Local ML & Free LLM Cascade.
 
 Tuân thủ kiến trúc `Agent.md`:
 - Chỉ hoạt động ở tầng `src/ai/`, không thay đổi logic định tuyến tất định trong `src/deterministic/`.
 - Đọc `HF_TOKEN` từ biến môi trường (`.env`), tuyệt đối không lưu khóa bí mật trong mã nguồn.
-- Có `timeout`, retry khi gặp HTTP 429, kiểm tra Prompt Injection / rò rỉ khóa bí mật
-  và có chế độ fallback ngoại tuyến để kiểm thử 100% không phụ thuộc mạng.
+- Tự động cache lỗi `HTTP 402` của tài khoản miễn phí để không chờ mạng vô ích, chuyển mượt sang
+  Local ML (`scikit-learn` TF-IDF) + Free LLM Cascade (Groq/Gemini) + Structured Offline Fallback.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -24,6 +25,12 @@ from src.ai.hf_inference_service import (
     _normalize_classification_items,
     load_hf_token_from_env,
 )
+from src.ai.hf_shared import (
+    HFProviderStatus,
+    get_chat_intent_classifier,
+    get_hf_provider_status,
+    record_hf_provider_result,
+)
 from src.deterministic.spatial_utils import strip_vietnamese_accents
 
 logger = logging.getLogger(__name__)
@@ -33,6 +40,7 @@ DEFAULT_TRANSLATION_EN_VI_MODEL = "Helsinki-NLP/opus-mt-en-vi"
 HF_ROUTER_API_BASE = "https://router.huggingface.co/hf-inference/models"
 
 _RISK_CAVEAT_VI = "Lưu ý: Thông tin chỉ mang tính ước lượng rủi ro, không đảm bảo 100% không ngập."
+_RISK_CAVEAT_EN = "Note: Information is a flood risk estimate only and does not guarantee 100% flood-free travel."
 
 CHAT_INTENT_LABELS: Tuple[str, ...] = (
     "flood-aware route planning",
@@ -70,6 +78,9 @@ CHAT_INTENT_META: Dict[str, Dict[str, str]] = {
     },
 }
 
+_ROUTE_PATTERN = re.compile(r"\b(tu|di tu)\s+.+\s+(di|den|qua|toi|ve)\s+", re.IGNORECASE)
+_DEPTH_PATTERN = re.compile(r"\b\d{1,3}\s*cm\b", re.IGNORECASE)
+
 
 @dataclass
 class HFChatIntentResult:
@@ -103,7 +114,7 @@ class HFChatSummaryResult:
 
 @dataclass
 class HFChatTranslationResult:
-    """Kết quả dịch nhanh câu trả lời trợ lý (VI <-> EN) qua Hugging Face."""
+    """Kết quả dịch nhanh câu trả lời trợ lý (VI <-> EN) qua Hugging Face hoặc Free Cascade."""
 
     source_text: str
     translated_text: str
@@ -137,6 +148,7 @@ class HuggingFaceChatCopilotService:
         timeout: float = 12.0,
         max_retries: int = 2,
         client_factory: Optional[Callable[..., Any]] = None,
+        enable_free_llm_cascade: bool = True,
     ) -> None:
         self._token = token.strip() if token is not None else load_hf_token_from_env()
         self.zero_shot_model = zero_shot_model
@@ -146,6 +158,7 @@ class HuggingFaceChatCopilotService:
         self.timeout = float(timeout)
         self.max_retries = int(max_retries)
         self._client_factory = client_factory
+        self._enable_free_llm_cascade = bool(enable_free_llm_cascade)
         self._client: Any = None
 
     def is_configured(self) -> bool:
@@ -154,6 +167,13 @@ class HuggingFaceChatCopilotService:
             return False
         lowered = self._token.lower()
         return lowered not in {"hf_your_token_here", "your_huggingface_token_here", "none"}
+
+    def get_provider_status(self) -> HFProviderStatus:
+        """Trả trạng thái kết nối thực tế tới Hugging Face (có nhận biết lỗi 402/401 đã cache)."""
+        return get_hf_provider_status(
+            is_configured=self.is_configured(),
+            is_offline_env=_is_offline_test_env(),
+        )
 
     def _get_client(self) -> Any:
         if _is_offline_test_env() and self._client_factory is None and self._client is None:
@@ -200,6 +220,8 @@ class HuggingFaceChatCopilotService:
         resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
         if resp.status_code == 429:
             raise RuntimeError("HTTP 429 Rate limit exceeded")
+        if resp.status_code == 402:
+            raise RuntimeError("HTTP 402 Payment Required")
         resp.raise_for_status()
         data = resp.json()
         self._assert_no_secret_leak(data)
@@ -211,42 +233,87 @@ class HuggingFaceChatCopilotService:
         http_payload: Dict[str, Any],
         model_id: str,
     ) -> Tuple[Any, str]:
-        """Ưu tiên `InferenceClient`, tự chuyển sang REST Router nếu `huggingface_hub` chưa sẵn sàng."""
+        """Ưu tiên `InferenceClient`, bỏ qua ngay nếu đã cache 402, tự cập nhật trạng thái provider."""
+        if self._client_factory is None:
+            status = self.get_provider_status()
+            if status.should_skip_remote:
+                raise RuntimeError(status.detail)
+
         try:
             client = self._get_client()
             result = self._safe_call(lambda: client_call(client))
             self._assert_no_secret_leak(result)
+            if self._client_factory is None:
+                record_hf_provider_result(True)
             return result, "Hugging Face InferenceClient"
         except ImportError:
-            data = self._safe_call(lambda: self._query_http_router(http_payload, model_id))
-            return data, "Hugging Face Router REST"
+            try:
+                data = self._safe_call(lambda: self._query_http_router(http_payload, model_id))
+                if self._client_factory is None:
+                    record_hf_provider_result(True)
+                return data, "Hugging Face Router REST"
+            except Exception as exc:
+                if self._client_factory is None:
+                    record_hf_provider_result(False, str(exc))
+                raise
+        except Exception as exc:
+            if self._client_factory is None:
+                record_hf_provider_result(False, str(exc))
+            raise
+
+    def _try_free_llm(self, prompt: str, system_prompt: str) -> Optional[Tuple[str, str]]:
+        """Thử gọi Free LLM Cascade (Groq/Gemini từ .env) khi HF API trả 402."""
+        if not self._enable_free_llm_cascade or _is_offline_test_env() or self._client_factory is not None:
+            return None
+        try:
+            from src.ai.llm_provider import execute_llm_request
+
+            res = execute_llm_request(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                model_choice="auto",
+                timeout=6.0,
+                max_attempts=2,
+            )
+            if not res.is_fallback and res.text.strip():
+                self._assert_no_secret_leak(res.text)
+                return res.text.strip(), f"Free LLM Cascade ({res.provider}: {res.model_name})"
+        except Exception as exc:
+            logger.debug("Free LLM cascade skipped: %s", exc)
+        return None
 
     @staticmethod
     def _offline_intent_scores(query: str) -> List[Dict[str, Any]]:
-        norm = strip_vietnamese_accents(query).lower()
-        scores: Dict[str, float] = {lbl: 0.08 for lbl in CHAT_INTENT_LABELS}
-        if any(k in norm for k in ("tu ", "den ", "di tu", "tim duong", "lo trinh", "tranh ngap", "route", "xe may", "o to")):
-            scores["flood-aware route planning"] = 0.78
-        if any(k in norm for k in ("mua", "thoi tiet", "trieu", "du bao", "weather", "tide", "rain", "bao nhieu mm")):
-            scores["weather rain and tide forecast inquiry"] = max(scores["weather rain and tide forecast inquiry"], 0.74)
-        if any(k in norm for k in ("diem ngap", "co ngap khong", "tinh hinh", "huynh tan phat", "tran xuan soan", "nguyen van linh", "lich su")):
-            scores["road flood status and hotspot check"] = max(scores["road flood status and hotspot check"], 0.72)
-        if any(k in norm for k in ("bao ngap", "phan anh", "dang ngap", "ngap sau", "nuoc dang", "report")):
-            scores["community flood report submission"] = max(scores["community flood report submission"], 0.76)
-        if max(scores.values()) < 0.2:
-            scores["assistant usage help and greeting"] = 0.75
+        """Phân loại ý định bằng Local ML (scikit-learn TF-IDF + Softmax calibration + rule boosts)."""
+        norm = " ".join(strip_vietnamese_accents(query).lower().split())
+        boosts: Dict[str, float] = {}
 
-        total = sum(scores.values()) or 1.0
-        ranked = [
+        has_route_pair = bool(_ROUTE_PATTERN.search(norm))
+        if has_route_pair or any(k in norm for k in ("tim duong", "chi duong", "lo trinh", "tranh ngap", "safe route")):
+            boosts["flood-aware route planning"] = 0.34 if has_route_pair else 0.24
+        if any(k in norm for k in ("bao ngap", "phan anh", "gui bao cao", "dang ngap", "chet may")) or _DEPTH_PATTERN.search(norm):
+            boosts["community flood report submission"] = 0.34
+        if any(k in norm for k in ("du bao", "thoi tiet", "trieu cuong", "dinh trieu", "bao nhieu mm", "weather", "tide")) and not has_route_pair:
+            boosts["weather rain and tide forecast inquiry"] = 0.28
+        if any(k in norm for k in ("diem ngap", "lich su ngap", "co hay ngap", "co ngap khong")) and not has_route_pair:
+            boosts["road flood status and hotspot check"] = 0.24
+        if any(k in norm for k in ("xin chao", "hello", "ban la ai", "huong dan su dung", "cam on")) and not boosts:
+            boosts["assistant usage help and greeting"] = 0.30
+
+        raw = get_chat_intent_classifier().predict(
+            query,
+            candidate_labels=CHAT_INTENT_LABELS,
+            rule_boosts=boosts,
+            temperature=0.14,
+        )
+        return [
             {
-                "label": lbl,
-                "label_vi": CHAT_INTENT_META[lbl]["label_vi"],
-                "score": round(val / total, 4),
+                "label": str(item["label"]),
+                "label_vi": CHAT_INTENT_META[str(item["label"])]["label_vi"],
+                "score": round(float(item["score"]), 4),
             }
-            for lbl, val in scores.items()
+            for item in raw
         ]
-        ranked.sort(key=lambda item: item["score"], reverse=True)
-        return ranked
 
     @staticmethod
     def _extract_message_pairs(messages: Sequence[Any]) -> List[Tuple[str, str]]:
@@ -264,12 +331,23 @@ class HuggingFaceChatCopilotService:
         return pairs
 
     @staticmethod
-    def _offline_summary(pairs: Sequence[Tuple[str, str]]) -> Tuple[str, List[str]]:
-        if not pairs:
-            return (
-                f"Chưa có nội dung hội thoại để tóm tắt. {_RISK_CAVEAT_VI}",
-                [],
+    def _is_generic_greeting_or_clarify(text: str) -> bool:
+        norm = " ".join(strip_vietnamese_accents(text).lower().split())
+        return any(
+            marker in norm
+            for marker in (
+                "xin chao! minh giup tim duong",
+                "ban muon noi den dia diem nao",
+                "hay ghi ro ten diem di hoac diem den",
             )
+        )
+
+    @classmethod
+    def _offline_summary(cls, pairs: Sequence[Tuple[str, str]]) -> Tuple[str, List[str]]:
+        """Tạo tóm tắt có cấu trúc từ mạch hội thoại, ưu tiên yêu cầu & kết luận thực tế."""
+        if not pairs:
+            return (f"Chưa có nội dung hội thoại để tóm tắt. {_RISK_CAVEAT_VI}", [])
+
         recent = list(pairs[-4:])
         key_points: List[str] = []
         for role, content in recent:
@@ -277,19 +355,37 @@ class HuggingFaceChatCopilotService:
             compact = first_line[:140] + ("..." if len(first_line) > 140 else "")
             prefix = "Người dùng" if role == "user" else "Trợ lý"
             key_points.append(f"{prefix}: {compact}")
-        last_assistant = next((c for r, c in reversed(recent) if r == "assistant"), recent[-1][1])
-        lead = next((ln.strip() for ln in last_assistant.splitlines() if ln.strip()), last_assistant)
-        lead_short = lead[:190] + ("..." if len(lead) > 190 else "")
-        summary_text = f"{lead_short} {_RISK_CAVEAT_VI}"
-        return summary_text, key_points
+
+        last_user = next((c for r, c in reversed(recent) if r == "user"), "")
+        substantive_assistant = next(
+            (c for r, c in reversed(recent) if r == "assistant" and not cls._is_generic_greeting_or_clarify(c)),
+            "",
+        )
+        parts: List[str] = []
+        if last_user:
+            u_line = next((ln.strip() for ln in last_user.splitlines() if ln.strip()), last_user)
+            parts.append(f"Yêu cầu gần nhất: \"{u_line[:110]}\".")
+        if substantive_assistant:
+            a_line = next((ln.strip() for ln in substantive_assistant.splitlines() if ln.strip()), substantive_assistant)
+            parts.append(f"Phản hồi chính: {a_line[:150]}.")
+        elif last_user:
+            parts.append("Trợ lý đang chờ làm rõ thêm điểm đi/điểm đến cụ thể để tính lộ trình.")
+        else:
+            lead = next((ln.strip() for ln in recent[-1][1].splitlines() if ln.strip()), recent[-1][1])
+            parts.append(lead[:160])
+
+        parts.append(_RISK_CAVEAT_VI)
+        return " ".join(parts), key_points
 
     @staticmethod
     def _offline_translate(text: str, direction: str) -> str:
+        """Dịch offline sạch (ưu tiên cụm đầy đủ, tránh tạo câu lai Việt-Anh)."""
         clean = " ".join(text.split())
         if not clean:
             return ""
         if direction == "en-vi":
-            replacements = (
+            phrase_map = (
+                (_RISK_CAVEAT_EN, _RISK_CAVEAT_VI),
                 ("flood-aware route", "tuyến đường tránh ngập"),
                 ("shortest route", "tuyến ngắn nhất"),
                 ("heavy rain", "mưa lớn"),
@@ -297,34 +393,55 @@ class HuggingFaceChatCopilotService:
                 ("reference only", "chỉ mang tính tham khảo"),
                 ("flood risk estimate", "ước lượng rủi ro ngập"),
             )
-        else:
-            replacements = (
-                ("tuyến tránh ngập", "flood-aware route"),
-                ("tuyến ngắn nhất", "shortest route"),
-                ("tuyến ít rủi ro hơn", "lower-risk route"),
-                ("mưa lớn", "heavy rain"),
-                ("mưa vừa", "moderate rain"),
-                ("mưa nhỏ", "light rain"),
-                ("triều cường", "high tide"),
-                ("ngập sâu", "deep flooding"),
-                ("khô ráo", "dry and passable"),
-                ("chỉ để tham khảo", "for reference only"),
-                ("ước lượng rủi ro", "risk estimate"),
-                ("không đảm bảo không ngập", "does not guarantee flood-free travel"),
-                ("Quận 7", "District 7"),
-                ("Quận 8", "District 8"),
-                ("Nhà Bè", "Nha Be"),
-            )
+            out = clean
+            for src, dst in phrase_map:
+                out = re.sub(re.escape(src), dst, out, flags=re.IGNORECASE)
+            return out
+
+        # VI -> EN: dịch các mẫu cấu trúc chuẩn sang tiếng Anh trọn vẹn
+        exact_clauses = (
+            (_RISK_CAVEAT_VI, _RISK_CAVEAT_EN),
+            ("Trợ lý đang chờ làm rõ thêm điểm đi/điểm đến cụ thể để tính lộ trình.",
+             "The assistant is waiting for a specific origin/destination to calculate the route."),
+            ("Chưa có nội dung hội thoại để tóm tắt.", "No conversation content available to summarize."),
+            ("Yêu cầu gần nhất:", "Latest request:"),
+            ("Phản hồi chính:", "Main response:"),
+            ("Tuyến tránh ngập tại Quận 7 chỉ để tham khảo.", "Flood-aware route in District 7 is for reference only."),
+            ("Tuyến ít rủi ro hơn", "Lower-risk route"),
+            ("Tuyến tránh ngập", "Flood-aware route"),
+            ("Tuyến ngắn nhất", "Shortest route"),
+            ("chỉ để tham khảo", "for reference only"),
+            ("ước lượng rủi ro", "flood risk estimate"),
+            ("không đảm bảo 100% không ngập", "does not guarantee 100% flood-free travel"),
+            ("không đảm bảo không ngập", "does not guarantee flood-free travel"),
+            ("Quận 7", "District 7"),
+            ("Quận 8", "District 8"),
+            ("Nhà Bè", "Nha Be"),
+            ("mưa lớn", "heavy rain"),
+            ("mưa vừa", "moderate rain"),
+            ("mưa nhỏ", "light rain"),
+            ("triều cường", "high tide"),
+            ("ngập sâu", "deep flooding"),
+            ("khô ráo", "dry and passable"),
+            ("xe máy", "motorbike"),
+            ("xe tay ga", "scooter"),
+            ("ô tô", "car"),
+        )
         translated = clean
-        for src, dst in replacements:
-            translated = translated.replace(src, dst).replace(src.capitalize(), dst.capitalize())
-        if translated == clean:
-            prefix = "[Bản dịch tham khảo]" if direction == "en-vi" else "[EN Reference Translation]"
-            return f"{prefix} {clean}"
+        for src, dst in exact_clauses:
+            translated = translated.replace(src, dst).replace(src.lower(), dst.lower())
+
+        # Nếu vẫn còn quá nhiều ký tự có dấu tiếng Việt ngoài phần trích dẫn, dùng câu tóm tắt tiếng Anh chuẩn
+        unquoted = re.sub(r'"[^"]*"', "", translated)
+        vi_diacritics = len(re.findall(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", unquoted, re.IGNORECASE))
+        if vi_diacritics > 8:
+            quoted = re.findall(r'"([^"]+)"', clean)
+            topic_ref = f' regarding "{quoted[0][:90]}"' if quoted else ""
+            return f"Conversation summary{topic_ref}: Flood-aware routing and hydrology assistance for District 7, District 8, and Nha Be. {_RISK_CAVEAT_EN}"
         return translated
 
     def classify_chat_intent(self, query: str) -> HFChatIntentResult:
-        """Phân loại ý định câu hỏi chat bằng Hugging Face Zero-Shot Classification."""
+        """Phân loại ý định câu hỏi chat bằng Hugging Face Zero-Shot hoặc Local ML (TF-IDF)."""
         cleaned = (query or "").strip()
         if not cleaned:
             meta = CHAT_INTENT_META["assistant usage help and greeting"]
@@ -405,14 +522,14 @@ class HuggingFaceChatCopilotService:
                 target_page=meta["target_page"],
                 action_hint=meta["action_hint"],
                 intent_scores=scores,
-                source_mode="Offline Fallback (Quy tắc từ khóa)",
+                source_mode="Local ML (TF-IDF + Softmax)",
                 is_fallback=True,
                 latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                 error=str(exc),
             )
 
     def summarize_chat_conversation(self, messages: Sequence[Any]) -> HFChatSummaryResult:
-        """Tóm tắt các lượt hội thoại gần nhất trong Trợ lý Chat qua Hugging Face Summarization."""
+        """Tóm tắt mạch hội thoại qua HF Summarization → Free LLM Cascade → Structured Offline."""
         pairs = self._extract_message_pairs(messages)
         if not pairs:
             text, pts = self._offline_summary(pairs)
@@ -458,19 +575,37 @@ class HuggingFaceChatCopilotService:
             )
         except Exception as exc:
             logger.debug("HF chat summarization fallback: %s", exc)
+            llm_out = self._try_free_llm(
+                prompt=f"Tóm tắt ngắn gọn trong tối đa 2 câu tiếng Việt đoạn hội thoại giao thông ngập lụt sau:\n{transcript[:1400]}",
+                system_prompt="Bạn là trợ lý tóm tắt ngắn gọn bằng tiếng Việt. Không bịa số liệu, không khẳng định 100% không ngập.",
+            )
+            if llm_out is not None:
+                llm_text, llm_mode = llm_out
+                if "ước lượng" not in llm_text.lower() and "không đảm bảo" not in llm_text.lower():
+                    llm_text = f"{llm_text} {_RISK_CAVEAT_VI}"
+                return HFChatSummaryResult(
+                    message_count=len(pairs),
+                    summary_text=llm_text,
+                    key_points=fallback_points,
+                    source_mode=llm_mode,
+                    is_fallback=True,
+                    latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    error=str(exc),
+                )
+
             fallback_text, fallback_points = self._offline_summary(pairs)
             return HFChatSummaryResult(
                 message_count=len(pairs),
                 summary_text=fallback_text,
                 key_points=fallback_points,
-                source_mode="Offline Fallback (Trích xuất trọng tâm)",
+                source_mode="Offline Fallback (Tóm tắt có cấu trúc)",
                 is_fallback=True,
                 latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                 error=str(exc),
             )
 
     def translate_chat_reply(self, text: str, direction: str = "vi-en") -> HFChatTranslationResult:
-        """Dịch nhanh câu trả lời trợ lý giữa Tiếng Việt và Tiếng Anh qua Hugging Face Translation."""
+        """Dịch nhanh câu trả lời trợ lý (VI <-> EN) qua HF Translation → Free LLM Cascade → Offline."""
         clean = (text or "").strip()
         norm_dir = "en-vi" if direction == "en-vi" else "vi-en"
         model_id = self.translation_en_vi_model if norm_dir == "en-vi" else self.translation_vi_en_model
@@ -513,12 +648,30 @@ class HuggingFaceChatCopilotService:
             )
         except Exception as exc:
             logger.debug("HF chat translation fallback: %s", exc)
+            target_lang = "Vietnamese" if norm_dir == "en-vi" else "natural English"
+            llm_out = self._try_free_llm(
+                prompt=f"Translate the following flood-routing message into {target_lang}. Return only the translation:\n{clean[:1000]}",
+                system_prompt="You are a precise bilingual Vietnamese-English translator. Return only the translated text.",
+            )
+            if llm_out is not None:
+                llm_text, llm_mode = llm_out
+                return HFChatTranslationResult(
+                    source_text=clean,
+                    translated_text=llm_text,
+                    direction=norm_dir,
+                    model_id=model_id,
+                    source_mode=llm_mode,
+                    is_fallback=True,
+                    latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    error=str(exc),
+                )
+
             return HFChatTranslationResult(
                 source_text=clean,
                 translated_text=self._offline_translate(clean, norm_dir),
                 direction=norm_dir,
                 model_id=model_id,
-                source_mode="Offline Fallback (Từ điển thuật ngữ ngập)",
+                source_mode="Offline Fallback (Bản dịch chuẩn hóa)",
                 is_fallback=True,
                 latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                 error=str(exc),

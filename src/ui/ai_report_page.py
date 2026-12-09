@@ -93,9 +93,9 @@ def _sync_browser_route_memory() -> None:
                 st.session_state["chat_context"] = restored
             st.session_state["chat_memory_loaded"] = True
         if st.session_state["chat_memory_command"] != "read":
+            # Giữ nguyên request_id đã ack để lần gửi chat kế tiếp không bị component JS rerun hủy giữa chừng.
             st.session_state["chat_memory_command"] = "read"
             st.session_state["chat_memory_route"] = None
-            st.session_state["chat_memory_request_id"] += 1
 
     st.markdown(
         f"""
@@ -118,6 +118,8 @@ def _sync_browser_route_memory() -> None:
             st.session_state["chat_memory_request_id"] += 1
             st.session_state["chat_memory_command"] = "clear"
             st.session_state["chat_memory_route"] = None
+            for k in ("hf_chat_last_intent", "hf_chat_last_summary", "hf_chat_last_translation"):
+                st.session_state.pop(k, None)
             st.rerun()
 
 
@@ -610,20 +612,8 @@ def _logs_to_report_texts(recent_logs: list) -> list[str]:
 def _render_huggingface_community_analyzer(recent_logs: list) -> None:
     """Khung phân tích sắc thái & chủ đề báo cáo cộng đồng bằng Hugging Face Inference API."""
     hf_svc = HuggingFaceCommunityService()
-    is_live = hf_svc.is_configured()
 
     with st.expander("Phân tích phản hồi cộng đồng (Hugging Face)", icon=":material/psychology:", expanded=True):
-        if is_live:
-            st.success(
-                f"Đã kết nối Hugging Face Inference API (`{DEFAULT_SENTIMENT_MODEL}` & `{DEFAULT_ZERO_SHOT_MODEL}`).",
-                icon="🟢",
-            )
-        else:
-            st.info(
-                "Đang chạy chế độ mô phỏng ngoại tuyến (chưa cấu hình `HF_TOKEN` trong `.env`). "
-                "Vẫn dùng đầy đủ luồng phân loại sắc thái & chủ đề ngập.",
-                icon="🟡",
-            )
 
         sample_reports = [
             "Đường Huỳnh Tấn Phát đoạn Phú Thuận ngập sâu nửa bánh xe, xe chết máy nhiều.",

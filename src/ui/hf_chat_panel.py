@@ -1,4 +1,4 @@
-"""Khối giao diện Trợ lý Chat thông minh dùng Hugging Face Inference API (Lab 08 - Phan Gia Huy)."""
+"""Khối giao diện Trợ lý Chat thông minh dùng Hugging Face + Local ML & Free LLM Cascade."""
 
 from __future__ import annotations
 
@@ -6,17 +6,27 @@ from typing import Any, Sequence
 
 import streamlit as st
 
-from src.ai.hf_chat_assistant_service import (
-    DEFAULT_TRANSLATION_VI_EN_MODEL,
-    HuggingFaceChatCopilotService,
-)
-from src.ai.hf_inference_service import DEFAULT_SUMMARIZATION_MODEL, DEFAULT_ZERO_SHOT_MODEL
+from src.ai.hf_chat_assistant_service import HuggingFaceChatCopilotService
+from src.ui.i18n import t
 
 _SAMPLE_CHAT_QUERIES = [
     "Từ Crescent Mall đi Nguyễn Thị Thập bằng xe máy lúc mưa lớn có ngập không?",
     "Tình hình mưa và đỉnh triều cường Quận 7 hôm nay thế nào?",
     "Đường Huỳnh Tấn Phát đoạn Phú Thuận đang ngập khoảng 35 cm.",
 ]
+
+_TARGET_PAGE_SHORT_NAMES = {
+    "PAGE_MAP": "Bản đồ",
+    "PAGE_WEATHER": "Thời tiết",
+    "PAGE_HYDROLOGY": "Thủy văn",
+    "PAGE_AI_REPORT": "Trợ lý & Báo ngập",
+}
+
+_TARGET_PAGE_LABELS = {
+    "PAGE_MAP": "Mở Tab Bản đồ & Tìm đường",
+    "PAGE_WEATHER": "Mở Tab Thời tiết",
+    "PAGE_HYDROLOGY": "Mở Tab Thủy văn & Địa hình",
+}
 
 
 def _latest_user_query(messages: Sequence[Any]) -> str:
@@ -35,25 +45,12 @@ def _set_hf_chat_query(val: str) -> None:
 def render_hf_chat_copilot_panel(messages: Sequence[Any]) -> None:
     """Hiển thị khung phân tích ý định, tóm tắt hội thoại và dịch song ngữ cho Trợ lý Chat."""
     service = HuggingFaceChatCopilotService()
-    is_live = service.is_configured()
 
     with st.expander(
         "Trợ lý Chat thông minh (Hugging Face Copilot)",
         icon=":material/smart_toy:",
         expanded=True,
     ):
-        if is_live:
-            st.success(
-                f"Đã kết nối Hugging Face API (`{DEFAULT_ZERO_SHOT_MODEL}`, "
-                f"`{DEFAULT_SUMMARIZATION_MODEL}`, `{DEFAULT_TRANSLATION_VI_EN_MODEL}`).",
-                icon="🟢",
-            )
-        else:
-            st.info(
-                "Đang chạy chế độ mô phỏng ngoại tuyến (chưa cấu hình `HF_TOKEN` trong `.env`). "
-                "Vẫn dùng đầy đủ luồng phân loại ý định, tóm tắt hội thoại và dịch tham khảo.",
-                icon="🟡",
-            )
 
         p1, p2, p3 = st.columns(3, gap="small")
         p1.button(
@@ -79,6 +76,16 @@ def render_hf_chat_copilot_panel(messages: Sequence[Any]) -> None:
         )
 
         default_query = _latest_user_query(messages)
+        user_msg_count = sum(
+            1
+            for m in messages
+            if (m.get("role") if isinstance(m, dict) else getattr(m, "role", "")) == "user"
+        )
+        if st.session_state.get("_hf_chat_synced_user_count") != user_msg_count:
+            st.session_state["_hf_chat_synced_user_count"] = user_msg_count
+            if user_msg_count > 0:
+                st.session_state["hf_chat_query_input"] = default_query
+
         if "hf_chat_query_input" in st.session_state:
             query_text = st.text_input(
                 "Câu hỏi cần phân loại ý định",
@@ -122,30 +129,27 @@ def render_hf_chat_copilot_panel(messages: Sequence[Any]) -> None:
             st.session_state["hf_chat_last_intent"] = bundle.intent
             st.session_state["hf_chat_last_summary"] = bundle.summary
             st.session_state["hf_chat_last_translation"] = bundle.translation
+            st.rerun()
         elif run_intent_only:
             st.session_state["hf_chat_last_intent"] = service.classify_chat_intent(query_text)
+            st.rerun()
 
         intent_res = st.session_state.get("hf_chat_last_intent")
         if intent_res is not None:
             m1, m2, m3 = st.columns(3, gap="small")
             m1.metric("Ý định chính", intent_res.top_intent_vi)
             m2.metric("Độ tin cậy", f"{intent_res.confidence * 100:.1f}%")
-            m3.metric("Tab gợi ý", intent_res.target_page)
-            st.caption(
-                f"Nguồn: `{intent_res.source_mode}` · Gợi ý xử lý: {intent_res.action_hint}"
-            )
+            m3.metric("Tab gợi ý", _TARGET_PAGE_SHORT_NAMES.get(intent_res.target_page, intent_res.target_page))
+            st.caption(f"Gợi ý xử lý: {intent_res.action_hint}")
             if intent_res.intent_scores:
-                st.dataframe(
-                    [
-                        {
-                            "Nhóm ý định": item["label_vi"],
-                            "Xác suất": f"{item['score'] * 100:.1f}%",
-                        }
-                        for item in intent_res.intent_scores[:4]
-                    ],
-                    hide_index=True,
-                    width="stretch",
-                )
+                for item in intent_res.intent_scores[:3]:
+                    score_val = min(1.0, max(0.0, float(item["score"])))
+                    st.progress(score_val, text=f"{t(str(item['label_vi']))}: {score_val * 100:.1f}%")
+
+            nav_label = _TARGET_PAGE_LABELS.get(intent_res.target_page)
+            if nav_label and st.button(nav_label, key="btn_hf_chat_jump_tab", icon=":material/open_in_new:"):
+                st.session_state["page_pending"] = intent_res.target_page
+                st.rerun()
 
         summary_res = st.session_state.get("hf_chat_last_summary")
         if summary_res is not None:
@@ -158,7 +162,4 @@ def render_hf_chat_copilot_panel(messages: Sequence[Any]) -> None:
 
         trans_res = st.session_state.get("hf_chat_last_translation")
         if trans_res is not None and trans_res.translated_text:
-            st.info(
-                f"**English Summary (`{trans_res.model_id}` · `{trans_res.source_mode}`):**\n\n"
-                f"{trans_res.translated_text}"
-            )
+            st.info(f"**English Summary:**\n\n{trans_res.translated_text}")

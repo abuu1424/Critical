@@ -183,3 +183,86 @@ def test_latest_user_query_helper() -> None:
         SimpleNamespace(role="assistant", content="Trả lời 2"),
     ]
     assert _latest_user_query(msgs) == "Câu hỏi 2 mới nhất"
+
+
+def test_local_ml_intent_confidence_separation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bộ phân loại Local ML TF-IDF cho điểm tin cậy tách biệt rõ ràng (không bị nén ~30%)."""
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    monkeypatch.setenv("HF_TOKEN", "")
+    svc = HuggingFaceChatCopilotService()
+
+    res = svc.classify_chat_intent(
+        "Từ Crescent Mall đi Nguyễn Thị Thập bằng xe máy lúc mưa lớn có ngập không?"
+    )
+    assert res.top_intent == "flood-aware route planning"
+    assert res.confidence >= 0.45
+    assert res.confidence - res.intent_scores[1]["score"] >= 0.15
+
+    res_wx = svc.classify_chat_intent("Tình hình mưa và đỉnh triều cường Quận 7 hôm nay thế nào?")
+    assert res_wx.top_intent == "weather rain and tide forecast inquiry"
+    assert res_wx.confidence >= 0.45
+
+
+def test_hf_402_status_cache_and_reset() -> None:
+    """Cache trạng thái HTTP 402 bỏ qua gọi mạng lặp lại và reset được khi cần thử lại."""
+    from src.ai.hf_shared import (
+        get_hf_provider_status,
+        record_hf_provider_result,
+        reset_hf_provider_status,
+    )
+
+    reset_hf_provider_status()
+    st_init = get_hf_provider_status(is_configured=True, is_offline_env=False)
+    assert st_init.code == "unverified"
+    assert st_init.should_skip_remote is False
+
+    record_hf_provider_result(False, "Client error '402 Payment Required' for url 'https://router.huggingface.co/...'")
+    st_402 = get_hf_provider_status(is_configured=True, is_offline_env=False)
+    assert st_402.code == "payment_required_402"
+    assert st_402.should_skip_remote is True
+
+    reset_hf_provider_status()
+    st_after = get_hf_provider_status(is_configured=True, is_offline_env=False)
+    assert st_after.code == "unverified"
+    assert st_after.should_skip_remote is False
+
+
+def test_structured_offline_summary_and_clean_english_translation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tóm tắt không dính câu hỏi lại, và bản dịch offline tiếng Anh không còn lai Việt-Anh."""
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    monkeypatch.setenv("HF_TOKEN", "")
+    svc = HuggingFaceChatCopilotService()
+
+    msgs = [
+        {"role": "assistant", "content": "Xin chào! Mình giúp tìm đường, xem mưa và báo ngập."},
+        {"role": "user", "content": "Từ Crescent Mall đi Nguyễn Thị Thập bằng xe máy lúc mưa lớn có ngập không?"},
+        {"role": "assistant", "content": "Bạn muốn nói đến địa điểm nào? Hãy ghi rõ tên điểm đi hoặc điểm đến nhé."},
+    ]
+    summary = svc.summarize_chat_conversation(msgs)
+    assert "Crescent Mall" in summary.summary_text
+    assert "không đảm bảo 100% không ngập" in summary.summary_text.lower()
+
+    tr_res = svc.translate_chat_reply(summary.summary_text, direction="vi-en")
+    assert "mang tính" not in tr_res.translated_text.lower()
+    assert "does not guarantee" in tr_res.translated_text.lower()
+
+
+def test_sync_browser_route_memory_does_not_bump_request_id_on_clear_ack(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sau khi trình duyệt xác nhận lệnh clear/save, giữ nguyên request_id để tránh rerun hủy lượt chat kế tiếp."""
+    import src.ui.ai_report_page as arp
+    from src.ai.conversation_context import ChatContext
+
+    fake_state = {
+        "chat_memory_request_id": 3,
+        "chat_memory_command": "clear",
+        "chat_memory_route": None,
+        "chat_memory_loaded": True,
+        "chat_context": ChatContext(),
+    }
+    monkeypatch.setattr(arp.st, "session_state", fake_state, raising=False)
+    monkeypatch.setattr(arp.st, "markdown", lambda *a, **k: None)
+    monkeypatch.setattr(arp, "browser_route_memory", lambda req_id, cmd, route: {"request_id": req_id, "route": None})
+
+    arp._sync_browser_route_memory()
+    assert fake_state["chat_memory_command"] == "read"
+    assert fake_state["chat_memory_request_id"] == 3
