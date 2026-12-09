@@ -66,6 +66,9 @@ ROUTE_FIELD_STATE = {
     "ui_veh_segmented": "vehicle_select",
     "ui_rain_segmented": "rain_select",
 }
+_DEMO_TIDE_KEY = "_active_demo_tide_level"
+_DEMO_DEP_TIME_KEY = "_active_demo_dep_time"
+_DEMO_RAIN_KEY = "_active_demo_rain_key"
 
 
 # ----------------------------------------------------------------------------- đồng bộ ô nhập
@@ -407,16 +410,59 @@ def _on_directory_picker_change() -> None:
         st.session_state["dir_route_refresh_pending"] = True
 
 
-def _apply_demo_scenario(rain_key: str, scenario: Any) -> Tuple[Optional[float], Optional[str], VehicleType]:
-    """Điền form theo một kịch bản mẫu; trả về (mực triều, giờ đi, loại xe) để tìm đường ngay."""
-    st.session_state["origin_input"] = scenario.origin
-    st.session_state["dest_input"] = scenario.destination
+def _clear_demo_tide(state: Optional[Any] = None) -> None:
+    """Xóa mực triều kịch bản mẫu khỏi session_state để quay về triều thực tế."""
+    state = st.session_state if state is None else state
+    for k in (_DEMO_TIDE_KEY, _DEMO_DEP_TIME_KEY, _DEMO_RAIN_KEY):
+        if k in state:
+            del state[k]
+
+
+def _resolve_active_tide(
+    preset_tide_level: Optional[float],
+    preset_dep_time: Optional[str],
+    state: Any,
+    db_manager: Any,
+) -> Tuple[Optional[float], Optional[str]]:
+    """Giữ triều kịch bản mẫu đang bật khi đổi xe; nếu không có thì đọc triều thực tế."""
+    if preset_tide_level is not None or preset_dep_time:
+        return preset_tide_level, preset_dep_time
+    if state.get(_DEMO_TIDE_KEY) is not None:
+        return float(state[_DEMO_TIDE_KEY]), state.get(_DEMO_DEP_TIME_KEY)
+    tide_row = tide_now(db_manager)
+    if tide_row is not None:
+        return float(tide_row["muc_nuoc_hon_dau"]), now_vn().strftime("%Y-%m-%d %H:%M")
+    return None, None
+
+
+def _apply_demo_scenario(
+    rain_key: str, scenario: Any, *, keep_existing_route: bool = False
+) -> Tuple[Optional[float], Optional[str], Optional[VehicleType]]:
+    """Điền form theo kịch bản mẫu; giữ tuyến/xe hiện tại nếu đang chọn sẵn và lưu triều cường giả lập."""
+    has_route = bool(
+        str(st.session_state.get("origin_input", "")).strip()
+        and str(st.session_state.get("dest_input", "")).strip()
+    )
+    ret_vehicle: Optional[VehicleType] = None
+    if not (keep_existing_route and has_route):
+        st.session_state["origin_input"] = scenario.origin
+        st.session_state["dest_input"] = scenario.destination
+        st.session_state["vehicle_select"] = "scooter"
+        _sync_route_field("ui_veh_segmented")
+        ret_vehicle = scenario.vehicle_type
+
     st.session_state["rain_select"] = rain_key
     st.session_state["rain_preset_pending"] = rain_key
-    st.session_state["vehicle_select"] = "scooter"
-    _sync_route_field("ui_veh_segmented")
     _sync_route_field("ui_rain_segmented")
-    return scenario.tide_hon_dau_m, scenario.departure_time, scenario.vehicle_type
+
+    tide_val = getattr(scenario, "tide_hon_dau_m", None)
+    if tide_val is not None and float(tide_val) > 1.35:
+        st.session_state[_DEMO_TIDE_KEY] = float(tide_val)
+        st.session_state[_DEMO_DEP_TIME_KEY] = scenario.departure_time
+        st.session_state[_DEMO_RAIN_KEY] = rain_key
+    else:
+        _clear_demo_tide(st.session_state)
+    return scenario.tide_hon_dau_m, scenario.departure_time, ret_vehicle
 
 
 def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str], Optional[VehicleType]]:
@@ -453,7 +499,9 @@ def _render_presets_and_directory() -> Tuple[bool, Optional[float], Optional[str
         for idx, (col, (label, rain_key, scenario)) in enumerate(zip(st.columns(3), _DEMO_SCENARIOS)):
             with col:
                 if st.button(label, help=scenario.description, width="stretch", key=f"btn_preset_scenario_{idx}"):
-                    preset_tide_level, preset_dep_time, override_vehicle = _apply_demo_scenario(rain_key, scenario)
+                    preset_tide_level, preset_dep_time, override_vehicle = _apply_demo_scenario(
+                        rain_key, scenario, keep_existing_route=True
+                    )
                     preset_triggered = True
 
         picked_entry = st.selectbox(
@@ -891,6 +939,11 @@ def render_page_map(
             st.session_state["vehicle_select"] = selected_veh_key
             current_vehicle_enum = vehicle_options[selected_veh_key][1]
             st.session_state["rain_select"] = selected_rain_key
+            if (
+                st.session_state.get(_DEMO_TIDE_KEY) is not None
+                and selected_rain_key != st.session_state.get(_DEMO_RAIN_KEY)
+            ):
+                _clear_demo_tide(st.session_state)
 
             max_detour_val = st.slider(
                 "Chấp nhận đi vòng tối đa (%)",
@@ -933,6 +986,16 @@ def render_page_map(
             preset_triggered = preset_triggered or quick_demo
             if override_vehicle is not None:
                 current_vehicle_enum = override_vehicle
+            if st.session_state.get(_DEMO_TIDE_KEY) is not None:
+                demo_tide_m = float(st.session_state[_DEMO_TIDE_KEY])
+                tide_col, clear_col = st.columns([1.8, 1.0], vertical_alignment="center")
+                tide_col.caption(f"🌊 Đang giữ triều giả lập {demo_tide_m:.2f} m khi đổi xe.")
+                if clear_col.button("Dùng lại triều thực tế", key="btn_clear_demo_tide", width="stretch"):
+                    _clear_demo_tide(st.session_state)
+                    if not is_invalid_input:
+                        search_clicked = True
+                    else:
+                        st.rerun()
 
             if search_clicked or preset_triggered:
                 if preset_triggered:
@@ -949,13 +1012,9 @@ def render_page_map(
                 )
                 st.session_state.pop(ROUTE_ERROR_KEY, None)
                 try:
-                    if preset_tide_level is None and not preset_dep_time:
-                        # Tìm đường thường (không phải kịch bản mẫu): tính mực triều lúc này (giờ Việt Nam).
-                        # Trước đây truyền None nên pipeline bỏ qua triều, kể cả lúc triều cường.
-                        tide_row = tide_now(orchestrator.db_manager)
-                        if tide_row is not None:
-                            preset_tide_level = float(tide_row["muc_nuoc_hon_dau"])
-                            preset_dep_time = now_vn().strftime("%Y-%m-%d %H:%M")
+                    preset_tide_level, preset_dep_time = _resolve_active_tide(
+                        preset_tide_level, preset_dep_time, st.session_state, orchestrator.db_manager
+                    )
                     _run_route_search(
                         orchestrator=orchestrator,
                         origin_text=st.session_state["origin_input"],
