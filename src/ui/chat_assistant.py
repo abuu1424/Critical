@@ -22,7 +22,7 @@ from src.ai.area_status import (
 from src.ai.flood_agent import FloodAwareWebAgent
 from src.ai.guardrails import (
     contains_secret_leak,
-    detect_prompt_injection,
+    is_blocked_user_input,
     normalize_for_security,
     safe_refusal_message,
 )
@@ -32,7 +32,13 @@ from src.ai.conversation_context import ChatKind, ChatTurnResult, PendingTask, _
 from src.ai.fallback_rules import StaticFallbackExtractor
 from src.ai.web_knowledge import is_specific_ward_key, match_weather_ward_area
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator, PipelineExecutionTrace
-from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, RouteBranch, VehicleType
+from src.schemas.pipeline_schemas import (
+    ExtractedIntent,
+    MAX_USER_QUERY_CHARS,
+    RainLevel,
+    RouteBranch,
+    VehicleType,
+)
 
 
 @dataclass
@@ -203,7 +209,7 @@ def generate_conversational_reply_with_badge(
     groq_api_key: Optional[str] = None,
 ) -> Tuple[str, str]:
     """Allow an LLM to select a reviewed reply ID; never display generated prose."""
-    if detect_prompt_injection(raw_query) or contains_secret_leak(raw_query, (groq_api_key,)):
+    if is_blocked_user_input(raw_query, (groq_api_key,)):
         return safe_refusal_message(), "🛡️ Guardrail • Đã chặn yêu cầu"
     norm = normalize_for_security(raw_query)
     static_text = _get_static_conversational_reply(norm, "", "")
@@ -264,7 +270,7 @@ def process_user_chat_turn(
     eff_vehicle = override_vehicle or VehicleType.SCOOTER
 
     # Guardrail: chặn Prompt Injection trước cả nhánh hội thoại lẫn Pipeline 7 bước.
-    if detect_prompt_injection(raw_query) or contains_secret_leak(raw_query, (groq_api_key,)):
+    if is_blocked_user_input(raw_query, (groq_api_key,)):
         return (
             ChatMessage(
                 role="assistant",
@@ -272,6 +278,21 @@ def process_user_chat_turn(
                 timestamp=now_str,
                 badge="🛡️ Guardrail • Đã chặn Prompt Injection",
                 branch_code="REFUSE",
+            ),
+            None,
+        )
+
+    if len(raw_query) > MAX_USER_QUERY_CHARS:
+        return (
+            ChatMessage(
+                role="assistant",
+                content=(
+                    f"Câu hỏi quá dài ({len(raw_query)} ký tự). "
+                    f"Bạn vui lòng rút gọn còn tối đa {MAX_USER_QUERY_CHARS} ký tự nhé."
+                ),
+                timestamp=now_str,
+                badge="⚠️ Câu hỏi quá dài",
+                branch_code="CLARIFY",
             ),
             None,
         )
