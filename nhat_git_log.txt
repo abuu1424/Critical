@@ -1,0 +1,210 @@
+commit b6ee98b589b10747d2fd13e7f7e03db5c029f416
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Wed Dec 9 09:38:26 2026 +0700
+
+    perf(pathfinder): add native Bidirectional A* on overlays, recalibration early stopping, and endpoint short-circuit
+    
+    - Add _unwrap_fast_directed_search() and _fast_bidirectional_astar() (Goldberg-Harrelson consistent potential) operating directly on raw _adj/_pred + _QueryOverlayGraph _extra_adj/_extra_pred + corridor/pruning inline for Pass 1 & Pass 2.
+    
+    - Add exact impossibility lower-bound check (g_scale=0) and dry-route early stopping (<= max(init_risk, 0.08)) in calibrate_beta_and_gamma(), plus _compute_static_flood_mult() shared helper.
+    
+    - Short-circuit redundant full-graph pruned retries when endpoints are globally isolated in compute_routes() and memoize _clean_road_display_name() via lru_cache.
+    
+    - Benchmark on 64,182-edge SQLite graph: KenhTe->RMIT 39.9ms->6.7ms, Q7->Q8 41.0ms->10.3ms, Q7->NhaBe 206.0ms->60.0ms with 100% route parity; 1290 offline tests + 3/3 CI SLA benchmarks pass; src/deterministic coverage 88.68% line / 80.70% branch.
+
+commit 9e4e931129146224f727387e14127fa506f519ad
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Tue Dec 8 20:58:28 2026 +0700
+
+    perf(pathfinder): optimize SQLite cold-start WKT cache, 2-way EWMA, and depth parity
+    
+    - Eliminate redundant graph copy and duplicate spatial index rebuild in _get_sqlite_detail_pathfinder() and cache parsed WKT LineString geometries across forward/reverse edge pairs (SQLite cold-start 8586.7 ms -> 1994.5 ms).
+    - Accelerate apply_community_feedback_at_point() via _edge_strtree and propagate confirmed feedback symmetrically to reverse _rev edges on two-way roads.
+    - Remove round(..., 3) in estimate_edge_water_depth_m() and calibrate_beta_and_gamma() for exact floating-point parity with route_verifier.estimate_water_depth().
+    - Add unit test coverage in tests/test_pathfinder.py.
+
+commit bc4370c80b8cc723a0a62789a56a9d3f4de12452
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Wed Dec 2 16:12:36 2026 +0700
+
+    feat(ui,tests): integrate Hugging Face analyzer in Tab 2, add offline tests and worklog
+
+commit 8d9d3a0f7ca474e10f03f94561d22793be824461
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Wed Dec 2 16:12:36 2026 +0700
+
+    feat(ai): add Hugging Face Inference API service for community flood report analysis
+
+commit 298626cc24cb5fb4df2a8e17e504efa5f347315d
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Sun Nov 29 17:20:59 2026 +0700
+
+    fix(geocoding): parse numbered streets, add district bounds & slope cap, and prioritize verified rooftop upgrade
+
+commit b87f001a831dc1758972f3c39bc8ac6b738115c9
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Thu Nov 26 18:26:37 2026 +0700
+
+    fix(map,weather): extend tide schedule, fix Open-Meteo datetime parsing, and sync hydrology across 2D/3D/ORS/DEM3D
+
+commit 80b11456b81769b40e4b98e0ad8f878037a86686
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Thu Nov 26 18:26:37 2026 +0700
+
+    fix(routing): harden pathfinder edge cases, raw_node_ids, and geocoder guards
+
+commit 4f137d6e8e7921e2e53c269f8924e24f951a5a29
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Sun Nov 22 16:49:45 2026 +0700
+
+    docs(worklog): finalize big routing upgrade log and geocoder fallback tests
+
+commit fa2b2cee7c47e22fcfdabc756189c757b698b72d
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Sun Nov 22 14:47:02 2026 +0700
+
+    fix(spatial): fix Saigon suffix truncation and false POI/district geocoding matches
+    
+    - Prevent _ADMIN_SUFFIX_RE from truncating place names containing Saigon/Sài Gòn (e.g., Công viên Saigon Wonderland, Chung cư Saigon South Residences)
+    
+    - Split camelCase tokens in strip_vietnamese_accents so saigonWonderland normalizes to saigon wonderland
+    
+    - Block generic-only substring matches (e.g., cong vien -> cong vien ho ban nguyet) and false district centroid hijacking on unknown random POIs
+    
+    - Add bounded ArcGIS World Geocoder fallback alongside Nominatim for non-fixed random POIs
+
+commit f237bae45a52295048573a2069af168bc8d24b7b
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Sun Nov 22 13:36:06 2026 +0700
+
+    fix(engine): prevent opposite-lane snap on divided highways and loop U-turn to RMIT
+    
+    - Filter opposite one-way carriageway snap candidates separated by >28m median/canal when target pin is within 15m of a carriageway
+    
+    - Connect east-of-RMIT median U-turn bay (11133674892 -> 11133674884) and frontage lane merge (11133674884 -> 9478180042) in SQLite detail graph
+    
+    - Cache filtered neighbor dictionaries in _OverlayAdjMap and sink-depth factors to speed up A* routing
+
+commit 974a3e0163533521d806e14b3256f15998459618
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Sun Nov 22 12:56:37 2026 +0700
+
+    docs(worklog): log snap-to-edge, A*, and 3D DEM
+    
+    - Đã làm gì: Cập nhật nhật ký công việc docs/WORKLOG.md của Nguyễn Hoàng Nhật, kết quả evaluation/benchmark_results.json và hoàn thiện đồng bộ nhánh feat/nhat-snap-edge-astar-3d với origin/main.
+    - Thuật toán / Logic áp dụng: Tổng hợp nghiệm thu Snap-to-Edge STRtree, Corridor Clipping + A*, biểu đồ địa hình 3D DEM đường cong thật và nội suy số nhà PCA 2D.
+    - Kết quả kiểm thử (pytest / demo): 727 passed (724 functional + 3 latency), src/deterministic coverage đạt line 88.44% (>85%) & branch 80.45% (>=80%), benchmark 100 truy vấn đạt avg_latency_ms = 7.036 ms (100% đạt SLA < 50 ms), scripts/kiem_tra_truoc_khi_pr.py đạt SẴN SÀNG MỞ PR.
+
+commit 1ae2edf90b5594172fed17a0f2e99a0060837dd9
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Sun Nov 22 12:17:16 2026 +0700
+
+    merge: sync origin/main (PRs #50-#56) into feat/nhat-snap-edge-astar-3d
+
+commit be1f506e9c72628379c2dd5299544603684225ef
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Sun Nov 22 11:43:41 2026 +0700
+
+    feat(ui): render true-curve 3D DEM terrain chart
+    
+    - Đã làm gì: Sửa _build_3d_terrain_surface_figure trong src/ui/charts.py để hiển thị 2 lộ trình uốn cong theo hình học thật thay vì 2 đường thẳng song song (-110 / +120); bổ sung 20 unit test trong tests/test_nhat_big_update.py.
+    - Thuật toán / Logic áp dụng: Chuyển đổi tọa độ (lat, lon) sang hệ mét phẳng cục bộ (East_m, North_m) lấy điểm xuất phát làm gốc (0, 0), nội suy bề mặt DEM và mực nước theo hai hành lang tuyến.
+    - Kết quả kiểm thử (pytest / demo): Pass 20/20 test trong tests/test_nhat_big_update.py.
+
+commit 431b6586a3f1b6fd24a3efe9bdec58916309657e
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Sun Nov 22 11:43:41 2026 +0700
+
+    feat(spatial): house-number geocoding and snapping
+    
+    - Đã làm gì: Nâng cấp SpatialService (GeocodeResult, extract_house_number_and_street, KNOWN_HOUSE_NUMBER_ADDRESSES, nội suy số nhà theo trục đường PCA bám hình học đường SQLite), bổ sung trường confidence cho AddressAutocompleteService, và cập nhật tests/test_pathfinder.py.
+    - Thuật toán / Logic áp dụng: Trích xuất số nhà/đường/quận, dựng centerline PCA 2D từ routing_edges kết hợp nearest_points và neo LIS đơn điệu để nội suy tọa độ dọc tim đường.
+    - Kết quả kiểm thử (pytest / demo): Pass toàn bộ test định vị và đường đi trong tests/test_pathfinder.py.
+
+commit 7ef4a2d4c672353012724ca4fb3e5671acf8e76b
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Sun Nov 22 11:43:41 2026 +0700
+
+    feat(engine): snap-to-edge STRtree and A* routing
+    
+    - Đã làm gì: Cài đặt kỹ thuật Snap-to-Edge + Dynamic Virtual Splitting trên chỉ mục shapely.STRtree; cắt đồ thị hành lang Corridor Bounding Subgraph; thay nx.shortest_path bằng nx.astar_path; bỏ dây nối chim bay trong _build_path_profile() và siết guard polyline trong src/ui/maps.py; bổ sung tests/test_snap_edge_and_astar.py và cập nhật tests/test_database.py.
+    - Thuật toán / Logic áp dụng: Cache STRtree theo id(self.graph); chiếu vuông góc lên Top-4 cạnh ứng viên trong bán kính 80m, cắt cạnh qua overlay không biến đổi self.graph và giữ sub_edge_id/risk_score/water_depth_m cho verify_selected_edges(); Corridor nx.subgraph_view kèm fallback toàn đồ thị và A* heuristic Haversine admissible.
+    - Kết quả kiểm thử (pytest / demo): 604 passed trên nhánh trước merge; benchmark 8 tuyến SQLite đạt trung bình ~65.3 ms (< 80 ms) và ca 111 Nguyễn Văn Linh -> 165 Tạ Quang Bửu đạt ~60.5 ms (< 120 ms).
+
+commit d31ea781d17d35c8f711a00604836b087ca09ac7
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Tue Nov 17 12:21:09 2026 +0700
+
+    feat(engine): add 27-trial recalibration and 5 CT pattern tags
+    
+    --- TẠI SAO & NHƯ THẾ NÀO ---
+    - Đã làm gì:
+      + Hoàn thiện vòng lặp Recalibration 27 cặp (beta, gamma) trong src/deterministic/pathfinder.py với 3 trạng thái chuẩn (OPTIMAL_WITHIN_BOUND, CALIBRATED_WITHIN_BOUND, SAFETY_PRIORITIZED_OVER_BOUND).
+      + Gắn đủ 5 nhãn Pattern Nhận diện Quy luật (Pattern A1: Shortest-path trap, Pattern A2: Local sink, Pattern A3: Tide + Rain, Pattern B1: Detour tolerance, Pattern B2: Noisy reports) trong pathfinder.py và edge_splitter.py.
+      + Tối ưu bộ nhớ đệm passable_cache và bảng tĩnh edge_fast_factors để toàn bộ vòng lặp 27 lần thử chạy nhanh (< 10ms).
+      + Bổ sung test_recalibration_27_trials_and_five_computational_thinking_patterns trong tests/test_pathfinder.py.
+    - Thuật toán / Logic áp dụng:
+      + Quét lưới 7x4-1 = 27 tổ hợp (beta in {4.5..0.5}, gamma_scale in {1.0..0.3}) khi đường an toàn vượt quá ngưỡng đi vòng 50%, kèm EWMA alpha=0.35 và cắt cạnh 50-100m.
+    - Kết quả kiểm thử (pytest / demo):
+      + pytest tests/test_pathfinder.py tests/test_edge_splitter.py -v: 27/27 PASSED (1.21s).
+      + python -m evaluation.benchmark_runner (100 truy vấn): avg_latency_ms = 6.607 ms (< 10ms), max_latency_ms = 37.002 ms, sla_50ms_pass_rate = 100.0%.
+    --- LƯU Ý KHI TÍCH HỢP ---
+    - Không cần cài thêm thư viện hay tải data mới; chỉ sửa 3 file thuộc module Core Engine của Nguyễn Hoàng Nhật.
+
+commit 8a3bc7a40f4a1f6b5a07a2234648597a709381d0
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Tue Nov 10 16:28:32 2026 +0700
+
+    feat(engine): complete Week 2 (Thu-Fri) RAM optimization & routing API and Week 3 hydrological risk model (w_rain, w_tide, road camber 0.10m)
+    
+    Hoan thanh nhiem vu Tuan 2 (Thu 5, Thu 6) va toan bo Tuan 3 cua Nguyen Hoang Nhat (25127445):
+    - Tuan 2 Thu 5: Them prune_bloated_graph_attributes() va optimize_graph_memory() giam ~66% dung luong RAM thuoc tinh do thi.
+    - Tuan 2 Thu 6: Dong goi API dinh tuyen noi bo sach se (RoutingEngineConfig, FloodAwarePathfinder.route, find_optimal_flood_aware_routes) kem docstring Input/Output va type hints.
+    - Tuan 3: Hien thuc cong thuc rui ro thuy van toan dien compute_comprehensive_flood_risk() va compute_comprehensive_edge_hydrology() tach nuoc mua (w_rain=0.60), trieu cuong (w_tide=0.40) va do doc ngang mat duong (delta_h_camber=0.10m).
+    - Bo sung 4 unit tests moi trong test_edge_splitter.py va test_pathfinder.py (24/24 PASSED).
+
+commit 3ac6ad7a251a0d8d30e7190548b3d83bb5150588
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Wed Nov 4 18:51:02 2026 +0700
+
+    feat(engine): hoan thanh task T3-T4 Tuan 2 do latency 50ms va tinh chinh beta gamma
+    
+    - Đã làm gì: Hoàn thành nhiệm vụ Thứ Ba và Thứ Tư (Tuần 2) của Nguyễn Hoàng Nhật trong src/deterministic/pathfinder.py và tests/test_pathfinder.py
+    - Thuật toán: (1) [Thứ Ba] Dijkstra tìm đồng thời 2 tuyến P_short & P_safe kèm đo thời gian chạy time.perf_counter() (< 50ms); (2) [Thứ Tư] Tinh chỉnh cặp tham số (beta, gamma_rain) theo cận trên độ dài để đường an toàn không bị vòng quá 30-50%
+    - Kết quả test: Chạy pytest tests/test_edge_splitter.py tests/test_pathfinder.py -v pass 20/20 test cases
+
+commit 23fddea430f95cf0e27ae8bf69fea6c4cadf1de3
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Mon Nov 2 20:03:19 2026 +0700
+
+    feat(engine): cai dat tia canh edge pruning theo gam xe
+    
+    - Đã làm gì: Cài đặt cơ chế tỉa cạnh (Edge Pruning) loại bỏ đoạn đường ngập vượt ngưỡng gầm xe (tay ga 0.15m, xe số 0.25m, ô tô 0.45m) kèm cơ chế hạ cấp an toàn (Safety Relaxation) khi điểm đầu/cuối bị cô lập
+    - Thuật toán: Sử dụng nx.subgraph_view O(1) kết hợp Closure filter_edge và xử lý ngoại lệ nx.NetworkXNoPath
+    - Kết quả test: Chạy pytest tests/test_edge_splitter.py tests/test_pathfinder.py -v pass 17/17 test cases
+
+commit b46a0c2fd913d533e0b5e8f6f0ae7713fa84fd02
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Fri Oct 30 20:40:07 2026 +0700
+
+    feat(engine): hoan thanh task thu 4 5 6 nut gia am do trung va dijkstra
+    
+    - Đã làm gì: Hoàn thành 3 nhiệm vụ Thứ Tư, Thứ Năm, Thứ Sáu (Tuần 1) trong src/deterministic/edge_splitter.py, src/deterministic/pathfinder.py và bổ sung tests/test_pathfinder.py
+    - Thuật toán: (1) [Thứ Tư] Đánh chỉ mục nút giả âm (-1, -2,...) và bộ định danh duy nhất (u, v, key, seg_idx); (2) [Thứ Năm] Tính độ trũng tương đối Delta h = h_giao_lo - h_doan_con; (3) [Thứ Sáu] Hàm phạt chi phí ngập W_e = L_e * (1 + min(4, beta * R_e)) và thuật toán Dijkstra tìm 2 tuyến P_short, P_safe
+    - Kết quả test: Chạy pytest tests/test_edge_splitter.py tests/test_pathfinder.py -v pass 15/15 test cases
+
+commit 389f77a2766f849159c1150445768ae9bc3f255e
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Fri Oct 30 20:24:28 2026 +0700
+
+    fix(engine): sua loi cat canh shapely va trung sub_edge_id
+    
+    - Đã làm gì: Nâng cấp và sửa 5 lỗi trong src/deterministic/edge_splitter.py, bổ sung 5 unit tests vào tests/test_edge_splitter.py và cập nhật docs/WORKLOG.md
+    - Thuật toán: Dùng shapely.ops.substring và LineString.interpolate để cắt cạnh dài > 100m theo đường cong WKT, đánh chỉ mục nút giả âm (-1, -2,...) và tạo khóa duy nhất (u, v, key, seg_idx) chống trùng lặp osmid
+    - Kết quả test: Chạy pytest tests/test_edge_splitter.py -v pass 10/10 test cases
+
+commit c2b55f08dfa84645071e3e8c7e45e62920c46151
+Author: NguyenHoangNhat-ProMax <nhnhat2529@clc.fitus.edu.vn>
+Date:   Tue Oct 27 18:14:13 2026 +0700
+
+    feat(day2): add edge_splitter module, unit tests, and Day 2 task notes for Nguyen Hoang Nhat
