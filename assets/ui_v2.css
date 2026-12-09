@@ -858,10 +858,10 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     margin: 0 !important;
 }
 
-/* khung chat: cao theo nội dung (tối thiểu 360px), không để trống 70% màn hình khi mới có vài tin */
+/* khung chat: cao vừa đủ (280px–46vh) để hàng nút "Mở nhanh" bên dưới luôn lộ ngay trên màn hình */
 .stApp .chat-viewport-tall {
-    min-height: 360px !important;
-    max-height: 64vh !important;
+    min-height: 280px !important;
+    max-height: 46vh !important;
     background: #FAF9F6 !important;
 }
 

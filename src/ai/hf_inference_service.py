@@ -18,6 +18,12 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import requests
 
 from src.ai.guardrails import contains_secret_leak
+from src.ai.hf_shared import (
+    HFProviderStatus,
+    get_hf_provider_status,
+    get_report_topic_classifier,
+    record_hf_provider_result,
+)
 from src.deterministic.spatial_utils import strip_vietnamese_accents
 
 logger = logging.getLogger(__name__)
@@ -151,6 +157,13 @@ class HuggingFaceCommunityService:
         lowered = self._token.lower()
         return lowered not in {"hf_your_token_here", "your_huggingface_token_here", "none"}
 
+    def get_provider_status(self) -> HFProviderStatus:
+        """Trả trạng thái kết nối thực tế tới Hugging Face (nhận biết lỗi 402/401 đã cache)."""
+        return get_hf_provider_status(
+            is_configured=self.is_configured(),
+            is_offline_env=_is_offline_test_env(),
+        )
+
     def _get_client(self) -> Any:
         if _is_offline_test_env() and self._client_factory is None and self._client is None:
             raise RuntimeError("Môi trường kiểm thử offline (PYTHON_DOTENV_DISABLED=1).")
@@ -242,34 +255,25 @@ class HuggingFaceCommunityService:
     @staticmethod
     def _offline_topics(text: str, candidate_labels: Sequence[str]) -> List[Dict[str, Any]]:
         norm = strip_vietnamese_accents(text).lower()
-        weights: Dict[str, float] = {}
-        for lbl in candidate_labels:
-            score = 0.08
-            if lbl == "severe flooding blocking traffic" and any(
-                k in norm for k in ("ngap sau", "ngap nang", "ket xe", "chet may", "nua banh", "blocking")
-            ):
-                score = 0.72
-            elif lbl == "high tide river overflow" and any(
-                k in norm for k in ("trieu", "kenh", "song", "nuoc dang", "tide")
-            ):
-                score = 0.68
-            elif lbl == "heavy rain slow drainage" and any(
-                k in norm for k in ("mua", "thoat nuoc", "rain", "dong nuoc")
-            ):
-                score = 0.64
-            elif lbl == "road dry and passable" and any(
-                k in norm for k in ("kho rao", "rut nuoc", "thong thoang", "binh thuong", "dry", "passable")
-            ):
-                score = 0.78
-            elif lbl == "safe route inquiry" and any(
-                k in norm for k in ("duong nao", "tranh ngap", "di duoc khong", "hoi", "route", "?")
-            ):
-                score = 0.70
-            weights[lbl] = score
-        total = sum(weights.values()) or 1.0
-        ranked = [{"label": lbl, "score": round(val / total, 4)} for lbl, val in weights.items()]
-        ranked.sort(key=lambda x: x["score"], reverse=True)
-        return ranked
+        boosts: Dict[str, float] = {}
+        if any(k in norm for k in ("ngap sau", "ngap nang", "ket xe", "chet may", "nua banh", "blocking")):
+            boosts["severe flooding blocking traffic"] = 0.28
+        if any(k in norm for k in ("trieu", "kenh", "song", "nuoc dang", "tide")):
+            boosts["high tide river overflow"] = 0.25
+        if any(k in norm for k in ("mua", "thoat nuoc", "rain", "dong nuoc")):
+            boosts["heavy rain slow drainage"] = 0.22
+        if any(k in norm for k in ("kho rao", "rut nuoc", "thong thoang", "binh thuong", "dry", "passable")):
+            boosts["road dry and passable"] = 0.32
+        if any(k in norm for k in ("duong nao", "tranh ngap", "di duoc khong", "hoi", "route", "?")):
+            boosts["safe route inquiry"] = 0.24
+
+        raw = get_report_topic_classifier().predict(
+            text,
+            candidate_labels=candidate_labels,
+            rule_boosts=boosts,
+            temperature=0.16,
+        )
+        return [{"label": str(item["label"]), "score": round(float(item["score"]), 4)} for item in raw]
 
     def analyze_report(
         self,
@@ -283,7 +287,8 @@ class HuggingFaceCommunityService:
             raise ValueError("Nội dung báo cáo không được để trống.")
 
         started = time.perf_counter()
-        if not force_offline and (self.is_configured() or self._client_factory is not None):
+        skip_remote = self._client_factory is None and self.get_provider_status().should_skip_remote
+        if not force_offline and not skip_remote and (self.is_configured() or self._client_factory is not None):
             try:
                 client = self._get_client()
                 raw_sent = self._safe_call(
@@ -303,6 +308,8 @@ class HuggingFaceCommunityService:
                 topic_items = _normalize_classification_items(raw_topics)
 
                 if sent_items and topic_items:
+                    if self._client_factory is None:
+                        record_hf_provider_result(True)
                     s_lbl = sent_items[0]["label"]
                     s_score = round(float(sent_items[0]["score"]), 4)
                     t_lbl = topic_items[0]["label"]
@@ -322,9 +329,13 @@ class HuggingFaceCommunityService:
                     )
             except Exception as exc:
                 logger.warning("Hugging Face InferenceClient fallback: %s", exc)
+                if self._client_factory is None:
+                    record_hf_provider_result(False, str(exc))
                 err_msg = str(exc)
         else:
-            err_msg = None if force_offline else "Chưa cấu hình HF_TOKEN"
+            err_msg = None if force_offline else (
+                self.get_provider_status().detail if skip_remote else "Chưa cấu hình HF_TOKEN"
+            )
 
         s_lbl, s_score = self._offline_sentiment(cleaned)
         topic_items = self._offline_topics(cleaned, candidate_labels)
@@ -352,7 +363,8 @@ class HuggingFaceCommunityService:
             return "Chưa có dữ liệu báo cáo cộng đồng để tóm tắt.", True
 
         combined = " ".join(valid)[:1800]
-        if not force_offline and (self.is_configured() or self._client_factory is not None):
+        skip_remote = self._client_factory is None and self.get_provider_status().should_skip_remote
+        if not force_offline and not skip_remote and (self.is_configured() or self._client_factory is not None):
             try:
                 client = self._get_client()
                 raw = self._safe_call(
@@ -365,9 +377,13 @@ class HuggingFaceCommunityService:
                     else getattr(raw, "summary_text", None)
                 )
                 if isinstance(summary, str) and summary.strip():
+                    if self._client_factory is None:
+                        record_hf_provider_result(True)
                     return summary.strip(), False
             except Exception as exc:
                 logger.warning("Hugging Face summarization fallback: %s", exc)
+                if self._client_factory is None:
+                    record_hf_provider_result(False, str(exc))
 
         return (
             f"Tổng hợp {len(valid)} phản ánh gần đây từ cộng đồng tại khu vực Nam Sài Gòn: "
