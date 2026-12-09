@@ -12,6 +12,7 @@ Tìm song song 2 tuyến đường:
 """
 
 from collections.abc import Mapping
+from functools import lru_cache
 import heapq
 import math
 import os
@@ -226,6 +227,11 @@ class _QueryOverlayGraph:
         self._base = base_graph
         self._extra_nodes = extra_nodes
         self._extra_adj = extra_adj
+        extra_pred: Dict[Any, Dict[Any, Any]] = {}
+        for u_k, nbrs in extra_adj.items():
+            for v_k, ed_v in nbrs.items():
+                extra_pred.setdefault(v_k, {})[u_k] = ed_v
+        self._extra_pred = extra_pred
         self._node = _OverlayNodeMap(base_graph._node, extra_nodes)
         self._adj = _OverlayAdjMap(base_graph, extra_adj, extra_nodes)
         self.graph = base_graph.graph
@@ -1682,6 +1688,11 @@ class FloodAwarePathfinder:
                 return res
 
             view = nx.subgraph_view(root_graph, filter_node=node_ok, filter_edge=filter_single_edge)
+            corridor_nodes = getattr(target_graph, "_corridor_allowed_nodes", None)
+            if corridor_nodes is not None:
+                view._corridor_allowed_nodes = corridor_nodes
+            view._is_pruned_view = True
+            view._pruned_params = (rain_level, vehicle_type, tide_level)
             if target_graph is self.graph:
                 self._last_pruned_view = view
             return view
@@ -2071,7 +2082,355 @@ class FloodAwarePathfinder:
         allowed_nodes = {
             nid for nid, y, x in coords_list if lat_min <= y <= lat_max and lon_min <= x <= lon_max
         }
-        return nx.subgraph_view(target_graph, filter_node=allowed_nodes.__contains__)
+        view = nx.subgraph_view(target_graph, filter_node=allowed_nodes.__contains__)
+        view._corridor_allowed_nodes = allowed_nodes
+        return view
+
+    @staticmethod
+    def _compute_static_flood_mult(
+        est_depth_m: float, safe_clearance_m: float, base_gamma: float
+    ) -> float:
+        """Tính hệ số khuếch đại ngập tĩnh theo độ sâu ước lượng, khoảng sáng gầm xe và gamma nền."""
+        est_d = max(0.0, est_depth_m)
+        d_rat = est_d / safe_clearance_m
+        if est_d > safe_clearance_m:
+            vf = 1.0 + min(2.0, (d_rat - 1.0) * 0.5)
+            cs = 1.0
+        else:
+            vf = 1.0
+            cs = min(1.0, (0.15 / safe_clearance_m) * (0.4 + 0.6 * d_rat)) if safe_clearance_m > 0.15 else 1.0
+        return max(0.0, base_gamma * cs) * max(1.0, vf)
+
+    def _unwrap_fast_directed_search(
+        self, search_graph: Any
+    ) -> Optional[
+        Tuple[
+            Any,
+            Any,
+            Dict[Any, Dict[Any, Any]],
+            Dict[Any, Dict[Any, Any]],
+            Dict[Any, Dict[str, Any]],
+            Optional[set],
+            Optional[Tuple[RainLevel, VehicleType, Optional[float]]],
+        ]
+    ]:
+        """
+        Tách lớp phủ _QueryOverlayGraph / corridor view / pruned view về trực tiếp _adj/_pred
+        của self.graph để chạy Bidirectional A* gốc không qua overhead NetworkX subgraph_view.
+        Trả về None nếu đồ thị không phải DiGraph chuẩn hoặc dùng bộ lọc tùy chỉnh bên ngoài.
+        """
+        if not search_graph.is_directed() or search_graph.is_multigraph():
+            return None
+        if isinstance(search_graph, _QueryOverlayGraph):
+            extra_adj = search_graph._extra_adj
+            extra_pred = search_graph._extra_pred
+            extra_nodes = search_graph._extra_nodes
+            base = search_graph._base
+        else:
+            extra_adj = {}
+            extra_pred = {}
+            extra_nodes = {}
+            base = search_graph
+
+        if base is self.graph:
+            return (self.graph._adj, self.graph._pred, extra_adj, extra_pred, extra_nodes, None, None)
+
+        if getattr(base, "_graph", None) is self.graph:
+            allowed_nodes = getattr(base, "_corridor_allowed_nodes", None)
+            is_pruned = bool(getattr(base, "_is_pruned_view", False))
+            if allowed_nodes is None and getattr(base, "_NODE_OK", None) is not nx.classes.filters.no_filter:
+                return None
+            if not is_pruned and getattr(base, "_EDGE_OK", None) is not nx.classes.filters.no_filter:
+                return None
+            pruned_params = getattr(base, "_pruned_params", None) if is_pruned else None
+            return (
+                self.graph._adj,
+                self.graph._pred,
+                extra_adj,
+                extra_pred,
+                extra_nodes,
+                allowed_nodes,
+                pruned_params,
+            )
+        return None
+
+    def _fast_bidirectional_astar(
+        self,
+        search_graph: Any,
+        start_node: Any,
+        end_node: Any,
+        shortest_only: bool = False,
+        beta_val: float = DEFAULT_BETA_PENALTY,
+        g_scale: float = 1.0,
+        rain_level: RainLevel = RainLevel.MEDIUM,
+        vehicle_type: VehicleType = VehicleType.SCOOTER,
+        tide_level: Optional[float] = None,
+        unwrapped: Optional[Tuple[Any, ...]] = None,
+    ) -> List[Any]:
+        """
+        Bidirectional A* (thế năng nhất quán Goldberg-Harrelson) chạy trực tiếp trên _adj/_pred
+        của đồ thị gốc kết hợp lớp phủ _QueryOverlayGraph, cửa sổ hành lang và bộ lọc gầm xe nội tuyến.
+        Bảo toàn 100% tính tối ưu toán học tương đương Dijkstra/nx.astar_path trên cùng hàm trọng số.
+        """
+        spec = unwrapped if unwrapped is not None else self._unwrap_fast_directed_search(search_graph)
+        if spec is None:
+            raise ValueError("search_graph không tương thích với _fast_bidirectional_astar.")
+
+        raw_adj, raw_pred, extra_adj, extra_pred, extra_nodes, allowed_nodes, pruned_params = spec
+
+        start_ok = (start_node in extra_nodes) or (
+            start_node in raw_adj and (allowed_nodes is None or start_node in allowed_nodes)
+        )
+        end_ok = (end_node in extra_nodes) or (
+            end_node in raw_adj and (allowed_nodes is None or end_node in allowed_nodes)
+        )
+        if not start_ok or not end_ok:
+            raise nx.NodeNotFound(f"Either source {start_node} or target {end_node} is not in G")
+        if start_node == end_node:
+            return [start_node]
+
+        if getattr(self, "_edge_strtree_graph_id", -1) != id(self.graph):
+            self._rebuild_edge_spatial_index()
+
+        eff_scale = min(float(getattr(self, "_admissible_h_scale", 0.0)), float(self.ASTAR_HEURISTIC_SCALE))
+        base_coords_yx = self._node_coords_yx
+        extra_yx: Dict[Any, Tuple[float, float]] = (
+            {
+                ex_id: (float(ex_nd["y"]), float(ex_nd["x"]))
+                for ex_id, ex_nd in extra_nodes.items()
+                if "y" in ex_nd and "x" in ex_nd
+            }
+            if extra_nodes
+            else {}
+        )
+        s_yx = extra_yx.get(start_node) if start_node in extra_yx else base_coords_yx.get(start_node)
+        t_yx = extra_yx.get(end_node) if end_node in extra_yx else base_coords_yx.get(end_node)
+        use_pot = eff_scale > 0.0 and s_yx is not None and t_yx is not None
+        if use_pot:
+            sy, sx = s_yx
+            ty, tx = t_yx
+            lat_k = eff_scale * 111000.0
+            lon_k = eff_scale * 111000.0 * math.cos(math.radians(0.5 * (sy + ty)))
+        else:
+            sy = sx = ty = tx = lat_k = lon_k = 0.0
+
+        enforce_passable = pruned_params is not None
+        if enforce_passable:
+            p_rain, p_veh, p_tide = pruned_params
+            p_safe_c = p_veh.safe_clearance_m
+            p_gamma = self.RAIN_GAMMA_MAP.get(p_rain, 1.0)
+            p_tidal_surge = max(0.0, (p_tide - 1.35) * 0.5) if p_tide else 0.0
+            p_water_mult = 0.25 * p_gamma
+            p_dry_fast = p_gamma <= 0.0 and (p_tide is None or p_tide <= 1.35)
+            p_sink_ok_cache: Dict[Any, bool] = {}
+        else:
+            p_safe_c = 0.0
+            p_tidal_surge = 0.0
+            p_water_mult = 0.0
+            p_dry_fast = True
+            p_sink_ok_cache = {}
+
+        b_float = float(beta_val)
+        g_float = 0.0 if shortest_only else max(0.0, float(g_scale))
+        use_flood_weight = g_float > 0.0
+        if use_flood_weight:
+            base_gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
+            if tide_level and tide_level > 1.35:
+                base_gamma = max(base_gamma, 0.5)
+            raw_gamma = self.RAIN_GAMMA_MAP.get(rain_level, 1.0)
+            safe_clearance_m = max(0.10, vehicle_type.safe_clearance_m)
+            w_tidal_surge = max(0.0, (tide_level - 1.35) * 0.5) if tide_level else 0.0
+            w_water_mult = 0.25 * raw_gamma
+            w_dry_skip = base_gamma <= 0.0 and (tide_level is None or tide_level <= 1.35)
+            sink_mult_cache: Dict[Any, float] = {}
+        else:
+            base_gamma = 0.0
+            safe_clearance_m = 0.15
+            w_tidal_surge = 0.0
+            w_water_mult = 0.0
+            w_dry_skip = True
+            sink_mult_cache = {}
+
+        hypot = math.hypot
+        heappush = heapq.heappush
+        heappop = heapq.heappop
+        inf = float("inf")
+        pot_cache: Dict[Any, float] = {}
+        pot_get = pot_cache.get
+        coords_get = base_coords_yx.get
+        extra_yx_get = extra_yx.get if extra_yx else None
+
+        if use_pot:
+            pot_s = 0.5 * hypot((sy - ty) * lat_k, (sx - tx) * lon_k)
+            pot_t = -pot_s
+            pot_cache[start_node] = pot_s
+            pot_cache[end_node] = pot_t
+        else:
+            pot_s = 0.0
+            pot_t = 0.0
+
+        dist_f: Dict[Any, float] = {start_node: 0.0}
+        dist_b: Dict[Any, float] = {end_node: 0.0}
+        dist_f_get = dist_f.get
+        dist_b_get = dist_b.get
+        prev_f: Dict[Any, Any] = {start_node: None}
+        next_b: Dict[Any, Any] = {end_node: None}
+        settled_f: set = set()
+        settled_b: set = set()
+        pq_f: List[Tuple[float, int, float, Any]] = [(pot_s, 0, 0.0, start_node)]
+        pq_b: List[Tuple[float, int, float, Any]] = [(-pot_t, 1, 0.0, end_node)]
+        seq = 2
+        mu = inf
+        meet: Any = None
+        has_extra_adj = bool(extra_adj)
+        has_extra_pred = bool(extra_pred)
+        extra_adj_get = extra_adj.get
+        extra_pred_get = extra_pred.get
+        raw_adj_get = raw_adj.get
+        raw_pred_get = raw_pred.get
+        p_sink_get = p_sink_ok_cache.get
+        s_mult_get = sink_mult_cache.get
+        has_allowed = allowed_nodes is not None
+
+        compute_sm = self._compute_static_flood_mult
+
+        while pq_f and pq_b:
+            while pq_f and pq_f[0][3] in settled_f:
+                heappop(pq_f)
+            while pq_b and pq_b[0][3] in settled_b:
+                heappop(pq_b)
+            if not pq_f or not pq_b:
+                break
+            if pq_f[0][0] + pq_b[0][0] >= mu:
+                break
+
+            expand_fwd = len(pq_f) <= len(pq_b)
+            if expand_fwd:
+                _, _, d_u, u = heappop(pq_f)
+                settled_f.add(u)
+                ex_map = extra_adj_get(u) if has_extra_adj else None
+                base_map = raw_adj_get(u)
+                settled_cur = settled_f
+                dist_cur = dist_f
+                dist_cur_get = dist_f_get
+                dist_other_get = dist_b_get
+                parent_cur = prev_f
+                pq_cur = pq_f
+            else:
+                _, _, d_u, u = heappop(pq_b)
+                settled_b.add(u)
+                ex_map = extra_pred_get(u) if has_extra_pred else None
+                base_map = raw_pred_get(u)
+                settled_cur = settled_b
+                dist_cur = dist_b
+                dist_cur_get = dist_b_get
+                dist_other_get = dist_f_get
+                parent_cur = next_b
+                pq_cur = pq_b
+
+            if ex_map is None:
+                if base_map is None:
+                    continue
+                iter_groups = ((base_map.items(), has_allowed, None),)
+            elif base_map is None:
+                iter_groups = ((ex_map.items(), False, None),)
+            else:
+                iter_groups = (
+                    (ex_map.items(), False, None),
+                    (base_map.items(), has_allowed, ex_map),
+                )
+
+            for items_iter, check_allowed, skip_set in iter_groups:
+                for v, ed in items_iter:
+                    if (skip_set is not None and v in skip_set) or (check_allowed and v not in allowed_nodes) or v in settled_cur:
+                        continue
+
+                    wd = ed.get("water_depth_m") if (enforce_passable or use_flood_weight) else None
+                    s_val = None
+                    if enforce_passable:
+                        if wd is not None:
+                            if max(0.0, float(wd)) > p_safe_c:
+                                continue
+                        elif not p_dry_fast:
+                            s_val = ed.get("sink_depth_m", 0.0)
+                            ok = p_sink_get(s_val)
+                            if ok is None:
+                                ok = max(0.0, float(s_val) * p_water_mult + p_tidal_surge) <= p_safe_c
+                                p_sink_ok_cache[s_val] = ok
+                            if not ok:
+                                continue
+
+                    l_raw = ed.get("effective_length_m")
+                    if l_raw is None:
+                        l_raw = ed.get("length_m", ed.get("length", 100.0))
+                    w = float(l_raw)
+
+                    if use_flood_weight and not ed.get("_is_virtual_connector"):
+                        r_raw = ed.get("risk_score")
+                        if r_raw and not (w_dry_skip and wd is None):
+                            r_e = float(r_raw)
+                            if wd is not None:
+                                sm = compute_sm(float(wd), safe_clearance_m, base_gamma)
+                            else:
+                                if s_val is None:
+                                    s_val = ed.get("sink_depth_m", 0.0)
+                                sm = s_mult_get(s_val)
+                                if sm is None:
+                                    sm = compute_sm(
+                                        float(s_val) * w_water_mult + w_tidal_surge,
+                                        safe_clearance_m,
+                                        base_gamma,
+                                    )
+                                    sink_mult_cache[s_val] = sm
+                            if sm > 0.0 and r_e > 0.0:
+                                br = b_float * r_e
+                                w *= 1.0 + g_float * sm * (4.0 if br > 4.0 else br)
+
+                    nd = d_u + w
+                    if nd < dist_cur_get(v, inf):
+                        dist_cur[v] = nd
+                        parent_cur[v] = u
+                        if use_pot:
+                            pv = pot_get(v)
+                            if pv is None:
+                                yx = coords_get(v)
+                                if yx is None and extra_yx_get is not None:
+                                    yx = extra_yx_get(v)
+                                pv = (
+                                    0.5
+                                    * (
+                                        hypot((yx[0] - ty) * lat_k, (yx[1] - tx) * lon_k)
+                                        - hypot((yx[0] - sy) * lat_k, (yx[1] - sx) * lon_k)
+                                    )
+                                    if yx is not None
+                                    else 0.0
+                                )
+                                pot_cache[v] = pv
+                            heappush(pq_cur, (nd + pv if expand_fwd else nd - pv, seq, nd, v))
+                        else:
+                            heappush(pq_cur, (nd, seq, nd, v))
+                        seq += 1
+                        other_d = dist_other_get(v)
+                        if other_d is not None:
+                            cand = nd + other_d
+                            if cand < mu:
+                                mu = cand
+                                meet = v
+
+        if meet is None:
+            raise nx.NetworkXNoPath(f"No path between {start_node} and {end_node}.")
+
+        path: List[Any] = []
+        cur = meet
+        while cur is not None:
+            path.append(cur)
+            cur = prev_f.get(cur)
+        path.reverse()
+        cur = next_b.get(meet)
+        while cur is not None:
+            path.append(cur)
+            cur = next_b.get(cur)
+        return path
 
     def _make_astar_heuristic(
         self,
@@ -2410,18 +2769,7 @@ class FloodAwarePathfinder:
         sink_mult_cache: Dict[Any, float] = {}
 
         def _compute_static_mult_for_depth(est_depth_m: float) -> float:
-            depth_ratio = est_depth_m / safe_clearance_m
-            if est_depth_m > safe_clearance_m:
-                over_ratio = depth_ratio - 1.0
-                v_factor = 1.0 + min(2.0, over_ratio * 0.5)
-                c_scale = 1.0
-            else:
-                v_factor = 1.0
-                if safe_clearance_m > 0.15:
-                    c_scale = min(1.0, (0.15 / safe_clearance_m) * (0.4 + 0.6 * depth_ratio))
-                else:
-                    c_scale = 1.0
-            return max(0.0, base_gamma * c_scale) * max(1.0, v_factor)
+            return self._compute_static_flood_mult(est_depth_m, safe_clearance_m, base_gamma)
 
         def _extract_edge_static_tuple(attr: dict) -> Tuple[float, float, float]:
             length_val = float(attr.get("effective_length_m", attr.get("length_m", attr.get("length", 100.0))))
@@ -2475,11 +2823,17 @@ class FloodAwarePathfinder:
             and not is_multi
             and (search_graph is self.graph or search_graph is getattr(self, "_last_pruned_view", None))
         )
+        unwrapped_fast = None if use_bidir_astar else self._unwrap_fast_directed_search(search_graph)
         enforce_passable = search_graph is not self.graph
+        is_pruned_search = enforce_passable and (
+            unwrapped_fast is None or unwrapped_fast[6] is not None
+        )
         passable_cache: Dict[Tuple[Any, Any], bool] = {}
         shared_h_cache: Dict[Any, float] = {}
-        pass2_heuristic = self._make_astar_heuristic(
-            search_graph, end_node, h_cache=shared_h_cache
+        pass2_heuristic = (
+            None
+            if (use_bidir_astar or unwrapped_fast is not None)
+            else self._make_astar_heuristic(search_graph, end_node, h_cache=shared_h_cache)
         )
 
         def _run_pass2(b_val: float, g_sc: float) -> List[str]:
@@ -2496,6 +2850,19 @@ class FloodAwarePathfinder:
                     rain_level=rain_level,
                     vehicle_type=vehicle_type,
                     tide_level=tide_level,
+                )
+            if unwrapped_fast is not None:
+                return self._fast_bidirectional_astar(
+                    search_graph=search_graph,
+                    start_node=start_node,
+                    end_node=end_node,
+                    shortest_only=(g_sc <= 0.0),
+                    beta_val=b_val,
+                    g_scale=g_sc,
+                    rain_level=rain_level,
+                    vehicle_type=vehicle_type,
+                    tide_level=tide_level,
+                    unwrapped=unwrapped_fast,
                 )
             return nx.astar_path(
                 search_graph,
@@ -2518,7 +2885,21 @@ class FloodAwarePathfinder:
         if init_detour_ratio <= max_detour_ratio + 1e-6:
             return (initial_path, round(initial_beta, 2), round(base_gamma, 2), "OPTIMAL_WITHIN_BOUND")
 
-        # Bước 2 (Recalibrate - Tối đa 27 lần chạy):
+        # Kiểm tra cận dưới bất khả thi (chính xác 100%): trên đồ thị đã tỉa, nếu ngay cả tuyến
+        # ngắn nhất thuần độ dài (g_scale=0) cũng vượt ngưỡng max_detour_ratio thì không một cặp
+        # (beta, gamma) nào trong 27 lần thử có thể đạt detour <= max_detour_ratio.
+        if is_pruned_search and not use_bidir_astar:
+            min_len_path = _run_pass2(0.0, 0.0)
+            min_len_m, _ = self._evaluate_path_length_and_risk(min_len_path, graph_ref=search_graph)
+            if (min_len_m - shortest_len_m) / shortest_len_m > max_detour_ratio + 1e-6:
+                return (
+                    initial_path,
+                    round(initial_beta, 2),
+                    round(base_gamma, 2),
+                    "SAFETY_PRIORITIZED_OVER_BOUND",
+                )
+
+        # Bước 2 (Recalibrate - Tối đa 27 lần chạy, có dừng sớm khi đã đạt nghiệm khô ráo tối ưu):
         # Nếu Detour > 50%, tự động quét lưới giảm dần (beta từ 4.5 -> 0.5, gamma_scale từ 1.0 -> 0.3)
         # để tìm tuyến trung gian có rủi ro thấp nhất thỏa mãn Detour <= max_detour_ratio (50%).
         best_bounded_path: Optional[List[str]] = None
@@ -2526,12 +2907,15 @@ class FloodAwarePathfinder:
         best_bounded_beta: float = initial_beta
         best_bounded_gamma: float = base_gamma
         trials_run = 0
+        early_stop_risk_target = max(init_risk, 0.08) + 1e-6
+        stop_search = False
 
         for g_scale in self.GAMMA_SCALE_CANDIDATES:
             for beta_cand in self.BETA_CALIBRATION_CANDIDATES:
                 if abs(beta_cand - initial_beta) < 1e-9 and abs(g_scale - 1.0) < 1e-9:
                     continue
                 if trials_run >= self.MAX_RECALIBRATION_TRIALS:
+                    stop_search = True
                     break
                 trials_run += 1
                 cand_path = _run_pass2(beta_cand, g_scale)
@@ -2546,6 +2930,11 @@ class FloodAwarePathfinder:
                         best_bounded_path = cand_path
                         best_bounded_beta = beta_cand
                         best_bounded_gamma = base_gamma * g_scale
+                    if best_bounded_risk <= early_stop_risk_target:
+                        stop_search = True
+                        break
+            if stop_search:
+                break
 
         if best_bounded_path is not None:
             return (
@@ -2686,14 +3075,24 @@ class FloodAwarePathfinder:
                     dest_cands=dest_cands,
                 )
                 if overlay_g is not None:
-                    h_fn = self._make_astar_heuristic(overlay_g, self.VIRTUAL_DEST)
-                    path_raw = nx.astar_path(
-                        overlay_g,
-                        source=self.VIRTUAL_ORIGIN,
-                        target=self.VIRTUAL_DEST,
-                        heuristic=h_fn,
-                        weight=shortest_weight,
-                    )
+                    fast_spec = self._unwrap_fast_directed_search(overlay_g)
+                    if fast_spec is not None:
+                        path_raw = self._fast_bidirectional_astar(
+                            search_graph=overlay_g,
+                            start_node=self.VIRTUAL_ORIGIN,
+                            end_node=self.VIRTUAL_DEST,
+                            shortest_only=True,
+                            unwrapped=fast_spec,
+                        )
+                    else:
+                        h_fn = self._make_astar_heuristic(overlay_g, self.VIRTUAL_DEST)
+                        path_raw = nx.astar_path(
+                            overlay_g,
+                            source=self.VIRTUAL_ORIGIN,
+                            target=self.VIRTUAL_DEST,
+                            heuristic=h_fn,
+                            weight=shortest_weight,
+                        )
                     return overlay_g, self.VIRTUAL_ORIGIN, self.VIRTUAL_DEST, path_raw
             if not fallback_start_node or not fallback_end_node:
                 fb_s = fallback_start_node or self.find_nearest_node(origin_coords)
@@ -2706,14 +3105,24 @@ class FloodAwarePathfinder:
                 if fb_s not in base_g:
                     raise nx.NodeNotFound(f"Source {fb_s} is not in G")
                 return base_g, fb_s, fb_e, [fb_s]
-            h_fn = self._make_astar_heuristic(base_g, fb_e)
-            path_raw = nx.astar_path(
-                base_g,
-                source=fb_s,
-                target=fb_e,
-                heuristic=h_fn,
-                weight=shortest_weight,
-            )
+            fast_spec = self._unwrap_fast_directed_search(base_g)
+            if fast_spec is not None:
+                path_raw = self._fast_bidirectional_astar(
+                    search_graph=base_g,
+                    start_node=fb_s,
+                    end_node=fb_e,
+                    shortest_only=True,
+                    unwrapped=fast_spec,
+                )
+            else:
+                h_fn = self._make_astar_heuristic(base_g, fb_e)
+                path_raw = nx.astar_path(
+                    base_g,
+                    source=fb_s,
+                    target=fb_e,
+                    heuristic=h_fn,
+                    weight=shortest_weight,
+                )
             return base_g, fb_s, fb_e, path_raw
 
         try:
@@ -2822,13 +3231,18 @@ class FloodAwarePathfinder:
                 max_detour_ratio=max_detour_ratio,
             )
 
+        endpoints_globally_isolated = False
+
         def _try_passable_snap_overlay(base_g: nx.Graph) -> Tuple[Any, List[Any], float, float, str]:
+            nonlocal endpoints_globally_isolated
+
             def _passable_fn(ed: Dict[str, Any]) -> bool:
                 return self.is_edge_passable_for_vehicle(ed, rain_level, vehicle_type, tide_level)
 
             p_orig = self._find_snap_candidate_edges(origin_coords, edge_filter_fn=_passable_fn)
             p_dest = self._find_snap_candidate_edges(dest_coords, edge_filter_fn=_passable_fn)
             if not p_orig or not p_dest:
+                endpoints_globally_isolated = True
                 raise nx.NetworkXNoPath("No passable snap candidates within radius.")
             prev_o_keys = {
                 (c["u"], c["v"], c["key"])
@@ -2874,6 +3288,7 @@ class FloodAwarePathfinder:
             return ov_p, ids, b_val, g_val, cal_st
 
         def _solve_pruned_on_base(base_g: nx.Graph) -> Tuple[Any, List[Any], float, float, str]:
+            nonlocal endpoints_globally_isolated
             try:
                 ov = _prepare_pass2_graph(base_g, pruned=True)
                 ids, b_val, g_val, cal_st = _run_pass2_calibration(ov)
@@ -2881,6 +3296,18 @@ class FloodAwarePathfinder:
             except (nx.NetworkXNoPath, nx.NodeNotFound):
                 if use_snap_edge:
                     return _try_passable_snap_overlay(base_g)
+                # Kiểm tra O(1) theo bậc nút trên toàn đồ thị gốc khi không dùng Snap-to-Edge
+                if p1_start != p1_end and not is_multi_graph and self.graph.is_directed():
+                    has_out = any(
+                        self.is_edge_passable_for_vehicle(ed, rain_level, vehicle_type, tide_level)
+                        for ed in self.graph._adj.get(p1_start, {}).values()
+                    )
+                    has_in = any(
+                        self.is_edge_passable_for_vehicle(ed, rain_level, vehicle_type, tide_level)
+                        for ed in self.graph._pred.get(p1_end, {}).values()
+                    )
+                    if not has_out or not has_in:
+                        endpoints_globally_isolated = True
                 raise
 
         if enable_pruning:
@@ -2890,7 +3317,7 @@ class FloodAwarePathfinder:
                 )
                 pruning_status = "STRICT_PRUNED"
             except (nx.NetworkXNoPath, nx.NodeNotFound):
-                if primary_base is not self.graph:
+                if primary_base is not self.graph and not endpoints_globally_isolated:
                     try:
                         # Hành lang hẹp cắt nhầm nhánh tránh ngập -> fallback ra toàn đồ thị đã tỉa trước
                         flood_overlay, flood_raw_ids, applied_beta, applied_gamma, calibration_status = (
@@ -3078,6 +3505,7 @@ class FloodAwarePathfinder:
         }
 
     @staticmethod
+    @lru_cache(maxsize=2048)
     def _clean_road_display_name(raw_name: str) -> Tuple[str, str]:
         """
         Chuẩn hóa tên đường để gộp các đoạn cắt liên tiếp cùng tên và trích xuất ghi chú địa hình.

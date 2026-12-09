@@ -480,6 +480,158 @@ class TestFloodAwarePathfinder(unittest.TestCase):
             pf.is_edge_passable_for_vehicle(boundary_edge, RainLevel.MEDIUM, VehicleType.SCOOTER, tide)
         )
 
+    def test_bidirectional_overlay_astar_early_stopping_and_endpoint_short_circuit(self):
+        """
+        Kiểm tra gói tối ưu Phương án 2.2:
+        1. _fast_bidirectional_astar hỗ trợ trực tiếp _QueryOverlayGraph + corridor + pruned view
+           (gồm cả nút nguyên int trộn với nút ảo str) và khớp chính xác 100% với Dijkstra.
+        2. calibrate_beta_and_gamma() ngắn mạch ngay khi tuyến ngắn nhất trên đồ thị đã tỉa vẫn > 50%
+           và dừng sớm khi đã đạt nghiệm trong ngưỡng có rủi ro khô ráo (<= 0.08).
+        3. compute_routes() bỏ qua lần thử lại dư thừa trên toàn đồ thị khi điểm đầu/cuối đã bị cô lập hoàn toàn.
+        """
+        from unittest.mock import patch
+        import networkx as nx
+
+        # 1. Đồ thị nút kiểu int trộn với nút ảo str của _QueryOverlayGraph
+        g = nx.DiGraph()
+        g.add_node(1, y=10.7420, x=106.7012)
+        g.add_node(2, y=10.7370, x=106.7002)
+        g.add_node(3, y=10.7325, x=106.6992)
+        g.add_node(4, y=10.7380, x=106.6975)
+        g.add_edge(1, 2, length_m=560.0, effective_length_m=560.0, risk_score=0.75, sink_depth_m=0.50, water_depth_m=0.14)
+        g.add_edge(2, 3, length_m=560.0, effective_length_m=560.0, risk_score=0.75, sink_depth_m=0.50, water_depth_m=0.14)
+        g.add_edge(1, 4, length_m=720.0, effective_length_m=720.0, risk_score=0.05, sink_depth_m=0.05, water_depth_m=0.02)
+        g.add_edge(4, 3, length_m=720.0, effective_length_m=720.0, risk_score=0.05, sink_depth_m=0.05, water_depth_m=0.02)
+
+        pf = FloodAwarePathfinder(graph=g, enable_edge_splitting=False)
+        corridor_v = pf._build_corridor_subgraph_view(pf.graph, (10.7420, 106.7012), (10.7325, 106.6992))
+        pruned_v = pf.get_pruned_graph_view(RainLevel.HEAVY, VehicleType.SCOOTER, base_graph=corridor_v)
+        o_cands = pf._find_snap_candidate_edges((10.7418, 106.7011))
+        d_cands = pf._find_snap_candidate_edges((10.7327, 106.6993))
+        ov = pf._build_snap_overlay(pruned_v, (10.7418, 106.7011), (10.7327, 106.6993), o_cands, d_cands)
+        self.assertIsNotNone(ov)
+        self.assertIsNotNone(pf._unwrap_fast_directed_search(ov))
+
+        # Kiểm tra khớp tuyệt đối với Dijkstra (ASTAR_HEURISTIC_SCALE=0.0)
+        res_fast = pf.compute_routes(
+            (10.7418, 106.7011), (10.7327, 106.6993), rain_level=RainLevel.HEAVY, vehicle_type=VehicleType.SCOOTER
+        )
+        old_scale = pf.ASTAR_HEURISTIC_SCALE
+        try:
+            pf.ASTAR_HEURISTIC_SCALE = 0.0
+            res_ref = pf.compute_routes(
+                (10.7418, 106.7011), (10.7327, 106.6993), rain_level=RainLevel.HEAVY, vehicle_type=VehicleType.SCOOTER
+            )
+        finally:
+            pf.ASTAR_HEURISTIC_SCALE = old_scale
+        self.assertAlmostEqual(res_fast.shortest_path.total_length_m, res_ref.shortest_path.total_length_m, places=2)
+        self.assertAlmostEqual(
+            res_fast.flood_aware_path.total_length_m, res_ref.flood_aware_path.total_length_m, places=2
+        )
+
+        # Kiểm tra edge cases trực tiếp trên _unwrap_fast_directed_search & _fast_bidirectional_astar
+        self.assertIsNone(pf._unwrap_fast_directed_search(nx.subgraph_view(pf.graph, filter_node=lambda n: n != 4)))
+        self.assertIsNone(pf._unwrap_fast_directed_search(nx.subgraph_view(pf.graph, filter_edge=lambda u, v: True)))
+        other_g = nx.DiGraph()
+        other_g.add_edge(1, 2, length_m=10.0)
+        self.assertIsNone(pf._unwrap_fast_directed_search(other_g))
+        with self.assertRaises(ValueError):
+            pf._fast_bidirectional_astar(other_g, 1, 2, shortest_only=True)
+        self.assertEqual(
+            pf._fast_bidirectional_astar(
+                ov, pf.VIRTUAL_ORIGIN, pf.VIRTUAL_ORIGIN, shortest_only=True
+            ),
+            [pf.VIRTUAL_ORIGIN],
+        )
+        with self.assertRaises(nx.NodeNotFound):
+            pf._fast_bidirectional_astar(ov, "NO_SUCH_NODE", pf.VIRTUAL_DEST, shortest_only=True)
+        with self.assertRaises(nx.NetworkXNoPath):
+            pf._fast_bidirectional_astar(pf.graph, 3, 1, shortest_only=True)
+
+        # 2a. Ngắn mạch bất khả thi trong calibrate_beta_and_gamma(): đường ngắn bị tỉa, đường duy nhất vòng +80% > 50%
+        g_imp = nx.DiGraph()
+        g_imp.add_node("S", y=10.7420, x=106.7012)
+        g_imp.add_node("T", y=10.7325, x=106.6992)
+        g_imp.add_node("W", y=10.7380, x=106.6900)
+        g_imp.add_edge("S", "T", length_m=1000.0, effective_length_m=1000.0, risk_score=0.90, water_depth_m=0.40)
+        g_imp.add_edge("S", "W", length_m=900.0, effective_length_m=900.0, risk_score=0.05, water_depth_m=0.02)
+        g_imp.add_edge("W", "T", length_m=900.0, effective_length_m=900.0, risk_score=0.05, water_depth_m=0.02)
+        pf_imp = FloodAwarePathfinder(graph=g_imp, enable_edge_splitting=False)
+        pruned_imp = pf_imp.get_pruned_graph_view(RainLevel.HEAVY, VehicleType.SCOOTER)
+        with patch.object(
+            pf_imp, "_fast_bidirectional_astar", wraps=pf_imp._fast_bidirectional_astar
+        ) as spy_imp:
+            path_imp, _, _, cal_imp = pf_imp.calibrate_beta_and_gamma(
+                start_node="S",
+                end_node="T",
+                search_graph=pruned_imp,
+                shortest_node_ids=["S", "T"],
+                rain_level=RainLevel.HEAVY,
+                vehicle_type=VehicleType.SCOOTER,
+                max_detour_ratio=0.50,
+            )
+            self.assertEqual(cal_imp, "SAFETY_PRIORITIZED_OVER_BOUND")
+            self.assertEqual(path_imp, ["S", "W", "T"])
+            # Chỉ chạy 1 lần initial + 1 lần kiểm tra cận dưới (beta=0, g_scale=0) thay vì 28 lần
+            self.assertLessEqual(spy_imp.call_count, 2)
+
+        # 2b. Dừng sớm khi đã tìm thấy tuyến trong ngưỡng 50% có rủi ro khô ráo (<= 0.08)
+        g_dry = nx.DiGraph()
+        g_dry.add_node("A", y=10.7420, x=106.7012)
+        g_dry.add_node("B", y=10.7325, x=106.6992)
+        g_dry.add_node("M", y=10.7380, x=106.6980)
+        g_dry.add_node("F", y=10.7450, x=106.6850)
+        g_dry.add_edge("A", "B", length_m=1000.0, effective_length_m=1000.0, risk_score=0.80, water_depth_m=0.12)
+        g_dry.add_edge("A", "M", length_m=675.0, effective_length_m=675.0, risk_score=0.07, water_depth_m=0.02)
+        g_dry.add_edge("M", "B", length_m=675.0, effective_length_m=675.0, risk_score=0.07, water_depth_m=0.02)
+        g_dry.add_edge("A", "F", length_m=1050.0, effective_length_m=1050.0, risk_score=0.005, water_depth_m=0.0)
+        g_dry.add_edge("F", "B", length_m=1050.0, effective_length_m=1050.0, risk_score=0.005, water_depth_m=0.0)
+        pf_dry = FloodAwarePathfinder(graph=g_dry, enable_edge_splitting=False)
+        with patch.object(
+            pf_dry, "_fast_bidirectional_astar", wraps=pf_dry._fast_bidirectional_astar
+        ) as spy_dry:
+            path_dry, _, _, cal_dry = pf_dry.calibrate_beta_and_gamma(
+                start_node="A",
+                end_node="B",
+                search_graph=pf_dry.graph,
+                shortest_node_ids=["A", "B"],
+                rain_level=RainLevel.HEAVY,
+                vehicle_type=VehicleType.SCOOTER,
+                initial_beta=4.5,
+                max_detour_ratio=0.50,
+            )
+            self.assertEqual(cal_dry, "CALIBRATED_WITHIN_BOUND")
+            self.assertEqual(path_dry, ["A", "M", "B"])
+            self.assertLess(spy_dry.call_count, 20)
+
+        # 3. Ngắn mạch bỏ qua lần thử lại toàn đồ thị khi endpoint bị cô lập ngập hoàn toàn (> 500 nút kích hoạt corridor)
+        g_iso = nx.DiGraph()
+        for i in range(520):
+            g_iso.add_node(f"N{i}", y=10.7400 + (i // 26) * 0.0005, x=106.7000 + (i % 26) * 0.0005)
+        for i in range(519):
+            g_iso.add_edge(
+                f"N{i}",
+                f"N{i + 1}",
+                length_m=60.0,
+                effective_length_m=60.0,
+                risk_score=0.90,
+                sink_depth_m=0.90,
+                water_depth_m=0.40,
+            )
+        pf_iso = FloodAwarePathfinder(graph=g_iso, enable_edge_splitting=False)
+        with patch.object(
+            pf_iso, "_find_snap_candidate_edges", wraps=pf_iso._find_snap_candidate_edges
+        ) as spy_snap:
+            res_iso = pf_iso.compute_routes(
+                (10.7400, 106.7000),
+                (10.7400, 106.7025),
+                rain_level=RainLevel.HEAVY,
+                vehicle_type=VehicleType.SCOOTER,
+            )
+            self.assertEqual(res_iso.data_provenance_summary["pruning_status"], "RELAXED_FALLBACK")
+            # Chỉ gọi 2 lần khởi đầu (origin, dest) + tối đa 2 lần tìm ứng viên khô cho corridor (không lặp lại lần thứ 2 trên toàn đồ thị)
+            self.assertLessEqual(spy_snap.call_count, 4)
+
 
 if __name__ == "__main__":
     unittest.main()
