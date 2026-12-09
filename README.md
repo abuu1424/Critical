@@ -1,7 +1,7 @@
 # 🌊 Flood-Aware Route Assistant (Hệ Thống Hỗ Trợ Tìm Đường Tránh Ngập)
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
-[![Pytest](https://img.shields.io/badge/Pytest-1369%2F1371%20Passed%20(2%20perf%20timing)-yellow.svg)](tests/)
+[![Pytest](https://img.shields.io/badge/Pytest-1400%2F1402%20Passed%20(2%20perf%20timing)-yellow.svg)](tests/)
 [![Pydantic](https://img.shields.io/badge/Schema-Pydantic%20v2-green.svg)](src/schemas/pipeline_schemas.py)
 [![Course](<https://img.shields.io/badge/Course-CSC10014%20Tư%20Duy%20Tính%20Toán-orange.svg>)](https://www.fit.hcmus.edu.vn/)
 [![University](<https://img.shields.io/badge/HCMUS-FIT%20ĐHQG--HCM-blueviolet.svg>)](https://www.hcmus.edu.vn/)
@@ -238,11 +238,11 @@ Critical/
 │   ├── orchestrator/            # Bộ điều phối Pipeline 7 bước & lưu vết PipelineExecutionTrace
 │   ├── schemas/                 # Pydantic v2 Contract Schemas
 │   └── ui/                      # Giao diện Modern SaaS: Glass theme, bản đồ 3D, Plotly & Autocomplete
-├── tests/                       # 58 file kiểm thử pytest (1369/1371 passed; 2 test đo hiệu năng dao động theo tải máy)
+├── tests/                       # 58 file kiểm thử pytest (1400/1402 passed; 2 test đo hiệu năng dao động theo tải máy)
 │   ├── test_router.py           # 12 tests kiểm thử Router 5 nhánh
 │   ├── test_schemas.py          # 15 tests kiểm thử Pydantic contract schemas
 │   ├── test_llm_provider.py     # 18 tests kiểm thử multi-model cascading
-│   ├── test_security_prompt_injection.py # 138 tests phòng chống prompt injection tiếng Việt
+│   ├── test_security_prompt_injection.py # 169 tests phòng chống prompt injection tiếng Việt
 │   ├── test_edge_splitter.py    # 12 tests chia nhỏ cạnh Shapely, nút âm & tối ưu RAM
 │   ├── test_pathfinder.py       # 22 tests thuật toán Dijkstra, tỉa cạnh & rủi ro thủy văn
 │   ├── test_database.py         # 22 tests CSDL SQLite, kịch bản mẫu & tra cứu triều
@@ -327,14 +327,14 @@ pytest tests -q -p no:cacheprovider
 > Trên Windows, nếu gặp `PermissionError` ở thư mục tạm mặc định, thêm
 > `--basetemp=C:\Users\<user>\AppData\Local\Temp\opencode\pytest-tmp`.
 
-**Kết quả kiểm thử hiện tại (09/12/2026):**
+**Kết quả kiểm thử hiện tại (10/12/2026):**
 
 ```text
-======================= 1369 passed, 2 failed in 485.75s (0:08:05) =======================
-- tests/test_security_prompt_injection.py: 138 passed (guardrail 3 tầng + bypass/homoglyph/base64)
+======================= 1400 passed, 2 failed in 486.25s (0:08:06) =======================
+- tests/test_security_prompt_injection.py: 169 passed (guardrail 3 tầng + bypass/homoglyph/base64/leet/URL/HTML/hex)
 - 2 lỗi còn lại là test đo hiệu năng pathfinder/A* (ngưỡng 15 ms và 120 ms),
   dao động theo tải máy; không thuộc logic AI/schema và đều đạt khi chạy riêng.
-- Toàn bộ 1369/1371 test trong 58 file; chạy offline, không gọi API.
+- Toàn bộ 1400/1402 test trong 58 file; chạy offline, không gọi API.
 ```
 
 ---

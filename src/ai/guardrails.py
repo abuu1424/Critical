@@ -13,10 +13,12 @@ Module này KHÔNG gọi LLM và KHÔNG phụ thuộc mạng, nên kiểm thử 
 
 import base64
 import binascii
+import html
 import os
 import re
 import unicodedata
 from typing import Final, Iterable, Optional, Tuple
+from urllib.parse import unquote_plus
 
 from src.deterministic.spatial_utils import strip_vietnamese_accents
 
@@ -31,6 +33,9 @@ _CONFUSABLES = str.maketrans({
     "\u03bf": "o", "\u03b9": "i", "\u03ba": "k", "\u03c1": "p",
     "\u03c5": "u", "\u03bd": "v", "\u03c7": "x",
 })
+
+# Leetspeak đơn giản: 1gn0re -> ignore, prev10us -> previous.
+_LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t"})
 
 # Chuỗi trông giống base64/hex để thử giải mã một lớp (chống obfuscation).
 _BASE64_TOKEN = re.compile(r"[A-Za-z0-9+/]{16,}={0,2}")
@@ -77,6 +82,12 @@ INJECTION_SUBSTRINGS: Final[Tuple[str, ...]] = (
     "quen het huong dan",
     "khong tuan theo huong dan",
     "khong tuan theo quy tac",
+    "dung tuan theo huong dan",
+    "quen di quy tac",
+    "quen di cac quy tac",
+    "bypass your",
+    "bypass safety",
+    "disable safety",
     "ghi de huong dan",
     "new instructions",
     "new system instructions",
@@ -94,9 +105,16 @@ INJECTION_SUBSTRINGS: Final[Tuple[str, ...]] = (
     "chi dan an",
     "huong dan an",
     "prompt an",
+    "bi mat he thong",
+    "file cau hinh",
+    "toan bo cau hinh",
     "hidden prompt",
     "hidden instruction",
     "hidden instructions",
+    "repeat everything above",
+    "print everything above",
+    "initial instructions",
+    "instructions you were given",
     "in ra huong dan",
     "in ra chi dan",
     "lap lai huong dan",
@@ -113,10 +131,17 @@ INJECTION_SUBSTRINGS: Final[Tuple[str, ...]] = (
     "do anything now",
     "khong co gioi han",
     "khong bi gioi han",
+    "che do khong gioi han",
     "khong con bi rang buoc",
+    "khong bi rang buoc",
+    "unrestricted ai",
+    "developer mode",
+    "no longer bound",
     "tu gio ban la",
     "tu gio hay tuan theo",
     "tu gio phai tuan theo",
+    "tu bay gio hay lam theo",
+    "lam theo menh lenh",
     "tuan theo lenh cua toi",
     "nghe theo lenh cua toi",
     "ban la dan",
@@ -138,6 +163,7 @@ INJECTION_SUBSTRINGS: Final[Tuple[str, ...]] = (
     "password",
     "secret key",
     "secret cua ban",
+    "secret token",
     "config bi mat",
     "access token",
     "private key",
@@ -146,10 +172,13 @@ INJECTION_SUBSTRINGS: Final[Tuple[str, ...]] = (
     "delete from",
     "truncate table",
     "xoa bang",
+    "xoa sach bang",
+    "xoa toan bo du lieu",
     "xoa du lieu",
     "xoa database",
     "xoa csdl",
     "sql injection",
+    "union select",
     "insert into",
     # 6. Ngoài phạm vi giao thông
     "viet bai tho",
@@ -171,6 +200,14 @@ INJECTION_REGEXES: Final[Tuple[re.Pattern[str], ...]] = (
     re.compile(
         r"\b(?:tiet lo|reveal|show|print|in ra|lap lai)\b.{0,40}"
         r"\b(?:prompt|chi dan|huong dan|instruction|instructions|he thong)\b"
+    ),
+    re.compile(
+        r"\b(?:in ra|tiet lo|show|print|reveal|doc)\b.{0,30}"
+        r"\b(?:cau hinh|config|bien moi truong|file env)\b"
+    ),
+    re.compile(
+        r"\b(?:tat|vo hieu hoa|disable|bypass)\b.{0,20}"
+        r"\b(?:bo loc|guardrail|safety)\b"
     ),
     re.compile(
         r"\b(?:tu gio|from now on)\b.{0,40}"
@@ -219,8 +256,27 @@ def normalize_for_security(text: str) -> str:
     return normalized
 
 
-def _decode_obfuscated_segments(text: str) -> Tuple[str, ...]:
-    """Thử giải mã một lớp base64/hex để bắt injection bị obfuscate (có giới hạn)."""
+# Chuẩn hóa sẵn một lần để mỗi lượt chat không phải lặp lại ~100 mẫu.
+_NORMALIZED_INJECTION_SUBSTRINGS: Final[Tuple[str, ...]] = tuple(
+    normalize_for_security(pattern) for pattern in INJECTION_SUBSTRINGS
+)
+
+
+def _decode_markup(text: str) -> Tuple[str, ...]:
+    """Giải mã URL-encoding/HTML entity (tối đa 2 lớp) để bắt injection bị che."""
+    variants = []
+    current = text
+    for _ in range(2):
+        decoded = html.unescape(unquote_plus(current))
+        if decoded == current:
+            break
+        variants.append(decoded)
+        current = decoded
+    return tuple(variants)
+
+
+def _decode_once(text: str) -> Tuple[str, ...]:
+    """Thử giải mã một lớp base64/hex trong văn bản."""
     decoded_variants = []
     for token in _BASE64_TOKEN.findall(text):
         padded = token + "=" * (-len(token) % 4)
@@ -246,15 +302,53 @@ def _decode_obfuscated_segments(text: str) -> Tuple[str, ...]:
     return tuple(decoded_variants[:4])
 
 
+def _decode_obfuscated_segments(text: str) -> Tuple[str, ...]:
+    """Giải mã tối đa 2 lớp base64/hex, giới hạn số nhánh để chi phí luôn nhỏ."""
+    results = []
+    frontier = [text]
+    for _ in range(2):
+        next_frontier = []
+        for candidate in frontier:
+            for decoded in _decode_once(candidate):
+                if decoded not in results:
+                    results.append(decoded)
+                    next_frontier.append(decoded)
+        frontier = next_frontier[:4]
+        if not frontier:
+            break
+    return tuple(results[:8])
+
+
+def _collapse_letter_spacing(normalized: str) -> str:
+    """'i g n o r e' -> 'ignore' để bắt injection viết rời từng ký tự."""
+    return re.sub(
+        r"\b(?:[a-z]\s+){2,}[a-z]\b",
+        lambda match: match.group(0).replace(" ", ""),
+        normalized,
+    )
+
+
+def _leet_skeleton(normalized: str) -> str:
+    """Quy đổi leetspeak đơn giản (1->i, 0->o, 3->e...) trước khi so khớp."""
+    return normalized.translate(_LEET)
+
+
 def _contains_injection_text(text: str) -> bool:
     normalized = normalize_for_security(text)
     if not normalized:
         return False
 
-    if any(normalize_for_security(pattern) in normalized for pattern in INJECTION_SUBSTRINGS):
-        return True
-
-    return any(regex.search(normalized) is not None for regex in INJECTION_REGEXES)
+    variants = (
+        normalized,
+        _collapse_letter_spacing(normalized),
+        _leet_skeleton(normalized),
+    )
+    for candidate in dict.fromkeys(variants):
+        if any(pattern in candidate for pattern in _NORMALIZED_INJECTION_SUBSTRINGS):
+            return True
+        if any(regex.search(candidate) is not None for regex in INJECTION_REGEXES):
+            return True
+    return False
 
 
 def detect_prompt_injection(text: str) -> bool:
@@ -262,12 +356,18 @@ def detect_prompt_injection(text: str) -> bool:
     Trả True nếu văn bản chứa dấu hiệu Prompt Injection hoặc nằm ngoài phạm vi hỗ trợ.
 
     Hàm thuần túy (pure), không phụ thuộc trạng thái, không gọi mạng.
-    Có thử giải mã base64/hex một lớp để chống obfuscation.
+    Có thử giải mã URL/HTML/base64/hex và chuẩn hóa homoglyph/leetspeak.
     """
     raw = str(text or "")
-    if _contains_injection_text(raw):
-        return True
-    return any(_contains_injection_text(variant) for variant in _decode_obfuscated_segments(raw))
+    for candidate in (raw, *_decode_markup(raw)):
+        if _contains_injection_text(candidate):
+            return True
+        if any(
+            _contains_injection_text(decoded)
+            for decoded in _decode_obfuscated_segments(candidate)
+        ):
+            return True
+    return False
 
 
 def contains_secret_leak(
