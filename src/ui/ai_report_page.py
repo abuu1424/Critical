@@ -22,6 +22,7 @@ from src.database.report_locator import nearest_road
 from src.deterministic.coordinate_input import parse_coordinates
 from src.deterministic.spatial_utils import SpatialService
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
+from src.ui.browser_reporter_id import browser_reporter_id, resolve_reporter_id
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 from src.ui.liquid_glass_theme import render_chat_history
 from src.ui.my_location import ERROR_MESSAGES as LOCATION_ERRORS, coords_from_payload, render_my_location_button
@@ -409,14 +410,16 @@ def _render_report_gps_button(orchestrator: Any) -> None:
 def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list:
     """Render form báo ngập cộng đồng (Autocomplete + mức ngập + đồng thuận EWMA) và trả về log gần đây."""
     fb_svc = FirebaseCommunityService()
+    reporter_snapshot = browser_reporter_id()
+    active_reporter_id = resolve_reporter_id(st.session_state, reporter_snapshot)
 
     st.markdown(
         f"""
         <div class="saas-section-title">
             <span>{html.escape(tr("Báo ngập"))}</span>
         </div>
-        <div class="saas-section-subtitle" title="Mô hình EWMA (α = 0.35) kết hợp chốt chặn Đồng thuận ≥ 3 báo cáo trong 60 phút">
-            Một đoạn đường chỉ được xác nhận ngập khi có từ 3 báo cáo trong 60 phút; báo cáo mới được tính nặng hơn báo cáo cũ.
+        <div class="saas-section-subtitle" title="Mô hình EWMA (α = 0.35) kết hợp chốt chặn Đồng thuận ≥ 3 người khác nhau báo trong 60 phút">
+            Một đoạn đường chỉ được xác nhận ngập khi có từ 3 người khác nhau báo trong 60 phút; báo cáo mới được tính nặng hơn báo cáo cũ.
         </div>
         """,
         unsafe_allow_html=True,
@@ -486,6 +489,7 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
             latitude=place.latitude,
             longitude=place.longitude,
             location_source=place.source,
+            reporter_id=active_reporter_id,
         )
         st.session_state.pop(REPORT_GPS_KEY, None)
         fb_user = st.session_state.get("firebase_user")
@@ -505,9 +509,16 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
 
         cons_ok = res_fb.get("consensus_reached", False)
         cnt = res_fb.get("recent_matching_reports", 1)
+        is_dup_reporter = bool(res_fb.get("duplicate_reporter", False))
         if res_fb.get("routing_eligible"):
-            message = f"Đã lưu báo cáo #{res_fb.get('feedback_id')} tại đoạn đường đã chọn. Đồng thuận: {cnt}/3."
-            if cons_ok:
+            if is_dup_reporter:
+                message = (
+                    f"Bạn đã báo đoạn đường này trong 60 phút qua. "
+                    f"Đồng thuận hiện tại: {cnt}/3 người (cần 3 người khác nhau)."
+                )
+            else:
+                message = f"Đã lưu báo cáo #{res_fb.get('feedback_id')} tại đoạn đường đã chọn. Đồng thuận: {cnt}/3 người."
+            if cons_ok and not is_dup_reporter:
                 message += " Đã cập nhật dữ liệu rủi ro đoạn này."
                 if res_fb.get("in_memory_edges_updated", 0):
                     message += " Đồ thị tìm đường hiện tại đã cập nhật."

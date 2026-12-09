@@ -78,11 +78,12 @@ class FloodPipelineOrchestrator:
         latitude: Optional[float] = None,
         longitude: Optional[float] = None,
         location_source: Optional[str] = None,
+        reporter_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Ghi nhận phản hồi cộng đồng trực tiếp vào bảng `user_feedback` SQLite.
-        Đồ thị trong bộ nhớ (EWMA) CHỈ được cập nhật khi đạt đồng thuận (>= 3 báo cáo trùng khớp
-        trong 60 phút), để một báo cáo lẻ (nhầm hoặc cố ý sai) không thể làm đổi lộ trình của mọi người.
+        Đồ thị trong bộ nhớ (EWMA) CHỈ được cập nhật khi đạt đồng thuận (>= 3 người khác nhau
+        trùng khớp trong 60 phút), để 1 người spam hoặc báo nhầm không thể làm đổi lộ trình.
         """
         segment_id = None
         if latitude is not None and longitude is not None:
@@ -99,9 +100,10 @@ class FloodPipelineOrchestrator:
             latitude=latitude if segment_id else None,
             longitude=longitude if segment_id else None,
             location_source=location_source if segment_id else None,
+            reporter_id=reporter_id,
         )
         in_memory_updated = 0
-        if segment_id and db_result.get("consensus_reached"):
+        if segment_id and db_result.get("consensus_reached") and not db_result.get("duplicate_reporter"):
             if hasattr(self.pathfinder, "apply_community_feedback_at_point"):
                 in_memory_updated = self.pathfinder.apply_community_feedback_at_point(
                     road_name=edge_or_road_name, latitude=latitude, longitude=longitude,
