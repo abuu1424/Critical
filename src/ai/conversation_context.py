@@ -1367,13 +1367,10 @@ def understand_chat_turn(
     logger.info("chat_semantics provider=%s outcome=%s reason=%s latency_ms=%d",
                 last_choice, "uncertain" if provider_responded else "unavailable",
                 rejection_reason, int((time.perf_counter() - started) * 1000))
+    if not provider_responded:
+        return replace(_fallback_turn(raw_query, context), reason_code=rejection_reason)
     return ChatTurnResult(
-        ChatKind.UNSUPPORTED, context,
-        source="ai_uncertain" if provider_responded else "ai_unavailable",
-        clarification=(
-            _clarify_missing_fact(context)
-            if provider_responded else
-            "Trợ lý AI tạm chưa phản hồi. Bạn thử lại sau ít phút nhé."
-        ),
+        ChatKind.UNSUPPORTED, context, source="ai_uncertain",
+        clarification=_clarify_missing_fact(context),
         reason_code=rejection_reason,
     )

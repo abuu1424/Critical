@@ -303,6 +303,10 @@ def process_user_chat_turn(
             timestamp=now_str, badge=understanding.source, branch_code="CLARIFY",
         ), None
 
+    if (understanding is not None and understanding.source == "rule_based_fallback"
+            and understanding.reason_code is not None):
+        force_fallback = True
+
     if understanding is not None and (understanding.queried_flood_road or understanding.queried_weather_place):
         db_manager = getattr(orchestrator, "db_manager", None)
         rain_service = getattr(orchestrator, "rain_service", None)
