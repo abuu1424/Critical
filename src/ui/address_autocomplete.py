@@ -224,8 +224,6 @@ Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL
                         if not m:
                             continue
                         lon, lat = float(m.group(1)), float(m.group(2))
-                        if not is_within_south_saigon(lat, lon):
-                            continue
                         dist_label = _infer_district_label(lat, lon)
                         is_alley = norm_name.startswith("hem ") or norm_name.startswith("ngo ")
 
@@ -291,15 +289,9 @@ Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL
         return f"{self.street_count():,}".replace(",", ".")
 
     def directory_labels(self) -> List[str]:
-        """Toàn bộ mục danh bạ trong vùng hỗ trợ (địa danh + các tuyến đường thuộc Q7/Q8/Nhà Bè)."""
-        return [
-            f"{name} ({sub})"
-            for name, sub, _, _, lat, lon in self._landmark_catalog
-            if is_within_south_saigon(lat, lon)
-        ] + [
-            f"{road} — {dist}"
-            for road, dist, _, lat, lon, _ in self._street_catalog
-            if is_within_south_saigon(lat, lon)
+        """Toàn bộ mục danh bạ (địa danh + mọi tuyến đường) để chọn trong ô tra cứu."""
+        return [f"{name} ({sub})" for name, sub, _, _, _, _ in self._landmark_catalog] + [
+            f"{road} — {dist}" for road, dist, _, _, _, _ in self._street_catalog
         ]
 
     def _resolve_house_number_suggestion(
