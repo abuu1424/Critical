@@ -19,7 +19,7 @@ from src.database.demo_scenarios import (
     SCENARIO_3_HEAVY_RAIN_HIGH_TIDE,
 )
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
-from src.schemas.pipeline_schemas import RainLevel, VehicleType
+from src.schemas.pipeline_schemas import RainLevel, RouteBranch, VehicleType
 from src.ui.address_autocomplete import AddressSuggestion, get_autocomplete_service
 from src.ui.address_searchbox import HAS_SEARCHBOX, render_address_searchbox, reset_searchbox
 from src.ui.charts import build_ors_elevation_chart
@@ -557,7 +557,11 @@ def _render_route_comparison_and_rain_caption(
     if trace is not None and active_computation is None and getattr(trace, "final_response", None):
         msg_txt = getattr(trace.final_response, "natural_language_answer", "")
         if msg_txt:
-            st.warning(f"ℹ️ {msg_txt}")
+            branch = getattr(getattr(trace, "decision", None), "branch", None)
+            if branch == RouteBranch.REFUSE:
+                st.error(f"🚫 {msg_txt}")
+            else:
+                st.warning(f"ℹ️ {msg_txt}")
     if trace is not None and getattr(trace, "rain_context", None):
         _rain_caption(trace.rain_context)
 
@@ -749,7 +753,24 @@ def _render_map_viewport(
                     rain_level=rain_for_map, tide_level=tide_for_map, vehicle_type=current_vehicle_enum,
                 )
         else:
-            render_default_support_map(map_height=target_map_h, overview=load_flood_overview(orchestrator))
+            if trace is not None and getattr(getattr(trace, "decision", None), "branch", None) == RouteBranch.REFUSE:
+                refusal_msg = (
+                    getattr(getattr(trace, "final_response", None), "natural_language_answer", "")
+                    or getattr(getattr(trace, "decision", None), "refusal_reason", "")
+                    or "Địa điểm nằm ngoài khu vực hỗ trợ (Quận 7, Quận 8, Huyện Nhà Bè)."
+                )
+                st.error(
+                    f"🚫 **Không hỗ trợ tìm đường:** {refusal_msg}",
+                    icon=":material/block:",
+                )
+            render_default_support_map(
+                map_height=target_map_h,
+                overview=load_flood_overview(
+                    orchestrator,
+                    clearance_cm=current_vehicle_enum.safe_clearance_m * 100.0,
+                ),
+                vehicle_type=current_vehicle_enum,
+            )
 
         render_map_ai_fab(orchestrator, handle_chat_submit_fn=handle_chat_submit_fn)
 

@@ -120,11 +120,21 @@ class StaticFallbackExtractor:
         "Sân bay Tân Sơn Nhất",
     ]
 
+    # Giữ phần hậu tố quận/huyện/phường sau dấu phẩy để tránh mất tên quận ngoài vùng (VD: ', Quận 1')
+    _ADMIN_COMMA_SEG = (
+        r"(?:\s*,\s*(?:p\.?|phường|phuong|x\.?|xã|xa|q\.?|quận|quan|h\.?|huyện|huyen|"
+        r"tp\.?|thành\s*phố|thanh\s*pho|bình\s*thạnh|binh\s*thanh|tân\s*bình|tan\s*binh|"
+        r"tân\s*phú|tan\s*phu|gò\s*vấp|go\s*vap|phú\s*nhuận|phu\s*nhuan|"
+        r"thủ\s*đức|thu\s*duc|bình\s*tân|binh\s*tan|bình\s*chánh|binh\s*chanh|"
+        r"hóc\s*môn|hoc\s*mon|củ\s*chi|cu\s*chi|cần\s*giờ|can\s*gio|nhà\s*bè|nha\s*be|"
+        r"sài\s*gòn|sai\s*gon)[^,\.\?!;]*)*"
+    )
+
     # Mẫu Regex nhận diện cặp Điểm đi -> Điểm đến (bao gồm cả cấu trúc 'từ A đi B')
     PATTERNS_ORIGIN_DEST = [
-        r"(?:đi\s+)?(?:từ|tu)\s+(?P<origin>.+?)\s+(?:đến|den|sang|qua|về|ve|tới|toi|đi|di|ra)\s+(?P<dest>[^,\.\?!;]+)",
+        rf"(?:đi\s+)?(?:từ|tu)\s+(?P<origin>.+?)\s+(?:đến|den|sang|qua|về|ve|tới|toi|đi|di|ra)\s+(?P<dest>[^,\.\?!;]+{_ADMIN_COMMA_SEG})",
         r"\b(?:đi|di|đến|den|tới|toi)\s+(?P<dest>[^,.!?;]+?)\s+(?:từ|tu)\s+(?P<origin>[^,.!?;]+)",
-        r"(?P<origin>[A-ZÀ-Ỹa-zà-ỹ0-9\s/]+?)\s+(?:đến|den|sang|qua|về|ve|tới|toi)\s+(?P<dest>[^,\.\?!;]+)",
+        rf"(?P<origin>[A-ZÀ-Ỹa-zà-ỹ0-9\s/]+?)\s+(?:đến|den|sang|qua|về|ve|tới|toi)\s+(?P<dest>[^,\.\?!;]+{_ADMIN_COMMA_SEG})",
     ]
 
     # Cụm từ khóa khẳng định người dùng đang HỎI ĐƯỜNG (không phải báo cáo ngập đơn thuần)

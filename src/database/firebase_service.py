@@ -109,19 +109,46 @@ class FirebaseCommunityService:
     @staticmethod
     def _format_error(exc: Exception) -> str:
         msg = str(exc)
-        for known in (
-            "EMAIL_EXISTS",
-            "INVALID_EMAIL",
-            "WEAK_PASSWORD",
-            "EMAIL_NOT_FOUND",
-            "INVALID_PASSWORD",
-            "INVALID_LOGIN_CREDENTIALS",
-            "USER_DISABLED",
-            "TOKEN_EXPIRED",
-        ):
+        friendly_map = {
+            "EMAIL_EXISTS": "Email này đã được đăng ký.",
+            "INVALID_EMAIL": "Định dạng email không hợp lệ.",
+            "WEAK_PASSWORD": "Mật khẩu quá yếu (cần tối thiểu 6 ký tự).",
+            "EMAIL_NOT_FOUND": "Không tìm thấy tài khoản với email này.",
+            "INVALID_PASSWORD": "Email hoặc mật khẩu không đúng.",
+            "INVALID_LOGIN_CREDENTIALS": "Email hoặc mật khẩu không đúng.",
+            "USER_DISABLED": "Tài khoản này đã bị vô hiệu hóa.",
+            "TOKEN_EXPIRED": "Phiên đăng nhập đã hết hạn, vui lòng làm mới hoặc đăng nhập lại.",
+            "TOO_MANY_ATTEMPTS_TRY_LATER": "Thao tác quá nhiều lần, vui lòng thử lại sau ít phút.",
+            "CREDENTIAL_TOO_OLD_LOGIN_AGAIN": "Phiên đăng nhập đã cũ — hãy đăng xuất rồi đăng nhập lại trước khi đổi mật khẩu hoặc xóa tài khoản.",
+        }
+        for known, vi_text in friendly_map.items():
             if known in msg:
-                return f"{known}: {msg}"
+                return f"{known}: {vi_text}"
         return msg
+
+    @staticmethod
+    def _is_token_expired_error(exc: Exception) -> bool:
+        upper = str(exc).upper()
+        return any(tok in upper for tok in ("TOKEN_EXPIRED", "INVALID_ID_TOKEN", "401"))
+
+    def _enrich_user_info(self, user: Dict[str, Any]) -> Dict[str, Any]:
+        """Bổ sung trạng thái emailVerified, displayName và chuẩn hóa localId từ Firebase."""
+        enriched = dict(user or {})
+        if not enriched.get("localId") and enriched.get("userId"):
+            enriched["localId"] = enriched["userId"]
+        elif not enriched.get("localId") and enriched.get("uid"):
+            enriched["localId"] = enriched["uid"]
+
+        id_token = str(enriched.get("idToken") or "").strip()
+        if id_token:
+            info = self.get_account_info(id_token)
+            if info.get("ok"):
+                enriched["emailVerified"] = bool(info.get("email_verified", False))
+                if info.get("display_name") and not enriched.get("displayName"):
+                    enriched["displayName"] = info["display_name"]
+                if info.get("email") and not enriched.get("email"):
+                    enriched["email"] = info["email"]
+        return enriched
 
     def sign_up(self, email: str, password: str, send_verification: bool = True) -> Dict[str, Any]:
         """Dang ky tai khoan Email/Mat khau va tuy chon gui email xac minh."""
@@ -135,7 +162,8 @@ class FirebaseCommunityService:
                     verified_sent = True
                 except Exception:
                     verified_sent = False
-            return {"ok": True, "user": result, "verification_sent": verified_sent}
+            enriched = self._enrich_user_info(result)
+            return {"ok": True, "user": enriched, "verification_sent": verified_sent}
         except Exception as exc:
             return {"ok": False, "error": self._format_error(exc)}
 
@@ -144,7 +172,7 @@ class FirebaseCommunityService:
         try:
             auth, _ = self._ensure_initialized()
             result = auth.sign_in_with_email_and_password(email.strip(), password)
-            return {"ok": True, "user": result}
+            return {"ok": True, "user": self._enrich_user_info(result)}
         except Exception as exc:
             return {"ok": False, "error": self._format_error(exc)}
 
@@ -153,7 +181,9 @@ class FirebaseCommunityService:
         try:
             auth, _ = self._ensure_initialized()
             result = auth.sign_in_anonymous()
-            return {"ok": True, "user": result}
+            enriched = dict(result or {})
+            enriched["isAnonymous"] = True
+            return {"ok": True, "user": enriched}
         except Exception as exc:
             return {"ok": False, "error": self._format_error(exc)}
 
@@ -162,6 +192,18 @@ class FirebaseCommunityService:
         try:
             auth, _ = self._ensure_initialized()
             auth.send_email_verification(id_token)
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "error": self._format_error(exc)}
+
+    def send_password_reset(self, email: str) -> Dict[str, Any]:
+        """Gửi email đặt lại mật khẩu qua Firebase Auth."""
+        cleaned = str(email or "").strip()
+        if not cleaned or "@" not in cleaned:
+            return {"ok": False, "error": "INVALID_EMAIL: Vui lòng nhập email hợp lệ."}
+        try:
+            auth, _ = self._ensure_initialized()
+            auth.send_password_reset_email(cleaned)
             return {"ok": True}
         except Exception as exc:
             return {"ok": False, "error": self._format_error(exc)}
@@ -185,10 +227,13 @@ class FirebaseCommunityService:
 
     def refresh_session(self, refresh_token: str) -> Dict[str, Any]:
         """Lam moi idToken khi token cu het han."""
+        cleaned = str(refresh_token or "").strip()
+        if not cleaned:
+            return {"ok": False, "error": "TOKEN_EXPIRED: Thiếu refreshToken để làm mới phiên."}
         try:
             auth, _ = self._ensure_initialized()
-            refreshed = auth.refresh(refresh_token)
-            return {"ok": True, "user": refreshed}
+            refreshed = auth.refresh(cleaned)
+            return {"ok": True, "user": self._enrich_user_info(refreshed)}
         except Exception as exc:
             return {"ok": False, "error": self._format_error(exc)}
 
@@ -238,7 +283,7 @@ class FirebaseCommunityService:
         try:
             auth, _ = self._ensure_initialized()
             result = auth.sign_in_with_oauth_credential(callback_url.strip())
-            return {"ok": True, "user": result}
+            return {"ok": True, "user": self._enrich_user_info(result)}
         except Exception as exc:
             return {"ok": False, "error": self._format_error(exc)}
 
@@ -288,7 +333,14 @@ class FirebaseCommunityService:
             def log_message(self, format: str, *args: Any) -> None:
                 return None
 
-        server = HTTPServer((host, port), _CallbackHandler)
+        try:
+            server = HTTPServer((host, port), _CallbackHandler)
+        except OSError as exc:
+            return {
+                "ok": False,
+                "error": f"Cổng {port} đang bận ({exc}). Hãy dùng nút 'Tạo link Google OAuth thủ công' bên dưới.",
+                "login_url": login_url,
+            }
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -318,34 +370,84 @@ class FirebaseCommunityService:
         note: str = "",
         timestamp: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Day bao cao ngap cong dong len Firebase Realtime Database kem idToken."""
+        """Day bao cao ngap cong dong len Firebase Realtime Database kem idToken (tu dong lam moi neu het han)."""
         id_token = str(user_session.get("idToken") or "").strip()
-        if not id_token:
-            return {"ok": False, "error": "Can dang nhap Firebase de dong bo bao cao len Cloud."}
+        refresh_token = str(user_session.get("refreshToken") or "").strip()
+        if not id_token and not refresh_token:
+            return {"ok": False, "error": "Cần đăng nhập Firebase để đồng bộ báo cáo lên Cloud."}
         try:
             _, db = self._ensure_initialized()
+            active_session = dict(user_session)
+            if not id_token and refresh_token:
+                rf = self.refresh_session(refresh_token)
+                if not rf.get("ok"):
+                    return {"ok": False, "error": rf.get("error", "Không làm mới được phiên đăng nhập.")}
+                active_session = {**active_session, **rf["user"]}
+                id_token = str(active_session.get("idToken") or "").strip()
+
             payload = {
                 "road_name": str(road_name).strip(),
                 "reported_status": str(reported_status).strip().lower(),
                 "water_depth_cm": float(water_depth_cm),
                 "note": str(note or "").strip(),
-                "uid": str(user_session.get("localId") or user_session.get("uid") or ""),
-                "reporter_email": str(user_session.get("email") or "anonymous"),
+                "uid": str(active_session.get("localId") or active_session.get("uid") or ""),
+                "reporter_email": str(active_session.get("email") or "anonymous"),
                 "timestamp": timestamp or time.strftime("%Y-%m-%d %H:%M:%S"),
             }
-            res = db.child("flood_reports").push(payload, id_token)
-            return {"ok": True, "firebase_key": res.get("name") if isinstance(res, dict) else str(res), "payload": payload}
+            refreshed_user: Optional[Dict[str, Any]] = (
+                active_session if active_session.get("idToken") != user_session.get("idToken") else None
+            )
+            try:
+                res = db.child("flood_reports").push(payload, id_token)
+            except Exception as exc:
+                if self._is_token_expired_error(exc) and refresh_token:
+                    rf = self.refresh_session(refresh_token)
+                    if rf.get("ok") and rf["user"].get("idToken"):
+                        refreshed_user = {**active_session, **rf["user"]}
+                        res = db.child("flood_reports").push(payload, refreshed_user["idToken"])
+                    else:
+                        raise
+                else:
+                    raise
+            out: Dict[str, Any] = {
+                "ok": True,
+                "firebase_key": res.get("name") if isinstance(res, dict) else str(res),
+                "payload": payload,
+            }
+            if refreshed_user is not None:
+                out["refreshed_user"] = refreshed_user
+            return out
         except Exception as exc:
             return {"ok": False, "error": self._format_error(exc)}
 
-    def fetch_flood_reports(self, id_token: Optional[str] = None, limit: int = 20) -> Dict[str, Any]:
-        """Doc danh sach bao cao ngap moi nhat tu Firebase Realtime Database."""
+    def fetch_flood_reports(
+        self,
+        id_token: Optional[str] = None,
+        limit: int = 20,
+        refresh_token: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Doc danh sach bao cao ngap moi nhat tu Firebase Realtime Database (tu dong lam moi idToken neu het han)."""
         try:
             _, db = self._ensure_initialized()
-            snap = db.child("flood_reports").get(id_token) if id_token else db.child("flood_reports").get()
+            refreshed_user: Optional[Dict[str, Any]] = None
+            try:
+                snap = db.child("flood_reports").get(id_token) if id_token else db.child("flood_reports").get()
+            except Exception as exc:
+                if self._is_token_expired_error(exc) and refresh_token:
+                    rf = self.refresh_session(refresh_token)
+                    if rf.get("ok") and rf["user"].get("idToken"):
+                        refreshed_user = rf["user"]
+                        snap = db.child("flood_reports").get(refreshed_user["idToken"])
+                    else:
+                        raise
+                else:
+                    raise
             raw_val = snap.val() if hasattr(snap, "val") else snap
             if not raw_val or not isinstance(raw_val, dict):
-                return {"ok": True, "reports": []}
+                out_empty: Dict[str, Any] = {"ok": True, "reports": []}
+                if refreshed_user is not None:
+                    out_empty["refreshed_user"] = refreshed_user
+                return out_empty
             reports: List[Dict[str, Any]] = []
             for fb_key, item in raw_val.items():
                 if not isinstance(item, dict):
@@ -367,6 +469,9 @@ class FirebaseCommunityService:
                     }
                 )
             reports.sort(key=lambda r: str(r.get("timestamp") or ""), reverse=True)
-            return {"ok": True, "reports": reports[: max(1, int(limit))]}
+            out: Dict[str, Any] = {"ok": True, "reports": reports[: max(1, int(limit))]}
+            if refreshed_user is not None:
+                out["refreshed_user"] = refreshed_user
+            return out
         except Exception as exc:
             return {"ok": False, "error": self._format_error(exc), "reports": []}

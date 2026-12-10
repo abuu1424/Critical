@@ -72,6 +72,13 @@ def init_session_state(st_module: Any = st) -> None:
         "firebase_user": None,
         "firebase_cloud_reports": [],
         "firebase_google_login_url": None,
+        "auth_storage_request_id": 0,
+        "auth_storage_command": "read",
+        "auth_storage_payload": None,
+        "auth_session_restore_attempted": False,
+        "auth_storage_checked": False,
+        "auth_welcome_popup_shown": False,
+        "auth_open_modal_requested": False,
     }
     for key, val in defaults.items():
         if key not in st_module.session_state:
@@ -269,6 +276,27 @@ def handle_user_chat_submit(
             model_choice=active_model,
             groq_api_key=groq_k,
         )
+        if understood.kind == ChatKind.REPORT:
+            from src.database.firebase_service import FirebaseCommunityService
+            from src.ui.auth_panel import is_authenticated_reporter
+
+            if FirebaseCommunityService().is_configured() and not is_authenticated_reporter(
+                st_module.session_state.get("firebase_user"),
+                allow_anonymous=False,
+            ):
+                st_module.session_state["auth_open_modal_requested"] = True
+                st_module.session_state["chat_messages"].append(
+                    ChatMessage(
+                        role="assistant",
+                        content=(
+                            "🔒 Bạn cần đăng nhập hoặc tạo tài khoản trước khi gửi báo ngập để hệ thống xác thực đúng người dùng. "
+                            "Hãy đăng nhập trong cửa sổ vừa mở hoặc bấm nút **Sign in | Log in** ở góc trên phải nhé!"
+                        ),
+                        timestamp=now_str,
+                        branch_code="AUTH_REQUIRED",
+                    )
+                )
+                return
         recent_hist = [
             {"role": m.role, "content": m.content}
             for m in st_module.session_state.get("chat_messages", [])[-7:-1]

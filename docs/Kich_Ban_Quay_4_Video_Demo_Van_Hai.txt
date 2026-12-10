@@ -1,0 +1,221 @@
+================================================================================
+KỊCH BẢN QUAY 4 VIDEO DEMO & THUYẾT MINH — NGUYỄN VĂN HẢI (nvhai27)
+Đồ án: Flood-Aware Route Assistant (CSC10014 - Nhóm 01)
+================================================================================
+
+QUY ĐỊNH QUAY & THUYẾT MINH CẦN NHỚ:
+1. Thời lượng: ~45–90 giây/video (kịch bản dưới đây tối ưu khoảng 60–75 giây).
+2. Giọng nói: Thuyết minh tiếng Việt, giọng thật, KHÔNG dùng AI.
+3. Mỗi video BẮT BUỘC có đủ cả Happy flow (luồng chuẩn) và Exceptional flow (ngoại lệ).
+4. Góc nhìn end-user:
+   - NÊN nói: lợi ích cho người đi Q7/Q8/Nhà Bè, bấm nút nào, nhập gì, đọc kết quả,
+     cách app phản hồi thân thiện khi lỗi, và nhắc "số liệu là ước lượng rủi ro,
+     không cam kết 100% không ngập".
+   - KHÔNG nói tên biến, tên hàm code hay thuật ngữ nội bộ (session_state, SQLite,
+     routing_eligible, EWMA, render_safely...).
+
+CHUẨN BỊ TRƯỚC KHI QUAY:
+- Mở terminal tại: c:\Users\Admin\source\repos\abuu1424\Critical
+- Chạy trên nhánh mới nhất đã có bản sửa chống spam (hiện tại là feat/hai-sqlite-database,
+  hoặc trên main sau khi bạn push và merge PR):
+    git status
+- Khởi chạy web:
+    C:\Users\Admin\anaconda3\python.exe -m streamlit run app.py
+- Mở sẵn 3 cửa sổ tách biệt cho Video 1 (cùng vào http://localhost:8501, zoom 100%–110%):
+    (1) Chrome thường   |   (2) Chrome Ẩn danh (Ctrl+Shift+N)   |   (3) Microsoft Edge
+
+
+================================================================================
+VIDEO 1 — BÁO NGẬP CỘNG ĐỒNG, GẮN ĐOẠN ĐƯỜNG & CHỐNG SPAM 3 NGƯỜI KHÁC NHAU
+Tab: Tab 2 (Trợ lý & Báo ngập - Cột phải)
+Tiêu đề YouTube: [Group01 - Hai] Video_1_BaoNgapCongDong_DongThuan
+================================================================================
+
+[0:00 – 0:15] Mở Tab 2 & Giới thiệu (Happy flow)
+- Thao tác: Ở Chrome thường, bấm Tab 2 "Trợ lý & Báo ngập", chỉ sang cột phải mục
+  "Báo ngập" và dòng giải thích "cần từ 3 người khác nhau báo trong 60 phút".
+- Lời nói:
+  "Chào thầy cô và các bạn, mình là Hải, thành viên Nhóm 01. Video này giới thiệu
+  tính năng Báo ngập cộng đồng của FloodAware, giúp người đi đường ở Quận 7, Quận 8
+  và Nhà Bè cập nhật các điểm ngập phát sinh ngay trên lộ trình."
+
+[0:15 – 0:42] Gắn đoạn đường 60 m & Minh họa chống 1 người tự spam (Exceptional flow)
+- Thao tác:
+  + Gõ "15 Trần Xuân Soạn" vào ô "Đường hoặc địa điểm bạn thấy" (hoặc bấm
+    "Báo tại vị trí của tôi").
+  + Chỉ vào dòng chú thích xác nhận gắn đúng đoạn đường trong bán kính 60 m.
+  + Chọn mức ngập: "Ngập sâu · trên 50 cm" -> bấm "Gửi báo cáo" lần 1 -> hiện
+    "Đồng thuận: 1/3 người".
+  + Bấm "Gửi báo cáo" lần 2 (hoặc tải lại trang F5 rồi gửi lại) trên cùng trình
+    duyệt đó -> chỉ thông báo "Bạn đã báo đoạn đường này trong 60 phút qua. Đồng
+    thuận hiện tại: 1/3 người (cần 3 người khác nhau)."
+- Lời nói:
+  "Khi nhập địa chỉ có số nhà cụ thể như 15 Trần Xuân Soạn hoặc bấm lấy vị trí hiện
+  tại, app tự động gắn báo cáo vào đúng đoạn đường trong bán kính 60 mét. Chọn mức
+  ngập sâu rồi bấm Gửi lần đầu, hệ thống ghi nhận 1 trên 3 người. Nếu cùng một
+  người cố tình bấm gửi lặp lại nhiều lần để spam — kể cả sau khi tải lại trang —
+  hệ thống vẫn giữ nguyên mức 1 trên 3 người và thông báo rõ cần 3 người khác nhau,
+  nhờ vậy một người không thể tự thao túng lộ trình của cả bản đồ."
+
+[0:42 – 0:64] Đủ 3 người khác nhau báo để đạt đồng thuận (Happy flow)
+- Thao tác:
+  + Chuyển sang cửa sổ (2) Chrome Ẩn danh -> nhập "15 Trần Xuân Soạn" + "Ngập sâu"
+    -> bấm "Gửi báo cáo" -> chỉ thông báo lên "Đồng thuận: 2/3 người".
+  + Chuyển sang cửa sổ (3) Microsoft Edge -> nhập "15 Trần Xuân Soạn" + "Ngập sâu"
+    -> bấm "Gửi báo cáo" -> chỉ thông báo đạt "Đồng thuận: 3/3 người — Đã cập nhật
+    dữ liệu rủi ro đoạn này" và bản ghi mới hiện lên đầu mục "Báo cáo gần đây".
+- Lời nói:
+  "Bây giờ mình đóng vai hai người đi đường khác trên hai trình duyệt riêng biệt cùng
+  báo tại 15 Trần Xuân Soạn. Người thứ hai gửi thì hệ thống tăng lên 2 trên 3 người.
+  Đến người thứ ba gửi trong vòng 60 phút, hệ thống xác nhận đủ 3 trên 3 người khác
+  nhau và lập tức cập nhật mức rủi ro ngập cho đoạn đường này."
+
+[0:64 – 0:82] Các tình huống ngoại lệ nhập liệu khác (Exceptional flow)
+- Thao tác:
+  + Gõ tên đường chung chung "Huỳnh Tấn Phát" -> chỉ dòng chú thích bên dưới (chỉ
+    lưu theo tên đường, chưa gắn đoạn).
+  + Hoặc để trống mức ngập -> chỉ nút "Gửi báo cáo" tự khóa (không bấm gửi được).
+- Lời nói:
+  "Ngoài ra nếu người dùng chỉ gõ tên đường dài chung chung như Huỳnh Tấn Phát mà
+  không rõ số nhà, app chỉ lưu tham khảo theo tên đường chứ không đổi tuyến tìm
+  đường; còn quên chọn mức nước thì nút Gửi tự khóa lại. Lưu ý đây là thông tin
+  cộng đồng kết hợp ước lượng rủi ro, không cam kết 100% không ngập."
+
+
+================================================================================
+VIDEO 2 — ĐỊNH VỊ THEO SỐ NHÀ THỰC TẾ, AUTOCOMPLETE & "SỐ LIỆU NGẬP NÀY TỪ ĐÂU?"
+Tab: Tab 1 (Bản đồ & Tìm đường)
+Tiêu đề YouTube: [Group01 - Hai] Video_2_DinhViSoNha_NguonDuLieuNgap
+================================================================================
+
+[0:00 – 0:25] Gõ số nhà thực tế & Tìm đường (Happy flow)
+- Thao tác:
+  + Ở Tab 1 "Bản đồ & Tìm đường", gõ "111 Nguyễn Văn Linh" vào ô Điểm xuất phát và
+    chọn từ danh sách gợi ý.
+  + Gõ "165 Tạ Quang Bửu" vào ô Điểm đến và chọn từ gợi ý.
+  + Chọn mức mưa "Mưa lớn" -> bấm "Tìm đường an toàn".
+- Lời nói:
+  "Video thứ hai là tính năng định vị chính xác theo số nhà thực tế ở Nam Sài Gòn.
+  Thay vì chỉ tìm theo tên trục đường dài hàng cây số, mình có thể gõ thẳng 111
+  Nguyễn Văn Linh đến 165 Tạ Quang Bửu. Hệ thống gợi ý chuẩn hóa địa chỉ theo quận
+  và cắm mốc đúng vị trí số nhà để tính toán tuyến ngắn nhất và tuyến ít ngập nhất."
+
+[0:25 – 0:48] Mở khung "Số liệu ngập này từ đâu?" (Happy flow)
+- Thao tác:
+  + Cuộn xuống dưới hai thẻ kết quả tuyến, bấm mở khung "Số liệu ngập này từ đâu?".
+  + Rê chuột chỉ công thức ước lượng độ sâu, 100 điểm ngập lịch sử (Sở Xây dựng,
+    Thoát nước Đô thị, báo chí) và dòng giới hạn ở cuối khung.
+- Lời nói:
+  "Để người dùng nắm rõ căn cứ của các con số độ sâu dự kiến, mình mở khung Số liệu
+  ngập này từ đâu?. Ở đây app giải thích rõ cách ước lượng độ sâu từ độ trũng địa hình,
+  lượng mưa và triều cường, cùng nguồn từ 100 điểm ngập lịch sử ở Quận 7, Quận 8 và
+  Nhà Bè. Cuối khung cũng ghi rõ đây là ước lượng rủi ro từ mô hình chứ chưa phải
+  cảm biến đo trực tiếp ngoài đường, không cam kết 100% khô ráo."
+
+[0:48 – 0:70] Ngoài phạm vi / Số nhà lạ / Tuyến khô ráo (Exceptional flow)
+- Thao tác:
+  + Thử nhập địa điểm ngoài vùng như "Chợ Bến Thành, Quận 1" vào ô Điểm đến và bấm
+    Tìm đường -> chỉ thông báo ngoài phạm vi Q7/Q8/Nhà Bè.
+  + Đổi mức mưa sang "Khô ráo" -> app gộp còn 1 tuyến không cần đi vòng.
+- Lời nói:
+  "Về tình huống ngoại lệ: khi mình nhập địa điểm ngoài vùng như Quận 1, app lập tức
+  thông báo rõ hiện chỉ hỗ trợ khu vực Quận 7, Quận 8 và Nhà Bè chứ không đoán bừa
+  hay báo lỗi đỏ. Còn khi đổi sang trời khô ráo, hai tuyến trùng nhau nên hệ thống
+  cũng tự gộp gọn thành một tuyến đi thẳng."
+
+
+================================================================================
+VIDEO 3 — TAB 3 THỦY VĂN (NỬA TRÊN): MỰC NƯỚC TRIỀU & BIỂU ĐỒ LỊCH TRIỀU 72 GIỜ
+Tab: Tab 3 (Thủy văn & Địa hình - CHỈ QUAY NỬA TRÊN; nửa dưới 3D là của Lâm)
+Tiêu đề YouTube: [Group01 - Hai] Video_3_Tab3_ThuyVan_LichTrieu72h
+================================================================================
+LƯU Ý TRƯỚC KHI QUAY VIDEO 3:
+- Bảng triều trong repo chỉ có số liệu đến 20/11/2026 (trong khi hôm nay là 09/12/2026).
+- Nên khi mới mở Tab 3 ở trạng thái mặc định, app sẽ hiện thông báo thiếu số liệu cho
+  ngày hôm nay -> tận dụng ngay chi tiết này cho Exceptional flow!
+- Để hiện mực triều 1,78 m cho Happy flow -> chạy nút kịch bản "Mưa+Triều" ở Tab 1 rồi
+  quay lại Tab 3.
+
+[0:00 – 0:20] Mở Tab 3 trước khi tìm tuyến (Exceptional flow)
+- Thao tác:
+  + Vừa mở app (chưa tìm tuyến), bấm thẳng sang Tab 3 "Thủy văn & Địa hình".
+  + Chỉ thẻ "Mực triều trạm Phú An" (báo dữ liệu đến 20/11/2026) và khung biểu đồ
+    trống báo rõ chưa có lịch triều cho khoảng thời gian này.
+- Lời nói:
+  "Video thứ ba giới thiệu nửa trên của Tab Thủy văn & Địa hình, chuyên theo dõi mực
+  nước triều trạm Phú An. Ở trạng thái mới mở khi chưa tìm tuyến và bảng triều hiện
+  chỉ có số liệu đến ngày 20 tháng 11 năm 2026, ứng dụng không lấy bừa số liệu của
+  ngày khác để hiển thị sai, mà thông báo rõ ràng chưa có số liệu cho giờ hiện tại;
+  phần mặt cắt bên dưới cũng ẩn gọn chứ không hiện biểu đồ lỗi."
+
+[0:20 – 0:60] Kích hoạt kịch bản Triều cường & Xem nửa trên Tab 3 (Happy flow)
+- Thao tác:
+  + Quay về Tab 1 -> mở "Tuyến mẫu & danh bạ" -> bấm nút "🌊 Mưa+Triều".
+  + Chờ tính xong -> chuyển lại Tab 3 "Thủy văn & Địa hình".
+  + Chỉ thẻ "Mực triều trạm Phú An" (hiện 1,78 m + "Mực triều đã dùng khi tìm đường"),
+    thẻ "Mức mưa đang tính", hộp "Thang mức độ rủi ro ngập" và khung biểu đồ lịch triều
+    72 giờ (24h qua + 48h tới, 3 mốc Báo động I / II / III).
+- Lời nói:
+  "Bây giờ mình sang Tab 1 bấm chạy thử kịch bản Mưa lớn kèm Triều cường rồi quay lại
+  Tab 3. Lúc này thẻ Mực triều trạm Phú An hiển thị rõ mức triều 1,78 mét đang được
+  áp dụng cho lộ trình vừa tìm, đi kèm thẻ mức mưa và bảng chú giải ngưỡng ngập bên
+  phải để người đi xe máy dễ đối chiếu mức nước an toàn. Khi có dữ liệu trong khung
+  72 giờ, biểu đồ lịch triều 24 giờ trước và 48 giờ tới sẽ vẽ kèm 3 đường Báo động
+  I, II, III giúp người dân canh giờ triều rút. Tuy nhiên đây vẫn là số liệu ước lượng
+  thủy văn tham khảo, không phải đo từ cảm biến trực tiếp ngoài đường."
+
+
+================================================================================
+VIDEO 4 — TAB 4 THỜI TIẾT: KHU VỰC, NGUỒN/MÔ HÌNH, BIỂU ĐỒ 48H/7 NGÀY & ÁP DỤNG MƯA
+Tab: Tab 4 (Dự báo thời tiết)
+Tiêu đề YouTube: [Group01 - Hai] Video_4_Tab4_ThoiTiet_ApDungMua
+================================================================================
+
+[0:00 – 0:28] Chuyển khu vực, Nguồn/Mô hình & Làm mới (Happy flow)
+- Thao tác:
+  + Mở Tab 4 "Dự báo thời tiết" (bật sẵn Wi-Fi).
+  + Đổi khu vực qua lại giữa Quận 7, Quận 8 và Nhà Bè.
+  + Đổi nguồn giữa Open-Meteo và MET Norway; thử đổi mô hình (VD: ECMWF IFS) rồi bấm
+    nút "↻ Làm mới".
+- Lời nói:
+  "Video cuối cùng là trang Dự báo thời tiết giúp người dân Nam Sài Gòn kiểm tra mưa
+  trước khi xuất phát. Tại đây mình có thể chọn đúng phường xã thuộc Quận 7, Quận 8
+  hoặc Nhà Bè, chuyển qua lại giữa hai nguồn dữ liệu Open-Meteo và MET Norway, chọn
+  từng mô hình dự báo cụ thể rồi bấm Làm mới để lấy số liệu cập nhật nhất."
+
+[0:28 – 0:48] Xem biểu đồ 24h / 48h / 7 ngày & Áp dụng mưa sang tìm đường (Happy flow)
+- Thao tác:
+  + Cuộn nhanh xem thẻ "Bây giờ", dải 24 giờ tới, hai biểu đồ "Nhiệt độ 48 giờ" và
+    "Lượng mưa 48 giờ", bảng dự báo 7 ngày tới.
+  + Quay lên bấm nút "Tìm đường với mức ... ->" để app chuyển về Tab 1 và gán đúng
+    mức mưa đó.
+- Lời nói:
+  "Giao diện hiển thị trực quan thời tiết hiện tại, xác suất mưa 24 giờ tới, biểu đồ
+  nhiệt độ và lượng mưa 48 giờ cùng dự báo 7 ngày. Đặc biệt nếu thấy trời sắp mưa,
+  người dùng bấm nút Tìm đường với mức mưa này, ứng dụng sẽ chuyển ngay về bản đồ
+  và áp dụng đúng mức mưa vừa xem để tìm lộ trình tránh ngập."
+
+[0:48 – 0:70] Mất mạng / Nguồn thời tiết chậm (Exceptional flow)
+- Thao tác:
+  + Quay lại Tab 4, ngắt Wi-Fi trên máy -> đổi khu vực chưa có cache hoặc bấm "↻ Làm mới".
+  + Chỉ trạng thái "Chế độ ngoại tuyến" và nút "Thử lại các nguồn" / "Thử lại".
+  + (Nhớ bật lại Wi-Fi sau khi quay xong.)
+- Lời nói:
+  "Trong tình huống ngoại lệ khi mất kết nối mạng hoặc nguồn thời tiết bị chậm, trang
+  Thời tiết không bị sập hay hiện lỗi khó hiểu, mà báo rõ đang ở chế độ ngoại tuyến
+  kèm nút Thử lại các nguồn. Đồng thời app vẫn nhắc bộ tìm đường ở Tab Bản đồ chạy
+  bình thường theo mức mưa người dùng chọn, nhưng luôn lưu ý số liệu dự báo chỉ mang
+  tính ước lượng rủi ro, không cam kết 100% không ngập."
+
+
+================================================================================
+CHECKLIST NỘP BÀI SAU KHI QUAY XONG (GỬI CHO HUY - LEADER)
+================================================================================
+1. Upload cả 4 video lên YouTube ở chế độ Unlisted hoặc Public (KHÔNG để Private).
+2. Kiểm tra mở thử cả 4 link bằng tab ẩn danh trình duyệt.
+3. Xuất full Git commit log cá nhân tại thư mục gốc repo:
+     git log --author="nvhai27" --no-merges > hai_git_log.txt
+4. Chuẩn bị file AI Usage Declaration cá nhân (nêu rõ công cụ, việc đã làm, lý do).
+5. Gửi cho Huy: MSSV + Họ tên (Nguyễn Văn Hải) + Git username (nvhai27) + 4 link
+   YouTube + hai_git_log.txt + file AI Usage + tick hoàn thành trên Trello/Jira.
+================================================================================
