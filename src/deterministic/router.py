@@ -11,6 +11,7 @@ Tuyệt đối không gọi LLM tại đây (Agent.md Hard Constraint).
 """
 
 from typing import Optional, Tuple
+from src.deterministic.boundary import detect_explicit_outside_district, is_within_south_saigon
 from src.schemas.pipeline_schemas import (
     ExtractedIntent,
     FloodReport,
@@ -35,11 +36,12 @@ class DeterministicRouter:
     Phụ trách bởi: Phan Gia Huy (Team Leader & Backend)
     """
 
-    def __init__(self, bounding_box: dict = ALLOWED_BOUNDING_BOX):
-        self.bbox = bounding_box
+    def __init__(self, bounding_box: Optional[dict] = None):
+        self.bbox = bounding_box or ALLOWED_BOUNDING_BOX
+        self._use_polygon = bounding_box is None
 
     def _is_within_bounds(self, coords: Optional[Tuple[float, float]]) -> bool:
-        """Kiểm tra tọa độ (lat, lon) có nằm trong khu vực hỗ trợ không."""
+        """Kiểm tra tọa độ (lat, lon) có nằm trong bounding box cấu hình không."""
         if not coords:
             return False
         lat, lon = coords
@@ -47,6 +49,14 @@ class DeterministicRouter:
             self.bbox["min_lat"] <= lat <= self.bbox["max_lat"]
             and self.bbox["min_lon"] <= lon <= self.bbox["max_lon"]
         )
+
+    def _is_within_supported_region(self, coords: Optional[Tuple[float, float]]) -> bool:
+        """Kiểm tra tọa độ (lat, lon) có nằm trong địa giới hỗ trợ thực tế (Quận 7, Quận 8, Nhà Bè) không."""
+        if not self._is_within_bounds(coords):
+            return False
+        if self._use_polygon and coords is not None:
+            return is_within_south_saigon(coords[0], coords[1])
+        return True
 
     def route(
         self,
@@ -76,14 +86,36 @@ class DeterministicRouter:
                 refusal_reason="He thong tu choi cam ket 100% khong ngap tuyet doi. Muc do ngap con phu thuoc luong mua thuc te va he thong thoat nuoc tai thoi diem di chuyen.",
             )
 
-        if geocoded_origin and not self._is_within_bounds(geocoded_origin):
+        outside_origin = detect_explicit_outside_district(intent.origin)
+        if outside_origin:
+            return RoutingDecision(
+                branch=RouteBranch.REFUSE,
+                reason_code="ORIGIN_OUT_OF_BOUNDS",
+                refusal_reason=(
+                    f"Diem xuat phat '{intent.origin}' ({outside_origin}) nam ngoai khu vuc ho tro "
+                    "(Quan 7, Quan 8, Nha Be)."
+                ),
+            )
+
+        outside_dest = detect_explicit_outside_district(intent.destination)
+        if outside_dest:
+            return RoutingDecision(
+                branch=RouteBranch.REFUSE,
+                reason_code="DEST_OUT_OF_BOUNDS",
+                refusal_reason=(
+                    f"Diem den '{intent.destination}' ({outside_dest}) nam ngoai khu vuc ho tro "
+                    "(Quan 7, Quan 8, Nha Be)."
+                ),
+            )
+
+        if geocoded_origin and not self._is_within_supported_region(geocoded_origin):
             return RoutingDecision(
                 branch=RouteBranch.REFUSE,
                 reason_code="ORIGIN_OUT_OF_BOUNDS",
                 refusal_reason=f"Diem xuat phat '{intent.origin}' nam ngoai khu vuc ho tro (Quan 7, Quan 8, Nha Be).",
             )
 
-        if geocoded_dest and not self._is_within_bounds(geocoded_dest):
+        if geocoded_dest and not self._is_within_supported_region(geocoded_dest):
             return RoutingDecision(
                 branch=RouteBranch.REFUSE,
                 reason_code="DEST_OUT_OF_BOUNDS",
@@ -98,6 +130,15 @@ class DeterministicRouter:
         )
         if intent.is_community_report and not has_both_endpoints:
             report_loc = (intent.report_location or intent.origin or "").strip()
+            outside_rep = detect_explicit_outside_district(report_loc)
+            if outside_rep or (geocoded_origin and not self._is_within_supported_region(geocoded_origin)):
+                return RoutingDecision(
+                    branch=RouteBranch.REFUSE,
+                    reason_code="ORIGIN_OUT_OF_BOUNDS",
+                    refusal_reason=(
+                        f"Khu vuc '{report_loc}' nam ngoai pham vi ho tro (Quan 7, Quan 8, Nha Be)."
+                    ),
+                )
             if len(report_loc) < 2:
                 return RoutingDecision(
                     branch=RouteBranch.CLARIFY,

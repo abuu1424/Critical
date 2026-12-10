@@ -51,6 +51,10 @@ def suggestion_options(query: str, limit: int = MAX_SUGGESTIONS) -> List[Tuple[s
         area = _district_of(sug.secondary_label)
         label = f"{sug.category_icon} {sug.primary_label}" + (f" · {area}" if area else "")
         out.append((label, value))
+    cleaned_q = (query or "").strip()
+    if not out and len(cleaned_q) >= 2:
+        # Cho phép người dùng gửi nguyên địa chỉ tự gõ (ví dụ ngoài Q7/Q8/Nhà Bè) để hệ thống kiểm tra và từ chối rõ ràng.
+        out.append((f"🔎 Tìm theo địa chỉ đã nhập: {cleaned_q}", cleaned_q))
     return out
 
 

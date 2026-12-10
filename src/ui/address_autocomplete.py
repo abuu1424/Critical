@@ -20,6 +20,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
+from src.deterministic.boundary import is_within_south_saigon
 from src.deterministic.spatial_utils import SpatialService, strip_vietnamese_accents
 
 
@@ -176,14 +177,18 @@ Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL
 
     def _build_index(self) -> None:
         """Nạp danh mục địa danh và toàn bộ tên đường thực tế từ SQLite vào bộ nhớ."""
-        # 1. Nạp danh mục địa danh (POIs)
+        # 1. Nạp danh mục địa danh (POIs) thuộc địa giới hỗ trợ (Quận 7, Quận 8, Huyện Nhà Bè)
         for name, sub, icon, lat, lon in CURATED_LANDMARKS:
+            if not is_within_south_saigon(lat, lon):
+                continue
             norm_key = strip_vietnamese_accents(f"{name} {sub}")
             self._landmark_catalog.append((name, sub, icon, norm_key, lat, lon))
 
-        # 2. Nạp các trục đường huyết mạch ưu tiên
+        # 2. Nạp các trục đường huyết mạch ưu tiên thuộc vùng hỗ trợ
         seen_norms: Dict[str, bool] = {}
         for st_name, dist_label, lat, lon in PRIORITY_MAJOR_STREETS:
+            if not is_within_south_saigon(lat, lon):
+                continue
             clean_st = re.sub(r"^(?:Đường|Đại lộ)\s+", "", st_name, flags=re.IGNORECASE).strip()
             norm_st = strip_vietnamese_accents(clean_st)
             seen_norms[norm_st] = True
@@ -253,6 +258,8 @@ Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL
                                 f"FROM places WHERE lat IS NOT NULL AND lon IS NOT NULL{where_src} LIMIT 5000"
                             ).fetchall():
                                 p_lat_f, p_lon_f = float(p_lat), float(p_lon)
+                                if not is_within_south_saigon(p_lat_f, p_lon_f):
+                                    continue
                                 p_num_s = str(p_num).strip()
                                 p_st_s = str(p_st).strip()
                                 p_name_s = str(p_name).strip()
@@ -410,8 +417,10 @@ Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL
                 )
             )
 
- # 2. Tìm kiếm trên toàn bộ tuyến đường & hẻm thực tế (kèm ghép Số nhà & nội suy tọa độ dọc tuyến)
+        # 2. Tìm kiếm trên toàn bộ tuyến đường & hẻm thực tế (chỉ giữ đoạn nằm trong địa giới Q7/Q8/Nhà Bè)
         for road_display, dist_label, norm_road, lat, lon, is_alley in self._street_catalog:
+            if not is_within_south_saigon(lat, lon):
+                continue
             if norm_road == norm_search_core:
                 base_score = 98
             elif norm_road.startswith(norm_search_core):
@@ -512,6 +521,8 @@ Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL
                 r_lat, r_lon, r_conf = self._resolve_house_number_suggestion(
                     sug.display_text, sug.lat, sug.lon
                 )
+                if not is_within_south_saigon(r_lat, r_lon):
+                    continue
                 sug = AddressSuggestion(
                     display_text=sug.display_text,
                     primary_label=sug.primary_label,

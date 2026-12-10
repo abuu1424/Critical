@@ -24,11 +24,32 @@ _SCALE = ((10.0, "#2F7EC1", "dưới 10 cm"), (30.0, "#C9A227", "10–30 cm"),
 _STATUS_VN = {"dry": "Khô ráo", "shallow": "Ngập nhẹ", "deep": "Ngập sâu"}
 
 
-def depth_color(depth_cm: float) -> str:
+def depth_color(depth_cm: float, clearance_cm: Optional[float] = None) -> str:
+    """Trả về mã màu điểm ngập. Khi truyền clearance_cm: xanh (<1 cm), vàng (<= gầm xe), đỏ (> gầm xe)."""
+    if clearance_cm is not None:
+        if depth_cm < 1.0:
+            return "#2F7EC1"
+        if depth_cm <= clearance_cm:
+            return "#EAB308"
+        return "#C8382E"
     for limit, color, _ in _SCALE:
         if depth_cm < limit:
             return color
     return _SCALE[-1][1]
+
+
+def depth_band_label(depth_cm: float, clearance_cm: Optional[float] = None) -> str:
+    """Mô tả mức ngập tương ứng với màu điểm ngập."""
+    if clearance_cm is not None:
+        if depth_cm < 1.0:
+            return "khô ráo (0 cm)"
+        if depth_cm <= clearance_cm:
+            return f"ngập dưới gầm xe (≤ {clearance_cm:.0f} cm)"
+        return f"ngập vượt gầm xe (> {clearance_cm:.0f} cm)"
+    for limit, _, label in _SCALE:
+        if depth_cm < limit:
+            return label
+    return _SCALE[-1][2]
 
 
 @dataclass(frozen=True)
@@ -42,7 +63,10 @@ class OverviewPoint:
     lines: List[str] = field(default_factory=list)
 
 
-def history_points(records: Iterable[Any]) -> List[OverviewPoint]:
+def history_points(
+    records: Iterable[Any],
+    clearance_cm: Optional[float] = None,
+) -> List[OverviewPoint]:
     """Điểm ngập lịch sử → vòng tròn. Bỏ dòng thiếu tọa độ."""
     out: List[OverviewPoint] = []
     for r in records:
@@ -50,14 +74,15 @@ def history_points(records: Iterable[Any]) -> List[OverviewPoint]:
             continue
         typical = float(getattr(r, "typical_depth_cm", 0) or 0)
         peak = float(getattr(r, "max_depth_cm", 0) or 0)
-        lines = [f"Thường ngập khoảng {typical:.0f} cm, sâu nhất {peak:.0f} cm"]
+        band_note = f" ({depth_band_label(typical, clearance_cm)})" if clearance_cm is not None else ""
+        lines = [f"Thường ngập khoảng {typical:.0f} cm{band_note}, sâu nhất {peak:.0f} cm"]
         if getattr(r, "active_time_window", ""):
             lines.append(f"Hay ngập khi: {r.active_time_window}")
         if getattr(r, "source_name", ""):
             lines.append(f"Nguồn: {r.source_name} ({getattr(r, 'recorded_period', '')})".replace(" ()", ""))
         title = r.road_name if not getattr(r, "segment_desc", "") else r.segment_desc
         out.append(OverviewPoint("history", float(r.lat), float(r.lon), max(40.0, float(r.impact_radius_m or 150)),
-                                 depth_color(typical), title, lines))
+                                 depth_color(typical, clearance_cm=clearance_cm), title, lines))
     return out
 
 
@@ -78,7 +103,11 @@ def _age_text(age: timedelta) -> str:
     return f"{minutes // 60} giờ trước"
 
 
-def report_points(rows: Iterable[dict], now: Optional[datetime] = None) -> List[OverviewPoint]:
+def report_points(
+    rows: Iterable[dict],
+    now: Optional[datetime] = None,
+    clearance_cm: Optional[float] = None,
+) -> List[OverviewPoint]:
     """Báo cáo trong 24 giờ qua, đã gắn đúng đoạn (có tọa độ) → chấm tròn; mới nhất vẽ sau cùng (nằm trên)."""
     now = now or datetime.now(timezone.utc)
     out: List[OverviewPoint] = []
@@ -92,8 +121,10 @@ def report_points(rows: Iterable[dict], now: Optional[datetime] = None) -> List[
         depth = float(row.get("water_depth_cm") or 0.0)
         status = _STATUS_VN.get(str(row.get("reported_status") or "").lower(), "Báo ngập")
         title = str(row.get("location_name") or "Báo cáo của người dùng")
-        lines = [f"{status} · {depth:.0f} cm", f"Người dùng báo {_age_text(max(timedelta(0), now - when))}"]
-        out.append(OverviewPoint("report", float(lat), float(lon), 0.0, depth_color(depth), title, lines))
+        band_note = f" · {depth_band_label(depth, clearance_cm)}" if clearance_cm is not None else ""
+        lines = [f"{status} · {depth:.0f} cm{band_note}", f"Người dùng báo {_age_text(max(timedelta(0), now - when))}"]
+        out.append(OverviewPoint("report", float(lat), float(lon), 0.0,
+                                 depth_color(depth, clearance_cm=clearance_cm), title, lines))
     out.reverse()  # truy vấn trả mới nhất trước; vẽ cũ trước để chấm mới nằm trên
     return out
 
@@ -112,17 +143,21 @@ class FloodOverview:
         return "Bản đồ đang hiện " + "; ".join(parts) + ". Bấm vào từng điểm để xem chi tiết."
 
 
-def load_flood_overview(orchestrator: Any, now: Optional[datetime] = None) -> FloodOverview:
+def load_flood_overview(
+    orchestrator: Any,
+    now: Optional[datetime] = None,
+    clearance_cm: Optional[float] = None,
+) -> FloodOverview:
     """Đọc dữ liệu cho hai lớp; lỗi đọc nguồn nào thì lớp đó rỗng, bản đồ vẫn hiện."""
     try:
         from src.ai.flood_history_service import FloodHistoryService
 
-        history = history_points(FloodHistoryService().all_records())
+        history = history_points(FloodHistoryService().all_records(), clearance_cm=clearance_cm)
     except Exception:
         history = []
     try:
         rows = orchestrator.db_manager.get_recent_user_feedback(limit=200)
-        reports = report_points(rows, now=now)
+        reports = report_points(rows, now=now, clearance_cm=clearance_cm)
     except Exception:
         reports = []
     return FloodOverview(history, reports)

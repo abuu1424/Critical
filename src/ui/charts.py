@@ -355,14 +355,23 @@ def build_ors_elevation_chart(
             )
         )
 
-    # 4. Dải màu rủi ro dưới đáy biểu đồ
+    # 4. Dải màu rủi ro dưới đáy biểu đồ (đồng bộ Vàng <= gầm xe, Đỏ > gầm xe)
     if short_pts:
         band_top = round(y_min + 0.08, 2)
         for i in range(len(short_pts) - 1):
             p_curr = short_pts[i]
             p_next = short_pts[i + 1]
-            is_wet_seg = eff_water_m is not None and p_curr.elevation_m < eff_water_m
-            seg_color = "#C8382E" if is_wet_seg else "#2F7EC1"
+            seg_depth_cm = (
+                max(0.0, (eff_water_m - p_curr.elevation_m) * 100.0)
+                if eff_water_m is not None
+                else 0.0
+            )
+            if seg_depth_cm > clearance_cm:
+                seg_color = "#C8382E"
+            elif seg_depth_cm >= 1.0:
+                seg_color = "#EAB308"
+            else:
+                seg_color = "#2F7EC1"
             fig.add_shape(
                 type="rect",
                 x0=p_curr.cumulative_distance_m,

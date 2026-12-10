@@ -28,6 +28,7 @@ import streamlit as st
 from src.ai.conversation_context import understand_chat_turn
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.schemas.pipeline_schemas import RainLevel, VehicleType
+from src.ui.auth_panel import render_top_auth_control
 from src.ui.ai_report_page import (
     format_relative_time_vn,
     render_page_ai_and_crowdsourcing,
@@ -193,8 +194,8 @@ def main() -> None:
 
     render_hero_header(active_rain=current_rain_enum, active_page=st.session_state.get("active_page", "PAGE_MAP"))
 
-    # Thanh điều hướng 4 trang (radio được CSS vẽ thành thanh tab; giữ st.radio vì test của nhóm khóa CSS này)
-    nav_col, lang_col, theme_col = st.columns([4.6, 1.15, 0.95], vertical_alignment="center")
+    # Thanh điều hướng 4 trang + ngôn ngữ + giao diện + nút tài khoản Sign in | Log in ở góc trên phải
+    nav_col, lang_col, theme_col, auth_col = st.columns([4.05, 1.00, 0.80, 1.45], vertical_alignment="center")
     with nav_col:
         selected_page = st.radio(
             "Điều hướng trang chức năng:",
@@ -222,6 +223,8 @@ def main() -> None:
         )
     with theme_col:
         render_theme_toggle()
+    with auth_col:
+        render_safely("Tài khoản", render_top_auth_control)
     st.session_state["active_page"] = selected_page
 
     st.markdown('<div class="tab-view-enter">', unsafe_allow_html=True)

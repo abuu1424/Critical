@@ -22,6 +22,7 @@ from shapely import wkt
 from shapely.geometry import LineString, MultiLineString, Point
 from shapely.ops import nearest_points
 
+from src.deterministic.boundary import detect_explicit_outside_district, is_within_south_saigon
 from src.deterministic.coordinate_input import parse_coordinates
 
 
@@ -527,7 +528,33 @@ POI_COORDINATES: Dict[str, Tuple[float, float]] = {
     "cho ben thanh": (10.772500, 106.698000),
     "ben thanh": (10.772500, 106.698000),
     "quan 1": (10.775600, 106.701900),
+    "quan 3": (10.784400, 106.684400),
+    "quan 4": (10.757800, 106.701300),
+    "quan 5": (10.754000, 106.663400),
+    "quan 6": (10.748100, 106.635200),
+    "quan 10": (10.774500, 106.667900),
+    "quan 11": (10.762900, 106.650100),
+    "binh thanh": (10.810600, 106.709100),
+    "tan binh": (10.801500, 106.652600),
+    "go vap": (10.838700, 106.665300),
+    "phu nhuan": (10.799200, 106.680300),
+    "binh tan": (10.765200, 106.603800),
+    "binh chanh": (10.687400, 106.593600),
+    "hoc mon": (10.884200, 106.592500),
+    "cu chi": (10.973300, 106.493200),
+    "can gio": (10.411400, 106.954700),
     "pho di bo nguyen hue": (10.774400, 106.703500),
+    "dinh doc lap": (10.776900, 106.695300),
+    "landmark 81": (10.795000, 106.721800),
+    "nga tu hang xanh": (10.801200, 106.711400),
+    "hang xanh": (10.801200, 106.711400),
+    "cong vien dam sen": (10.765900, 106.636300),
+    "dam sen": (10.765900, 106.636300),
+    "benh vien cho ray": (10.757900, 106.659600),
+    "cho ray": (10.757900, 106.659600),
+    "cho lon": (10.751000, 106.650500),
+    "dh bach khoa": (10.772600, 106.657900),
+    "dai hoc bach khoa": (10.772600, 106.657900),
     "san bay tan son nhat": (10.818500, 106.658800),
     "tan son nhat": (10.818500, 106.658800),
     "thu duc": (10.849400, 106.753700),
@@ -1383,6 +1410,24 @@ class SpatialService:
         except Exception:
             pass
 
+        # Fallback toàn TP.HCM (không khóa bbox) để địa chỉ thực nằm ngoài Q7/Q8/Nhà Bè
+        # trả về đúng tọa độ ngoài vùng → router kích hoạt REFUSE thay vì CLARIFY.
+        if cls._NOMINATIM_CACHE.get(norm_key) is None:
+            try:
+                fb_params = urllib.parse.urlencode({"q": query_str, "format": "json", "limit": 1})
+                fb_req = urllib.request.Request(
+                    f"https://nominatim.openstreetmap.org/search?{fb_params}",
+                    headers={"User-Agent": "FloodAwareRouteAssistant/1.0 (HCMUS-CSC10014)"},
+                )
+                with urllib.request.urlopen(fb_req, timeout=2.5) as resp:
+                    fb_data = json.loads(resp.read().decode("utf-8"))
+                    if isinstance(fb_data, list) and fb_data:
+                        coords = (float(fb_data[0]["lat"]), float(fb_data[0]["lon"]))
+                        cls._NOMINATIM_CACHE[norm_key] = coords
+                        return coords
+            except Exception:
+                pass
+
         cls._NOMINATIM_CACHE[norm_key] = None
         return None
 
@@ -1408,6 +1453,7 @@ class SpatialService:
             return None
 
         target_db = db_path or cls.DEFAULT_SQLITE_PATH
+        explicit_outside = detect_explicit_outside_district(location_name)
 
         # Bước 1a (Fast Exact POI Match trên raw_norm): O(1)
         if raw_norm in POI_COORDINATES:
@@ -1417,21 +1463,35 @@ class SpatialService:
                 matched_name=raw_norm,
             )
 
+        _, exact_road_map = cls._get_sqlite_cache(target_db)
+
+        # Bước 2a (Exact SQLite Road/Alley Match khi đoạn đường thực sự nằm trong địa giới hỗ trợ,
+        # VD nút giao nhánh 'Đi Long Thành/Vũng Tàu' trong Huyện Nhà Bè).
+        if raw_norm in exact_road_map:
+            road_c = exact_road_map[raw_norm]
+            if explicit_outside is None or is_within_south_saigon(road_c[0], road_c[1]):
+                is_alley = raw_norm.startswith(("hem ", "ngo "))
+                return GeocodeResult(
+                    coords=road_c,
+                    confidence="exact_housenumber" if is_alley else "street_centroid",
+                    matched_name=raw_norm,
+                )
+
+        if explicit_outside is not None:
+            # Khi người dùng ghi rõ quận/huyện ngoài vùng hỗ trợ, không khớp nhầm vào đường Q7/Q8/Nhà Bè.
+            for poi_key, poi_pat, coords in _SORTED_POI_BOUNDARIES:
+                if not is_within_south_saigon(coords[0], coords[1]) and poi_pat.search(raw_norm):
+                    return GeocodeResult(
+                        coords=coords,
+                        confidence=cls._poi_confidence(poi_key),
+                        matched_name=poi_key,
+                    )
+            return None
+
         places_poi, places_hn = cls._get_sqlite_places_cache(target_db)
         if raw_norm in places_poi:
             p_coords, p_label = places_poi[raw_norm]
             return GeocodeResult(coords=p_coords, confidence="exact_poi", matched_name=p_label, source="sqlite_places")
-
-        _, exact_road_map = cls._get_sqlite_cache(target_db)
-
-        # Bước 2a (Fast Exact SQLite Road/Alley Match trên raw_norm): O(1)
-        if raw_norm in exact_road_map:
-            is_alley = raw_norm.startswith(("hem ", "ngo "))
-            return GeocodeResult(
-                coords=exact_road_map[raw_norm],
-                confidence="exact_housenumber" if is_alley else "street_centroid",
-                matched_name=raw_norm,
-            )
 
         admin_norm = _DASH_RE.sub(", ", raw_norm)
         admin_stripped = _ADMIN_SUFFIX_RE.sub("", admin_norm).strip(" ,")
@@ -1521,7 +1581,11 @@ class SpatialService:
             )
 
         # Bước 3 (Word-Boundary POI Match)
-        _district_only_keys = {"quan 7", "quan 8", "nha be", "quan 4", "quan 1", "thu duc"}
+        _district_only_keys = {
+            "quan 7", "quan 8", "nha be", "quan 4", "quan 1", "quan 3", "quan 5",
+            "quan 6", "quan 10", "quan 11", "binh thanh", "tan binh", "go vap",
+            "phu nhuan", "binh tan", "binh chanh", "hoc mon", "cu chi", "can gio", "thu duc",
+        }
         _has_non_district_words = bool(
             cleaned_norm and cleaned_norm not in _district_only_keys and len(cleaned_norm) >= 4
         )

@@ -850,3 +850,177 @@ div[data-baseweb="tooltip"] > div {
 
 /* Bảng dữ liệu (st.dataframe) vẽ bằng canvas nên không đọc được biến CSS: đảo sáng/tối nhưng giữ nguyên tông màu. */
 .stApp [data-testid="stDataFrame"] { filter: invert(0.9) hue-rotate(180deg); }
+
+/* ---------- Auth Trigger Pill & Account Modal (Dark Mode) ---------- */
+.stApp .st-key-ui_top_auth_guest button,
+.stApp .st-key-ui_top_auth_guest button[data-testid="stBaseButton-secondary"] {
+    background: linear-gradient(135deg, #1F5F99 0%, #0EA5E9 52%, #10B981 100%) !important;
+    border: 1px solid rgba(125, 211, 252, 0.42) !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 4px 18px rgba(14, 165, 233, 0.36) !important;
+}
+
+.stApp .st-key-ui_top_auth_guest button:hover,
+.stApp .st-key-ui_top_auth_guest button[data-testid="stBaseButton-secondary"]:hover {
+    background: linear-gradient(135deg, #246DB0 0%, #22B3F2 52%, #16C78D 100%) !important;
+    border-color: rgba(186, 230, 253, 0.65) !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 8px 24px rgba(14, 165, 233, 0.45), 0 0 0 3px rgba(56, 189, 248, 0.2) !important;
+}
+
+.stApp .st-key-ui_top_auth_guest button p,
+.stApp .st-key-ui_top_auth_guest button span,
+.stApp .st-key-ui_top_auth_guest button div {
+    color: #FFFFFF !important;
+}
+
+.stApp .st-key-ui_top_auth_verified button,
+.stApp .st-key-ui_top_auth_unverified button,
+.stApp .st-key-ui_top_auth_anon button {
+    background: #1D2329 !important;
+    color: #E8ECEF !important;
+}
+
+.stApp .st-key-ui_top_auth_verified button p,
+.stApp .st-key-ui_top_auth_unverified button p,
+.stApp .st-key-ui_top_auth_anon button p,
+.stApp .st-key-ui_top_auth_verified button span,
+.stApp .st-key-ui_top_auth_unverified button span,
+.stApp .st-key-ui_top_auth_anon button span {
+    color: #E8ECEF !important;
+}
+
+.stApp .st-key-ui_top_auth_verified button {
+    border: 1.5px solid #34D399 !important;
+    box-shadow: 0 3px 14px rgba(52, 211, 153, 0.22) !important;
+}
+
+.stApp .st-key-ui_top_auth_unverified button {
+    border: 1.5px solid #FBBF24 !important;
+    box-shadow: 0 3px 14px rgba(251, 191, 36, 0.22) !important;
+}
+
+.stApp .st-key-ui_top_auth_anon button {
+    border: 1.5px solid #60A5FA !important;
+    box-shadow: 0 3px 14px rgba(96, 165, 250, 0.22) !important;
+}
+
+/* Modal dialog portal (nằm ngoài .stApp) */
+div[data-testid="stDialog"] div[role="dialog"] {
+    background: #15191E !important;
+    border: 1px solid #313A43 !important;
+    color: #E8ECEF !important;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58) !important;
+}
+
+div[data-testid="stDialog"] div[role="dialog"] h1,
+div[data-testid="stDialog"] div[role="dialog"] h2,
+div[data-testid="stDialog"] div[role="dialog"] h3,
+div[data-testid="stDialog"] div[role="dialog"] label,
+div[data-testid="stDialog"] div[role="dialog"] p,
+div[data-testid="stDialog"] div[role="dialog"] span {
+    color: #E8ECEF !important;
+}
+
+div[data-testid="stDialog"] [data-testid="stCaptionContainer"] p {
+    color: #929CA6 !important;
+}
+
+div[data-testid="stDialog"] button[data-baseweb="tab"] {
+    color: #929CA6 !important;
+}
+
+div[data-testid="stDialog"] button[data-baseweb="tab"][aria-selected="true"] {
+    color: #7CC0F5 !important;
+}
+
+div[data-testid="stDialog"] div[data-baseweb="base-input"],
+div[data-testid="stDialog"] input {
+    background-color: #1D2329 !important;
+    border-color: #313A43 !important;
+    color: #E8ECEF !important;
+}
+
+div[data-testid="stDialog"] div[data-testid="stExpander"],
+div[data-testid="stDialog"] div[data-testid="stCheckbox"] {
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
+}
+
+div[data-testid="stDialog"] button[data-testid="stBaseButton-secondary"] {
+    background: #262D35 !important;
+    border-color: #313A43 !important;
+    color: #E8ECEF !important;
+}
+
+div[data-testid="stDialog"] button[data-testid="stBaseButton-secondary"]:hover {
+    background: #313A43 !important;
+    border-color: #6CA6DB !important;
+}
+
+div[data-testid="stDialog"] .fa-auth-profile {
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
+}
+
+div[data-testid="stDialog"] .fa-auth-profile-name {
+    color: #E8ECEF !important;
+}
+
+div[data-testid="stDialog"] .fa-auth-profile-email {
+    color: #929CA6 !important;
+}
+
+div[data-testid="stDialog"] .fa-auth-chip {
+    background: #262D35 !important;
+    border-color: #3A4550 !important;
+    color: #C5CCD3 !important;
+}
+
+div[data-testid="stDialog"] .fa-auth-status-dot {
+    border-color: #1D2329 !important;
+}
+
+div[data-testid="stDialog"] .fa-auth-foot-note {
+    border-top-color: #313A43 !important;
+    color: #929CA6 !important;
+}
+
+div[data-testid="stDialog"] .fa-auth-danger-note {
+    background: rgba(220, 38, 38, 0.14) !important;
+    border-color: rgba(248, 113, 113, 0.45) !important;
+    color: #FCA5A5 !important;
+}
+
+div[data-testid="stDialog"] .st-key-fa_auth_logout_btn button:hover {
+    background: rgba(220, 38, 38, 0.18) !important;
+    border-color: #F87171 !important;
+    color: #FCA5A5 !important;
+}
+
+.stApp .fa-auth-tab2-banner {
+    background: #1D2329 !important;
+    border-color: #313A43 !important;
+    color: #C5CCD3 !important;
+}
+
+.stApp .fa-auth-report-gate {
+    background: #1D2329 !important;
+    border-color: rgba(108, 166, 219, 0.35) !important;
+}
+
+.stApp .fa-auth-report-gate-title {
+    color: #E8ECEF !important;
+}
+
+.stApp .fa-auth-report-gate-desc {
+    color: #C5CCD3 !important;
+}
+
+.stApp .fa-auth-report-gate-note {
+    background: rgba(251, 191, 36, 0.14) !important;
+    border-color: rgba(251, 191, 36, 0.4) !important;
+    color: #FCD34D !important;
+}
+
+

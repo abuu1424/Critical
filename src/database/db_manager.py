@@ -231,6 +231,7 @@ class DatabaseManager:
                     longitude REAL,
                     location_source TEXT,
                     routing_eligible INTEGER NOT NULL DEFAULT 0,
+                    reporter_id TEXT,
                     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
                 """)
@@ -819,6 +820,7 @@ class DatabaseManager:
             "longitude": "REAL",
             "location_source": "TEXT",
             "routing_eligible": "INTEGER NOT NULL DEFAULT 0",
+            "reporter_id": "TEXT",
         }
         for name, definition in columns.items():
             if name not in existing:
@@ -1076,18 +1078,20 @@ class DatabaseManager:
         latitude: Optional[float] = None,
         longitude: Optional[float] = None,
         location_source: Optional[str] = None,
+        reporter_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         [Nhiệm vụ Thứ Tư - Tuần 2 & Tuần 3 - Văn Hải]:
         Ghi nhận phản hồi cộng đồng (Crowdsourcing) trực tiếp vào bảng user_feedback trong SQLite.
         Kết hợp logic gộp phản hồi cộng đồng (Consensus Aggregation):
         - Chỉ cập nhật điểm ngập lịch sử H_e (historical_flood_score & risk_score) trong bảng routing_edges
-          khi có từ `consensus_threshold` (mặc định >= 3) phản hồi trùng khớp trạng thái trở lên
+          khi có từ `consensus_threshold` (mặc định >= 3) người gửi khác nhau trùng khớp trạng thái
           trong cùng khung giờ (`time_window_minutes`, mặc định 60 phút / cùng khung giờ).
-        - Nếu dưới 3 phản hồi hoặc các phản hồi nằm rải rác ở các khung giờ khác nhau, giữ nguyên H_e.
+        - Nếu dưới 3 người gửi khác nhau, cùng 1 người spam nhiều lần, hoặc rải rác khác khung giờ, giữ nguyên H_e.
         """
         clean_target = (edge_sub_id or "UNKNOWN_ROAD").strip()
         clean_status, eff_depth_cm = self._normalize_feedback_status(reported_status, water_depth_cm)
+        clean_reporter = (reporter_id or "").strip() or None
 
         conn = self.get_connection(use_row_factory=False)
         try:
@@ -1104,6 +1108,7 @@ class DatabaseManager:
                     longitude REAL,
                     location_source TEXT,
                     routing_eligible INTEGER NOT NULL DEFAULT 0,
+                    reporter_id TEXT,
                     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
                 """)
@@ -1128,22 +1133,61 @@ class DatabaseManager:
                 ).fetchone())
                 effective_eligible = bool(routing_eligible and is_edge)
 
+                win_mins = max(1, int(time_window_minutes))
+                window_params = (
+                    hour_bucket,
+                    ref_ts,
+                    f"-{win_mins} minutes",
+                    ref_ts,
+                    f"+{win_mins} minutes",
+                    ref_ts,
+                    win_mins * 60,
+                )
+
+                duplicate_reporter = False
+                if clean_reporter:
+                    cursor.execute(
+                        """
+                        SELECT 1
+                        FROM user_feedback
+                        WHERE edge_sub_id = ?
+                          AND reported_status = ?
+                          AND routing_eligible = ?
+                          AND TRIM(COALESCE(reporter_id, '')) = ?
+                          AND (
+                              strftime('%Y-%m-%d %H:00:00', timestamp) = ?
+                              OR (
+                                  timestamp >= datetime(?, ?)
+                                  AND timestamp <= datetime(?, ?)
+                                  AND ABS(strftime('%s', timestamp) - strftime('%s', ?)) <= ?
+                              )
+                          )
+                        LIMIT 1
+                        """,
+                        (clean_target, clean_status, int(effective_eligible), clean_reporter, *window_params),
+                    )
+                    duplicate_reporter = cursor.fetchone() is not None
+
                 cursor.execute(
                     """
                     INSERT INTO user_feedback (edge_sub_id, reported_status, water_depth_cm, timestamp,
-                                               location_name, latitude, longitude, location_source, routing_eligible)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                               location_name, latitude, longitude, location_source,
+                                               routing_eligible, reporter_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (clean_target, clean_status, eff_depth_cm, ref_ts,
-                     location_name, latitude, longitude, location_source, int(effective_eligible)),
+                     location_name, latitude, longitude, location_source,
+                     int(effective_eligible), clean_reporter),
                 )
                 feedback_id = cursor.lastrowid
 
-                win_mins = max(1, int(time_window_minutes))
-                # Đếm số phản hồi cùng edge_sub_id & reported_status trong cùng khung giờ (cùng hour_bucket hoặc trong cửa sổ +-win_mins phút)
+                # Đếm số người gửi phân biệt cùng edge_sub_id & reported_status trong cùng khung giờ / cửa sổ 60 phút.
+                # Nếu caller cũ chưa truyền reporter_id, fallback theo 'anon:' || feedback_id để giữ tương thích ngược.
                 cursor.execute(
                     """
-                    SELECT COUNT(*), COALESCE(AVG(water_depth_cm), 0.0)
+                    SELECT
+                        COUNT(DISTINCT COALESCE(NULLIF(TRIM(reporter_id), ''), 'anon:' || feedback_id)),
+                        COALESCE(AVG(water_depth_cm), 0.0)
                     FROM user_feedback
                     WHERE edge_sub_id = ?
                       AND reported_status = ?
@@ -1161,13 +1205,7 @@ class DatabaseManager:
                         clean_target,
                         clean_status,
                         int(effective_eligible),
-                        hour_bucket,
-                        ref_ts,
-                        f"-{win_mins} minutes",
-                        ref_ts,
-                        f"+{win_mins} minutes",
-                        ref_ts,
-                        win_mins * 60,
+                        *window_params,
                     ),
                 )
                 agg_row = cursor.fetchone()
@@ -1179,7 +1217,7 @@ class DatabaseManager:
                 updated_h_e = prev_h_e
                 updated_edges = 0
 
-                if consensus_reached:
+                if consensus_reached and not duplicate_reporter:
                     updated_edges, prev_h_e, updated_h_e = self._apply_h_e_update_on_cursor(
                         cursor=cursor,
                         clean_target=clean_target,
@@ -1194,9 +1232,12 @@ class DatabaseManager:
                     "edge_sub_id": clean_target,
                     "reported_status": clean_status,
                     "water_depth_cm": eff_depth_cm,
+                    "reporter_id": clean_reporter,
+                    "duplicate_reporter": duplicate_reporter,
                     "timestamp": ref_ts,
                     "hour_bucket": hour_bucket,
                     "recent_matching_reports": recent_count,
+                    "unique_matching_reporters": recent_count,
                     "aggregated_water_depth_cm": avg_depth_cm,
                     "consensus_reached": consensus_reached,
                     "updated_routing_edges": updated_edges,
@@ -1244,7 +1285,7 @@ class DatabaseManager:
                         edge_sub_id,
                         reported_status,
                         strftime('%Y-%m-%d %H:00:00', timestamp) AS hour_bucket,
-                        COUNT(*) AS report_count,
+                        COUNT(DISTINCT COALESCE(NULLIF(TRIM(reporter_id), ''), 'anon:' || feedback_id)) AS report_count,
                         ROUND(AVG(water_depth_cm), 1) AS avg_depth_cm,
                         MAX(water_depth_cm) AS max_depth_cm
                     FROM user_feedback
@@ -1339,6 +1380,7 @@ class DatabaseManager:
                 water_depth_cm=float(depth) if depth is not None else None,
                 consensus_threshold=consensus_threshold,
                 timestamp=str(ts) if ts is not None else None,
+                reporter_id=str(item.get("reporter_id")) if item.get("reporter_id") is not None else None,
             )
             inserted += 1
         return inserted

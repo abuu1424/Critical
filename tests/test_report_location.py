@@ -172,3 +172,145 @@ def test_address_suggestion_click_also_fills_report_field():
     apply_report_field_sync(state)
     assert state[REPORT_FIELD] == "15 Đường Trần Xuân Soạn, Quận 7"
     assert state["_route_field_sync"] == ["ui_dest_field"]  # hẹn của tab Bản đồ giữ nguyên
+
+
+# ---- chống spam: 1 người gửi 3 lần vẫn chỉ tính 1/3; cần 3 người khác nhau trong 60 phút
+
+
+def test_same_reporter_spam_three_times_never_reaches_consensus(db_path):
+    dm = DatabaseManager(db_path=db_path)
+    lat, lon = 10.7400, 106.7005
+    road = nearest_road(lat, lon, db_path=db_path)
+    seg = dm.find_nearest_report_segment(lat, lon, road.road_name)
+    results = [
+        dm.insert_user_feedback(
+            edge_sub_id=seg,
+            reported_status="deep",
+            water_depth_cm=55.0,
+            alpha_ewma=0.35,
+            routing_eligible=True,
+            location_name=road.road_name,
+            latitude=lat,
+            longitude=lon,
+            timestamp="2026-12-09 11:10:00",
+            reporter_id="browser:spammer01",
+        )
+        for _ in range(3)
+    ]
+    assert [r.get("recent_matching_reports") for r in results] == [1, 1, 1]
+    assert [r.get("consensus_reached") for r in results] == [False, False, False]
+    assert [r.get("duplicate_reporter") for r in results] == [False, True, True]
+    assert [r.get("updated_routing_edges") for r in results] == [0, 0, 0]
+    assert dm.get_historical_flood_score(seg) == 0.0
+
+
+def test_three_distinct_reporters_reach_consensus_and_fourth_duplicate_does_not_reapply(db_path):
+    dm = DatabaseManager(db_path=db_path)
+    lat, lon = 10.7400, 106.7005
+    road = nearest_road(lat, lon, db_path=db_path)
+    seg = dm.find_nearest_report_segment(lat, lon, road.road_name)
+
+    results = []
+    for rep_id in ("browser:user0001", "browser:user0002", "browser:user0003"):
+        results.append(
+            dm.insert_user_feedback(
+                edge_sub_id=seg,
+                reported_status="deep",
+                water_depth_cm=55.0,
+                alpha_ewma=0.35,
+                routing_eligible=True,
+                location_name=road.road_name,
+                latitude=lat,
+                longitude=lon,
+                timestamp="2026-12-09 11:15:00",
+                reporter_id=rep_id,
+            )
+        )
+    assert [r.get("recent_matching_reports") for r in results] == [1, 2, 3]
+    assert [r.get("consensus_reached") for r in results] == [False, False, True]
+    assert results[-1].get("updated_routing_edges", 0) >= 1
+    score_after_three = dm.get_historical_flood_score(seg)
+
+    dup = dm.insert_user_feedback(
+        edge_sub_id=seg,
+        reported_status="deep",
+        water_depth_cm=55.0,
+        alpha_ewma=0.35,
+        routing_eligible=True,
+        location_name=road.road_name,
+        latitude=lat,
+        longitude=lon,
+        timestamp="2026-12-09 11:20:00",
+        reporter_id="browser:user0001",
+    )
+    assert dup.get("duplicate_reporter") is True
+    assert dup.get("recent_matching_reports") == 3
+    assert dup.get("updated_routing_edges") == 0
+    assert dm.get_historical_flood_score(seg) == score_after_three
+
+
+def test_aggregate_community_feedback_consensus_counts_unique_reporters(db_path):
+    dm = DatabaseManager(db_path=db_path)
+    for _ in range(3):
+        dm.insert_user_feedback(
+            edge_sub_id="nht_seg0",
+            reported_status="shallow",
+            water_depth_cm=20.0,
+            routing_eligible=True,
+            timestamp="2026-12-09 10:05:00",
+            reporter_id="browser:single001",
+        )
+    for idx in range(3):
+        dm.insert_user_feedback(
+            edge_sub_id="lvl_seg0",
+            reported_status="deep",
+            water_depth_cm=55.0,
+            routing_eligible=True,
+            timestamp="2026-12-09 10:10:00",
+            reporter_id=f"browser:unique00{idx}",
+        )
+    summary = dm.aggregate_community_feedback_consensus(consensus_threshold=3, alpha_ewma=0.35)
+    assert summary["qualified_consensus_groups"] == 1
+    assert summary["skipped_below_threshold_groups"] == 1
+    assert summary["updated_groups"][0]["edge_sub_id"] == "lvl_seg0"
+
+
+def test_resolve_reporter_id_priority_localstorage_firebase_and_validation():
+    from src.ui.browser_reporter_id import parse_reporter_id, resolve_reporter_id
+
+    assert parse_reporter_id("<script>alert(1)</script>") is None
+    assert parse_reporter_id("short") is None
+    assert parse_reporter_id("abcd1234efgh") == "abcd1234efgh"
+
+    state: dict = {}
+    assert resolve_reporter_id(state, {"reporter_id": "invalid!"}) == f"session:{state['reporter_session_id']}"
+
+    assert resolve_reporter_id(state, {"reporter_id": "browser_abc12345"}) == "browser:browser_abc12345"
+    assert state["browser_reporter_id"] == "browser_abc12345"
+    assert resolve_reporter_id(state, None) == "browser:browser_abc12345"
+
+    state["firebase_user"] = {"localId": "uid_hai_999"}
+    assert resolve_reporter_id(state, {"reporter_id": "browser_abc12345"}) == "fb:uid_hai_999"
+
+
+def test_orchestrator_record_community_feedback_forwards_reporter_id(db_path):
+    from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
+
+    dm = DatabaseManager(db_path=db_path)
+    fake_pf = SimpleNamespace(apply_community_feedback_at_point=lambda **_kw: 1)
+    orch = SimpleNamespace(db_manager=dm, pathfinder=fake_pf)
+    lat, lon = 10.7400, 106.7005
+    road = nearest_road(lat, lon, db_path=db_path)
+
+    r1 = FloodPipelineOrchestrator.record_community_feedback(
+        orch, edge_or_road_name=road.road_name, reported_status="deep", water_depth_cm=55.0,
+        latitude=lat, longitude=lon, location_source="gps", reporter_id="browser:same1234",
+    )
+    r2 = FloodPipelineOrchestrator.record_community_feedback(
+        orch, edge_or_road_name=road.road_name, reported_status="deep", water_depth_cm=55.0,
+        latitude=lat, longitude=lon, location_source="gps", reporter_id="browser:same1234",
+    )
+    assert r1["recent_matching_reports"] == 1
+    assert r2["recent_matching_reports"] == 1
+    assert r2["duplicate_reporter"] is True
+    assert r2["in_memory_edges_updated"] == 0

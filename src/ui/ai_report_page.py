@@ -22,6 +22,8 @@ from src.database.report_locator import nearest_road
 from src.deterministic.coordinate_input import parse_coordinates
 from src.deterministic.spatial_utils import SpatialService
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
+from src.ui.auth_panel import is_authenticated_reporter
+from src.ui.browser_reporter_id import browser_reporter_id, resolve_reporter_id
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
 from src.ui.hf_chat_panel import render_hf_chat_copilot_panel
 from src.ui.liquid_glass_theme import render_chat_history
@@ -214,139 +216,49 @@ def _render_quick_topics_and_qbank() -> tuple:
 
 
 def _render_firebase_auth_and_sync_panel() -> FirebaseCommunityService:
-    """Khung dang nhap Firebase (Email/Pass, Xac minh Email, Google OAuth2, An danh) & dong bo Cloud."""
+    """Dải trạng thái đồng bộ Cloud gọn trong Tab 2 (nút đăng nhập nằm ở góc trên phải app)."""
     fb_svc = FirebaseCommunityService()
     fb_user = st.session_state.get("firebase_user")
 
     if not fb_svc.is_configured():
         # Chưa cấu hình Firebase (.env thiếu FIREBASE_*): người dùng không làm được gì ở khối này nên không hiện.
         return fb_svc
-    with st.expander(tr("Đăng nhập để đồng bộ báo cáo (tùy chọn)"), icon=":material/cloud_sync:", expanded=bool(fb_user)):
+    if not fb_user:
+        st.markdown(
+            '<div class="fa-auth-tab2-banner">☁️ Bấm nút <strong>Sign in | Log in</strong> ở góc phải phía trên để đăng nhập và đồng bộ báo cáo lên Cloud.</div>',
+            unsafe_allow_html=True,
+        )
+        return fb_svc
 
-        if not fb_user:
-            tab_in, tab_up, tab_adv = st.tabs(["Đăng nhập", "Đăng ký", "Google / Ẩn danh"])
-            with tab_in:
-                in_email = st.text_input("Email", key="fb_login_email", placeholder="name@example.com")
-                in_pass = st.text_input("Mật khẩu", type="password", key="fb_login_pass")
-                if st.button("🔓 Đăng nhập Email", key="btn_fb_signin", width="stretch"):
-                    res = fb_svc.sign_in(in_email, in_pass)
-                    if res.get("ok"):
-                        st.session_state["firebase_user"] = res["user"]
-                        st.toast("Đăng nhập Firebase thành công!", icon="✅")
-                        st.rerun()
-                    else:
-                        st.error(f"Đăng nhập thất bại: {res.get('error')}")
+    email_disp = str(fb_user.get("email") or "").strip()
+    disp_name = str(fb_user.get("displayName") or "").strip()
+    who = f"{disp_name} ({email_disp})" if (disp_name and email_disp) else (email_disp or "Phiên ẩn danh")
+    is_anon = bool(fb_user.get("isAnonymous", False)) or not email_disp
+    verify_tag = "👤 Ẩn danh" if is_anon else ("✅ Đã xác minh email" if fb_user.get("emailVerified") else "⚠️ Chưa xác minh email")
 
-            with tab_up:
-                up_email = st.text_input("Email đăng ký", key="fb_signup_email", placeholder="name@example.com")
-                up_pass = st.text_input("Mật khẩu (>= 6 ký tự)", type="password", key="fb_signup_pass")
-                send_verify = st.checkbox("Gửi email xác minh sau khi tạo", value=True, key="fb_send_verify_chk")
-                if st.button("📝 Tạo tài khoản Firebase", key="btn_fb_signup", width="stretch"):
-                    res = fb_svc.sign_up(up_email, up_pass, send_verification=send_verify)
-                    if res.get("ok"):
-                        st.session_state["firebase_user"] = res["user"]
-                        msg = "Đăng ký thành công!"
-                        if res.get("verification_sent"):
-                            msg += " Đã gửi email xác minh tới hộp thư của bạn."
-                        st.toast(msg, icon="📧")
-                        st.rerun()
-                    else:
-                        st.error(f"Đăng ký thất bại: {res.get('error')}")
-
-            with tab_adv:
-                col_g1, col_g2 = st.columns(2, gap="small")
-                with col_g1:
-                    if st.button("🔵 Google Login (Mở trình duyệt)", key="btn_fb_google_auto", width="stretch"):
-                        res = fb_svc.sign_in_with_google_browser_flow(timeout_s=60, open_browser=True)
-                        if res.get("ok"):
-                            st.session_state["firebase_user"] = res["user"]
-                            st.toast("Đăng nhập Google thành công!", icon="✅")
-                            st.rerun()
-                        else:
-                            st.error(f"Google Login lỗi: {res.get('error')}")
-                with col_g2:
-                    if st.button("👤 Đăng nhập Ẩn danh", key="btn_fb_anon", width="stretch"):
-                        res = fb_svc.sign_in_anonymous()
-                        if res.get("ok"):
-                            st.session_state["firebase_user"] = res["user"]
-                            st.toast("Đã vào phiên ẩn danh Firebase!", icon="👤")
-                            st.rerun()
-                        else:
-                            st.error(f"Lỗi ẩn danh: {res.get('error')}")
-
-                if st.button("🔗 Tạo link Google OAuth thủ công", key="btn_fb_google_url", width="stretch"):
-                    url_res = fb_svc.get_google_login_url()
-                    if url_res.get("ok"):
-                        st.session_state["firebase_google_login_url"] = url_res["login_url"]
-                    else:
-                        st.warning(str(url_res.get("error")))
-
-                if st.session_state.get("firebase_google_login_url"):
-                    st.caption("Mở link sau để đăng nhập rồi dán Callback URL trả về:")
-                    st.code(st.session_state["firebase_google_login_url"], language=None)
-                    cb_url = st.text_input("Callback URL từ Google:", key="fb_google_cb_input")
-                    if st.button("✅ Xác nhận Callback URL", key="btn_fb_google_cb") and cb_url.strip():
-                        cb_res = fb_svc.sign_in_with_google_callback_url(cb_url)
-                        if cb_res.get("ok"):
-                            st.session_state["firebase_user"] = cb_res["user"]
-                            st.session_state["firebase_google_login_url"] = None
-                            st.rerun()
-                        else:
-                            st.error(f"Lỗi xác thực Callback: {cb_res.get('error')}")
-        else:
-            email_disp = fb_user.get("email") or "Phiên ẩn danh"
-            uid_disp = fb_user.get("localId") or fb_user.get("uid") or ""
-            st.success(f"☁️ Đã kết nối Firebase: **{email_disp}** (`{uid_disp[:10]}...`)")
-
-            c_act1, c_act2, c_act3 = st.columns(3, gap="small")
-            with c_act1:
-                if st.button("☁️ Đồng bộ Cloud", key="btn_fb_sync_now", width="stretch"):
-                    fetch_res = fb_svc.fetch_flood_reports(fb_user.get("idToken"), limit=20)
-                    if fetch_res.get("ok"):
-                        st.session_state["firebase_cloud_reports"] = fetch_res["reports"]
-                        st.toast(f"Đã tải {len(fetch_res['reports'])} báo cáo từ Firebase!", icon="☁️")
-                    else:
-                        st.warning(f"Chưa tải được từ Firebase: {fetch_res.get('error')}")
-            with c_act2:
-                if st.button("♻️ Refresh Token", key="btn_fb_refresh", width="stretch"):
-                    rf_res = fb_svc.refresh_session(fb_user.get("refreshToken", ""))
-                    if rf_res.get("ok"):
-                        st.session_state["firebase_user"] = {**fb_user, **rf_res["user"]}
-                        st.toast("Đã làm mới idToken!", icon="♻️")
-                    else:
-                        st.warning(str(rf_res.get("error")))
-            with c_act3:
-                if st.button("🚪 Đăng xuất", key="btn_fb_logout", width="stretch"):
-                    st.session_state["firebase_user"] = None
-                    st.session_state["firebase_cloud_reports"] = []
-                    st.rerun()
-
-            with st.popover("⚙️ Quản lý tài khoản & Xác minh Email", width="stretch"):
-                if st.button("📧 Gửi lại email xác minh", key="btn_fb_resend_verify", width="stretch"):
-                    v_res = fb_svc.send_verification_email(fb_user.get("idToken", ""))
-                    st.toast("Đã gửi email xác minh!" if v_res.get("ok") else str(v_res.get("error")))
-                if st.button("🔍 Kiểm tra trạng thái xác minh", key="btn_fb_check_verify", width="stretch"):
-                    info_res = fb_svc.get_account_info(fb_user.get("idToken", ""))
-                    if info_res.get("ok"):
-                        st.info("Đã xác minh email ✅" if info_res.get("email_verified") else "Chưa xác minh email ⏳")
-                    else:
-                        st.warning(str(info_res.get("error")))
-                new_disp = st.text_input("Tên hiển thị mới", key="fb_new_display_name")
-                if st.button("💾 Cập nhật tên", key="btn_fb_update_name") and new_disp.strip():
-                    up_res = fb_svc.update_profile(fb_user.get("idToken", ""), new_disp)
-                    st.toast("Đã cập nhật hồ sơ!" if up_res.get("ok") else str(up_res.get("error")))
-                new_pw = st.text_input("Mật khẩu mới", type="password", key="fb_new_password")
-                if st.button("🔑 Đổi mật khẩu", key="btn_fb_change_pw") and len(new_pw) >= 6:
-                    pw_res = fb_svc.change_password(fb_user.get("idToken", ""), new_pw)
-                    st.toast("Đã đổi mật khẩu!" if pw_res.get("ok") else str(pw_res.get("error")))
-                if st.checkbox("Tôi chắc chắn muốn xóa tài khoản này", key="fb_confirm_del"):
-                    if st.button("🗑️ Xóa tài khoản", key="btn_fb_delete_acct"):
-                        del_res = fb_svc.delete_account(fb_user.get("idToken", ""))
-                        if del_res.get("ok"):
-                            st.session_state["firebase_user"] = None
-                            st.toast("Đã xóa tài khoản khỏi Firebase!", icon="🗑️")
-                            st.rerun()
-
+    c_info, c_sync = st.columns([2.2, 1.0], vertical_alignment="center")
+    with c_info:
+        st.markdown(
+            f'<div class="fa-auth-tab2-banner">☁️ Tài khoản đồng bộ: <strong>{html.escape(who)}</strong> · {html.escape(verify_tag)}</div>',
+            unsafe_allow_html=True,
+        )
+    with c_sync:
+        if st.button("☁️ Tải từ Cloud", key="btn_fb_sync_now", width="stretch"):
+            fetch_res = fb_svc.fetch_flood_reports(
+                fb_user.get("idToken"),
+                limit=20,
+                refresh_token=fb_user.get("refreshToken"),
+            )
+            if fetch_res.get("refreshed_user"):
+                from src.ui.auth_panel import queue_auth_storage_save
+                merged = {**fb_user, **fetch_res["refreshed_user"]}
+                st.session_state["firebase_user"] = merged
+                queue_auth_storage_save(st.session_state, merged)
+            if fetch_res.get("ok"):
+                st.session_state["firebase_cloud_reports"] = fetch_res["reports"]
+                st.toast(f"Đã tải {len(fetch_res['reports'])} báo cáo từ Cloud!", icon="☁️")
+            else:
+                st.warning(f"Chưa tải được từ Cloud: {fetch_res.get('error')}")
     return fb_svc
 
 
@@ -419,18 +331,59 @@ def _render_report_gps_button(orchestrator: Any) -> None:
 def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list:
     """Render form báo ngập cộng đồng (Autocomplete + mức ngập + đồng thuận EWMA) và trả về log gần đây."""
     fb_svc = FirebaseCommunityService()
+    reporter_snapshot = browser_reporter_id()
+    active_reporter_id = resolve_reporter_id(st.session_state, reporter_snapshot)
 
     st.markdown(
         f"""
         <div class="saas-section-title">
             <span>{html.escape(tr("Báo ngập"))}</span>
         </div>
-        <div class="saas-section-subtitle" title="Mô hình EWMA (α = 0.35) kết hợp chốt chặn Đồng thuận ≥ 3 báo cáo trong 60 phút">
-            Một đoạn đường chỉ được xác nhận ngập khi có từ 3 báo cáo trong 60 phút; báo cáo mới được tính nặng hơn báo cáo cũ.
+        <div class="saas-section-subtitle" title="Mô hình EWMA (α = 0.35) kết hợp chốt chặn Đồng thuận ≥ 3 người khác nhau báo trong 60 phút">
+            Một đoạn đường chỉ được xác nhận ngập khi có từ 3 người khác nhau báo trong 60 phút; báo cáo mới được tính nặng hơn báo cáo cũ.
         </div>
         """,
         unsafe_allow_html=True,
     )
+
+    try:
+        recent_logs = orchestrator.db_manager.get_recent_user_feedback(limit=20)
+    except Exception as exc:  # CSDL bị khóa/thiếu: vẫn cho gửi báo ngập, dòng thời gian để trống
+        record_ui_error("Lịch sử báo ngập", exc)
+        st.caption("Chưa đọc được lịch sử báo ngập. Bạn vẫn có thể gửi báo ngập mới.")
+        recent_logs = []
+
+    cloud_logs = st.session_state.get("firebase_cloud_reports") or []
+    fb_user = st.session_state.get("firebase_user")
+    if fb_svc.is_configured() and not is_authenticated_reporter(fb_user, allow_anonymous=False):
+        anon_hint = (
+            "<div class=\"fa-auth-report-gate-note\">Phiên ẩn danh hiện không được gửi báo ngập — vui lòng dùng tài khoản Email hoặc Google.</div>"
+            if isinstance(fb_user, dict) and fb_user
+            else ""
+        )
+        st.markdown(
+            f"""
+            <div class="fa-auth-report-gate">
+                <div class="fa-auth-report-gate-icon">🔒</div>
+                <div class="fa-auth-report-gate-title">Đăng nhập để gửi báo ngập</div>
+                <div class="fa-auth-report-gate-desc">
+                    Để kiểm soát báo cáo chính xác theo luật 3 tài khoản khác nhau trong 60 phút và đồng bộ lên đám mây,
+                    bạn cần đăng nhập hoặc tạo tài khoản trước khi báo ngập.
+                </div>
+                {anon_hint}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if st.button(
+            "🔑 Đăng nhập / Tạo tài khoản để báo ngập",
+            key="btn_open_auth_from_report",
+            type="primary",
+            width="stretch",
+        ):
+            st.session_state["auth_open_modal_requested"] = True
+            st.rerun()
+        return list(cloud_logs) + list(recent_logs)
 
     apply_report_field_sync(st.session_state)
     rep_road = st.text_input(
@@ -447,13 +400,6 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
         prefix_id="report",
     )
     _render_report_gps_button(orchestrator)
-
-    try:
-        recent_logs = orchestrator.db_manager.get_recent_user_feedback(limit=20)
-    except Exception as exc:  # CSDL bị khóa/thiếu: vẫn cho gửi báo ngập, dòng thời gian để trống
-        record_ui_error("Lịch sử báo ngập", exc)
-        st.caption("Chưa đọc được lịch sử báo ngập. Bạn vẫn có thể gửi báo ngập mới.")
-        recent_logs = []
 
     report_levels = {
         "dry": "Khô ráo · 0 cm",
@@ -487,6 +433,12 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
         key="btn_submit_flood_report",
         disabled=not (fb_target_road and sel_status),
     ):
+        fb_user_submit = st.session_state.get("firebase_user")
+        if fb_svc.is_configured() and not is_authenticated_reporter(fb_user_submit, allow_anonymous=False):
+            st.session_state["auth_open_modal_requested"] = True
+            st.warning("Bạn cần đăng nhập hoặc tạo tài khoản trước khi gửi báo ngập.")
+            st.rerun()
+            return list(cloud_logs) + list(recent_logs)
         # Có tọa độ (GPS hoặc địa chỉ chính xác) thì gửi kèm tên đường của đoạn gần nhất để máy chủ gắn đúng đoạn,
         # nhờ đó báo cáo được tính vào luật đồng thuận ≥ 3 báo cáo / 60 phút. Trước đây chỉ gửi tên đường.
         res_fb = orchestrator.record_community_feedback(
@@ -496,28 +448,46 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
             latitude=place.latitude,
             longitude=place.longitude,
             location_source=place.source,
+            reporter_id=active_reporter_id,
         )
         st.session_state.pop(REPORT_GPS_KEY, None)
         fb_user = st.session_state.get("firebase_user")
         cloud_synced = False
-        if fb_user and fb_user.get("idToken") and fb_svc.is_configured():
+        if fb_user and (fb_user.get("idToken") or fb_user.get("refreshToken")) and fb_svc.is_configured():
             push_res = fb_svc.push_flood_report(
                 road_name=fb_target_road,
                 reported_status=sel_status,
                 water_depth_cm=depth_map[sel_status],
                 user_session=fb_user,
             )
+            active_sess = fb_user
+            if push_res.get("refreshed_user"):
+                from src.ui.auth_panel import queue_auth_storage_save
+                active_sess = {**fb_user, **push_res["refreshed_user"]}
+                st.session_state["firebase_user"] = active_sess
+                queue_auth_storage_save(st.session_state, active_sess)
             if push_res.get("ok"):
                 cloud_synced = True
-                fetch_res = fb_svc.fetch_flood_reports(fb_user.get("idToken"), limit=20)
+                fetch_res = fb_svc.fetch_flood_reports(
+                    active_sess.get("idToken"),
+                    limit=20,
+                    refresh_token=active_sess.get("refreshToken"),
+                )
                 if fetch_res.get("ok"):
                     st.session_state["firebase_cloud_reports"] = fetch_res["reports"]
 
         cons_ok = res_fb.get("consensus_reached", False)
         cnt = res_fb.get("recent_matching_reports", 1)
+        is_dup_reporter = bool(res_fb.get("duplicate_reporter", False))
         if res_fb.get("routing_eligible"):
-            message = f"Đã lưu báo cáo #{res_fb.get('feedback_id')} tại đoạn đường đã chọn. Đồng thuận: {cnt}/3."
-            if cons_ok:
+            if is_dup_reporter:
+                message = (
+                    f"Bạn đã báo đoạn đường này trong 60 phút qua. "
+                    f"Đồng thuận hiện tại: {cnt}/3 người (cần 3 người khác nhau)."
+                )
+            else:
+                message = f"Đã lưu báo cáo #{res_fb.get('feedback_id')} tại đoạn đường đã chọn. Đồng thuận: {cnt}/3 người."
+            if cons_ok and not is_dup_reporter:
                 message += " Đã cập nhật dữ liệu rủi ro đoạn này."
                 if res_fb.get("in_memory_edges_updated", 0):
                     message += " Đồ thị tìm đường hiện tại đã cập nhật."
@@ -533,7 +503,6 @@ def _render_feedback_submission(orchestrator: FloodPipelineOrchestrator) -> list
         st.toast(message, icon="✅" if cons_ok else "📡")
         st.rerun()
 
-    cloud_logs = st.session_state.get("firebase_cloud_reports") or []
     return list(cloud_logs) + list(recent_logs)
 
 
@@ -577,6 +546,7 @@ def _render_feedback_timeline(recent_logs: list) -> None:
     else:
         road_names_disp = road_names_raw
 
+    fb_uid = str((st.session_state.get("firebase_user") or {}).get("localId") or "").strip()
     tl_html = []
     for row, road_display in zip(visible_logs, road_names_disp):
         status_code = str(row.get("reported_status") or "shallow").lower()
@@ -589,6 +559,8 @@ def _render_feedback_timeline(recent_logs: list) -> None:
         src_badge = "từ tài khoản đồng bộ" if row.get("source") == "firebase_cloud" else (
             "đúng đoạn đường" if row.get("routing_eligible") else "theo tên đường"
         )
+        if fb_uid and (str(row.get("uid") or "").strip() == fb_uid or str(row.get("reporter_id") or "") == f"fb:{fb_uid}"):
+            src_badge += " · của bạn"
         tl_html.append(
             f'<div class="feedback-timeline-item">'
             f'<span class="feedback-timeline-dot" style="background:{dot_color};"></span>'
