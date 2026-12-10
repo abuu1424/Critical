@@ -668,6 +668,48 @@ def _resolve_flood_choice(raw_query: str, context: ChatContext, source: str) -> 
     )
 
 
+_OUT_OF_SCOPE_AREA_LABELS: Tuple[Tuple[str, str], ...] = (
+    ("pho di bo nguyen hue", "Phố đi bộ Nguyễn Huệ (Quận 1)"),
+    ("cho ben thanh", "Chợ Bến Thành (Quận 1)"),
+    ("san bay tan son nhat", "Sân bay Tân Sơn Nhất"),
+    ("tan son nhat", "khu vực Tân Sơn Nhất"),
+    ("ho guom", "Hồ Gươm (Hà Nội)"),
+    ("ha noi", "Hà Nội"),
+    ("da nang", "Đà Nẵng"),
+    ("can tho", "Cần Thơ"),
+    ("hai phong", "Hải Phòng"),
+    ("vung tau", "Vũng Tàu"),
+    ("binh duong", "Bình Dương"),
+    ("dong nai", "Đồng Nai"),
+    ("thu duc", "TP. Thủ Đức"),
+    ("binh thanh", "Quận Bình Thạnh"),
+    ("go vap", "Quận Gò Vấp"),
+    ("phu nhuan", "Quận Phú Nhuận"),
+    ("tan binh", "Quận Tân Bình"),
+    ("tan phu", "Quận Tân Phú"),
+    ("binh tan", "Quận Bình Tân"),
+    ("quan 10", "Quận 10"),
+    ("quan 11", "Quận 11"),
+    ("quan 12", "Quận 12"),
+    ("quan 1", "Quận 1"),
+    ("quan 2", "Quận 2"),
+    ("quan 3", "Quận 3"),
+    ("quan 4", "Quận 4"),
+    ("quan 5", "Quận 5"),
+    ("quan 6", "Quận 6"),
+    ("quan 9", "Quận 9"),
+)
+
+
+def _out_of_scope_area_label(normalized_text: str) -> Optional[str]:
+    """Nhận diện khu vực/tỉnh thành ngoài phạm vi Quận 7, Quận 8 & Nhà Bè."""
+    padded = f" {normalized_text} "
+    for token, display in _OUT_OF_SCOPE_AREA_LABELS:
+        if f" {token} " in padded:
+            return display
+    return None
+
+
 def _result_from_model(raw_query: str, parsed: SemanticTurn, context: ChatContext) -> ChatTurnResult:
     """Validate model slots against user text before applying conversation state."""
     normalized_query = normalize_for_security(raw_query)
@@ -698,6 +740,19 @@ def _result_from_model(raw_query: str, parsed: SemanticTurn, context: ChatContex
         return ChatTurnResult(parsed.kind, next_context, reply=reply, source="llm")
     if parsed.kind == ChatKind.WEATHER:
         area = _area(raw_query, parsed, context)
+        if area is None:
+            outside = _out_of_scope_area_label(normalized_query)
+            if outside is not None:
+                return ChatTurnResult(
+                    ChatKind.WEATHER,
+                    replace(context, pending_task=PendingTask.NONE, report_location=None),
+                    area=None,
+                    source="llm",
+                    clarification=(
+                        f"Xin lỗi, {outside} hiện nằm ngoài phạm vi dữ liệu. "
+                        "Hệ thống chỉ hỗ trợ tra cứu ngập, thời tiết và tìm đường tại Quận 7, Quận 8 và Nhà Bè."
+                    ),
+                )
         return ChatTurnResult(ChatKind.WEATHER, replace(
                                   context, area=area or context.area,
                                   pending_task=(PendingTask.WEATHER if area is None else PendingTask.NONE),
@@ -1046,6 +1101,18 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
         not intent.is_community_report or _is_status_question(raw_query)
     ):
         area = _area_in_text(text)
+        if area is None:
+            outside = _out_of_scope_area_label(text)
+            if outside is not None:
+                return ChatTurnResult(
+                    ChatKind.WEATHER,
+                    replace(context, pending_task=PendingTask.NONE, report_location=None),
+                    area=None,
+                    clarification=(
+                        f"Xin lỗi, {outside} hiện nằm ngoài phạm vi dữ liệu. "
+                        "Hệ thống chỉ hỗ trợ tra cứu ngập, thời tiết và tìm đường tại Quận 7, Quận 8 và Nhà Bè."
+                    ),
+                )
         needs_depth_location = (
             area is None and context.area is None
             and StaticFallbackExtractor.qualitative_report_status(text) is not None

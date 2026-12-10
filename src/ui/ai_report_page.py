@@ -23,6 +23,7 @@ from src.deterministic.coordinate_input import parse_coordinates
 from src.deterministic.spatial_utils import SpatialService
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
+from src.ui.hf_chat_panel import render_hf_chat_copilot_panel
 from src.ui.liquid_glass_theme import render_chat_history
 from src.ui.my_location import ERROR_MESSAGES as LOCATION_ERRORS, coords_from_payload, render_my_location_button
 from src.ui.report_location import ReportPlace, place_caption, resolve_report_place
@@ -92,9 +93,9 @@ def _sync_browser_route_memory() -> None:
                 st.session_state["chat_context"] = restored
             st.session_state["chat_memory_loaded"] = True
         if st.session_state["chat_memory_command"] != "read":
+            # Giữ nguyên request_id đã ack để lần gửi chat kế tiếp không bị component JS rerun hủy giữa chừng.
             st.session_state["chat_memory_command"] = "read"
             st.session_state["chat_memory_route"] = None
-            st.session_state["chat_memory_request_id"] += 1
 
     st.markdown(
         f"""
@@ -117,6 +118,8 @@ def _sync_browser_route_memory() -> None:
             st.session_state["chat_memory_request_id"] += 1
             st.session_state["chat_memory_command"] = "clear"
             st.session_state["chat_memory_route"] = None
+            for k in ("hf_chat_last_intent", "hf_chat_last_summary", "hf_chat_last_translation"):
+                st.session_state.pop(k, None)
             st.rerun()
 
 
@@ -609,20 +612,8 @@ def _logs_to_report_texts(recent_logs: list) -> list[str]:
 def _render_huggingface_community_analyzer(recent_logs: list) -> None:
     """Khung phân tích sắc thái & chủ đề báo cáo cộng đồng bằng Hugging Face Inference API."""
     hf_svc = HuggingFaceCommunityService()
-    is_live = hf_svc.is_configured()
 
     with st.expander("Phân tích phản hồi cộng đồng (Hugging Face)", icon=":material/psychology:", expanded=False):
-        if is_live:
-            st.success(
-                f"Đã kết nối Hugging Face Inference API (`{DEFAULT_SENTIMENT_MODEL}` & `{DEFAULT_ZERO_SHOT_MODEL}`).",
-                icon="🟢",
-            )
-        else:
-            st.info(
-                "Đang chạy chế độ mô phỏng ngoại tuyến (chưa cấu hình `HF_TOKEN` trong `.env`). "
-                "Vẫn dùng đầy đủ luồng phân loại sắc thái & chủ đề ngập.",
-                icon="🟡",
-            )
 
         sample_reports = [
             "Đường Huỳnh Tấn Phát đoạn Phú Thuận ngập sâu nửa bánh xe, xe chết máy nhiều.",
@@ -771,6 +762,8 @@ def render_page_ai_and_crowdsourcing(
                 force_offline=bool(st.session_state.get("force_offline_mode", False)),
             )
             st.rerun()
+
+        render_hf_chat_copilot_panel(st.session_state.get("chat_messages", []))
 
     with col_crowd:
         with st.container(border=True):

@@ -275,14 +275,17 @@ def handle_user_chat_submit(
         )
         return
 
-    st_module.session_state["chat_messages"].append(
-        ChatMessage(role="user", content=cleaned, timestamp=now_str)
-    )
+    user_msg = ChatMessage(role="user", content=cleaned, timestamp=now_str)
+
     active_model = "auto"
     groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
     st_module.session_state.pop("chat_quick_topic", None)
 
     ui_surface = st_module.session_state.pop("chat_ui_surface", "tab_chat")
+    recent_hist = [
+        {"role": m.role, "content": m.content}
+        for m in st_module.session_state.get("chat_messages", [])[-6:]
+    ]
     try:
         with st_module.spinner("Đang xử lý câu hỏi..."):
             understood = understand_fn(
@@ -292,10 +295,6 @@ def handle_user_chat_submit(
                 model_choice=active_model,
                 groq_api_key=groq_k,
             )
-            recent_hist = [
-                {"role": m.role, "content": m.content}
-                for m in st_module.session_state.get("chat_messages", [])[-7:-1]
-            ]
             chat_kwargs = {
                 "raw_query": cleaned,
                 "orchestrator": orchestrator,
@@ -311,19 +310,18 @@ def handle_user_chat_submit(
             assistant_msg, new_trace = process_chat_fn(**chat_kwargs)
     except Exception:
         logger.exception("Chat turn failed")
+        st_module.session_state["chat_messages"].append(user_msg)
         st_module.session_state["chat_messages"].append(
             ChatMessage(
                 role="assistant",
-                content=(
-                    "Xin lỗi, mình gặp lỗi khi xử lý câu hỏi này. "
-                    "Bạn thử diễn đạt ngắn gọn hơn hoặc chọn lại điểm đi/điểm đến nhé."
-                ),
+                content="Trợ lý tạm thời chưa xử lý kịp câu hỏi này. Bạn vui lòng gửi lại giúp mình nhé.",
                 timestamp=now_str,
                 badge="⚠️ Lỗi xử lý",
                 branch_code="CLARIFY",
             )
         )
         return
+    st_module.session_state["chat_messages"].append(user_msg)
     if ui_surface == "map_fab" and hasattr(assistant_msg, "response_depth"):
         assistant_msg.response_depth = "concise"
     applied_turn = getattr(assistant_msg, "applied_turn", None)
