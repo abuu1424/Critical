@@ -318,7 +318,7 @@ def test_auto_tries_gemini_when_groq_semantics_are_unusable(monkeypatch: pytest.
     assert result.provider == "gemini-3.5-flash-lite"
 
 
-def test_online_provider_failure_does_not_pretend_to_understand(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_online_provider_failure_keeps_report_pending_for_missing_location(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
     choices = []
@@ -329,8 +329,9 @@ def test_online_provider_failure_does_not_pretend_to_understand(monkeypatch: pyt
     previous = ChatContext(pending_task=PendingTask.REPORT, area="quan 7")
     result = understand_chat_turn("ở đường này", previous)
     assert choices == ["openai/gpt-oss-20b", "gemini-3.5-flash-lite"]
-    assert result.source == "ai_unavailable" and result.context is previous
-    assert result.intent is None and "thử lại" in (result.clarification or "").lower()
+    assert result.source == "rule_based_fallback" and result.reason_code == "provider_request_failed"
+    assert result.context.pending_report and result.context.area == previous.area
+    assert result.intent is None and "Quận 7" in (result.clarification or "")
 
 
 def test_missing_ai_configuration_is_explicit_not_static(monkeypatch: pytest.MonkeyPatch) -> None:
