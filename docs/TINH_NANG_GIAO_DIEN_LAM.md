@@ -3,7 +3,7 @@
 Phạm vi: giao diện web Streamlit (`app.py`, `src/ui/`, `assets/*.css`) do Lâm làm.
 Không gồm phần của bạn khác: thuật toán tìm đường và router (Huy, Nhật), trợ lý AI và nội dung câu trả lời chat (Quốc, `src/ai/`, `src/ui/chat_assistant.py`), CSDL, Firebase, dịch tự động (Hải). Giao diện chỉ gọi các phần đó và hiển thị kết quả.
 
-Cập nhật: 07/12/2026.
+Cập nhật: 10/12/2026.
 
 ---
 
@@ -32,7 +32,7 @@ Cập nhật: 07/12/2026.
 - Chọn **phương tiện** (Xe ga / Xe số / Ô tô, kèm mực nước chịu được), **thời tiết** (Tự động / Mưa lớn / vừa / nhỏ / Khô ráo), thanh **chấp nhận đi vòng tối đa (%)**.
 - Nút **Tìm đường an toàn**: bị khóa khi thiếu điểm, kèm dòng hướng dẫn. Lỗi thì báo dưới nút, giữ tuyến cũ.
 - Nút **Thử ngay**: chạy kịch bản Lotte Mart Q7 → ĐH Tôn Đức Thắng khi mưa lớn + triều cường.
-- **Tuyến mẫu & danh bạ 2.153 đường**: 2 tuyến mẫu, 3 kịch bản (Khô ráo, Mưa lớn, Mưa + Triều), đặt điểm đi/đến từ danh bạ đường.
+- **Tuyến mẫu & danh bạ đường** (số đường đếm tự động từ dữ liệu, hiện 2.090): 2 tuyến mẫu, 3 kịch bản (Khô ráo, Mưa lớn, Mưa + Triều), đặt điểm đi/đến từ danh bạ đường.
 - Điện thoại: tìm đường xong tự cuộn tới bản đồ.
 
 ### Bản đồ
@@ -80,7 +80,7 @@ Cập nhật: 07/12/2026.
 - Báo cáo gắn vào đoạn đường gần nhất (≤ 60 m) khi vị trí đủ chính xác; dòng ghi chú nói rõ gắn vào đoạn nào trước khi gửi.
 - Chọn **mức ngập thấy được** (không chọn sẵn), nút **Gửi báo cáo**.
 - Giải thích luật xác nhận: ≥ 3 báo cáo trong 60 phút.
-- **Báo cáo gần đây** dạng dòng thời gian: số thứ tự, tên đường, thời gian tương đối, nhãn mức ngập.
+- **Báo cáo mới nhất** dạng dòng thời gian (báo cáo mới nhất đã quá 24 giờ thì ghi rõ là đã cũ): số thứ tự, tên đường, thời gian tương đối, nhãn mức ngập.
 - **Đăng nhập để đồng bộ báo cáo (tùy chọn)**: khung giao diện đăng nhập Email / Đăng ký / Google / Ẩn danh; chỉ hiện khi đã cấu hình Firebase.
 
 ## 4. Tab Thủy văn & Địa hình (`hydrology_page.py`, `charts.py`)
@@ -92,6 +92,7 @@ Cập nhật: 07/12/2026.
 - **Các mức ngập dùng trong app**: 4 mức kèm giải thích.
 - **Độ cao mặt đường dọc tuyến**: so sánh hai tuyến, mặt nước ngập, ngưỡng chết máy theo xe, mốc giao lộ.
 - **Địa hình 3D quanh tuyến** (DEM), nút đặt lại góc nhìn.
+- Chưa có tuyến: khung giải thích hai biểu đồ trên cần một tuyến, nút **Xem với tuyến mẫu** chạy kịch bản demo rồi quay lại tab này.
 
 ## 5. Tab Dự báo thời tiết (`weather_page.py`)
 

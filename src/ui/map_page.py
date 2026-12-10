@@ -36,7 +36,7 @@ from src.ui.safe_render import ROUTE_ERROR_KEY, ROUTE_ERROR_MESSAGE, record_ui_e
 from src.ui.route_depth import path_max_water_depth_cm
 from src.ui.router_text import accent_router_text
 from src.ui.route_warnings import snap_gap_warnings
-from src.ui.session_actions import handle_user_chat_submit, run_route_search_from_form
+from src.ui.session_actions import QUICK_DEMO_RETURN_KEY, handle_user_chat_submit, run_route_search_from_form
 from src.ui.theme_mode import is_dark_mode, themed_plotly_chart
 from src.ui.trip_plan_panel import (
     PLAN_SHOW_FORM_KEY,
@@ -978,6 +978,10 @@ def render_page_map(
                         icon=":material/bolt:", type="tertiary", key="btn_quick_demo",
                     )
 
+            # Nút "Xem với tuyến mẫu" ở tab khác (VD: Thủy văn) nhờ trang này chạy kịch bản rồi quay lại trang đó.
+            demo_return_page = st.session_state.pop(QUICK_DEMO_RETURN_KEY, None)
+            quick_demo = quick_demo or bool(demo_return_page)
+
             preset_triggered, preset_tide_level, preset_dep_time, override_vehicle = _render_presets_and_directory()
             if quick_demo:
                 preset_tide_level, preset_dep_time, override_vehicle = _apply_demo_scenario(
@@ -988,9 +992,9 @@ def render_page_map(
                 current_vehicle_enum = override_vehicle
             if st.session_state.get(_DEMO_TIDE_KEY) is not None:
                 demo_tide_m = float(st.session_state[_DEMO_TIDE_KEY])
-                tide_col, clear_col = st.columns([1.8, 1.0], vertical_alignment="center")
-                tide_col.caption(f"🌊 Đang giữ triều giả lập {demo_tide_m:.2f} m khi đổi xe.")
-                if clear_col.button("Dùng lại triều thực tế", key="btn_clear_demo_tide", width="stretch"):
+                # Xếp dọc: cột hẹp bên trái làm nút "Dùng lại triều thực tế" bị cắt chữ.
+                st.caption(f"🌊 Đang giữ triều giả lập {demo_tide_m:.2f} m khi đổi xe.")
+                if st.button("Dùng lại triều thực tế", key="btn_clear_demo_tide", width="stretch"):
                     _clear_demo_tide(st.session_state)
                     if not is_invalid_input:
                         search_clicked = True
@@ -1025,7 +1029,10 @@ def render_page_map(
                         tide_level=preset_tide_level,
                         departure_time=preset_dep_time,
                     )
-                    st.session_state[SCROLL_TO_MAP_FLAG] = True
+                    if demo_return_page:
+                        st.session_state["page_pending"] = demo_return_page
+                    else:
+                        st.session_state[SCROLL_TO_MAP_FLAG] = True
                 except Exception as exc:  # lỗi pipeline: báo dưới nút, giữ nguyên tuyến cũ và form
                     record_ui_error("Tìm đường", exc)
                     st.session_state[ROUTE_ERROR_KEY] = True

@@ -22,6 +22,8 @@ from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
 from src.ui.vn_time import now_vn
 
 PAGE_KEYS = ["PAGE_MAP", "PAGE_AI_REPORT", "PAGE_HYDROLOGY", "PAGE_WEATHER"]
+# Trang khác nhờ tab Bản đồ chạy tuyến mẫu: giá trị là trang cần quay lại sau khi tìm đường xong.
+QUICK_DEMO_RETURN_KEY = "quick_demo_return_page"
 PAGE_LABELS = {
     "PAGE_MAP": ":material/map: Bản đồ & Tìm đường",
     "PAGE_AI_REPORT": ":material/forum: Trợ lý & Báo ngập",

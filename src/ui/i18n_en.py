@@ -157,6 +157,11 @@ EN: Dict[str, str] = {
     "Đóng kế hoạch": "Close plan",
     "Tuyến đang xem": "Route shown",
     "Thử ngay: Lotte Mart Q{0} → ĐH Tôn Đức Thắng khi mưa lớn, triều cường": "Try it: Lotte Mart D{0} → Ton Duc Thang University in heavy rain and high tide",
+    "Độ cao mặt đường và địa hình {0}D": "Road elevation and {0}D terrain",
+    "Hai biểu đồ này vẽ theo một tuyến cụ thể. Tìm đường ở tab Bản đồ, hoặc xem ngay với tuyến mẫu Lotte Mart Q{0} → ĐH Tôn Đức Thắng khi mưa lớn, triều cường.": "These two charts follow a specific route. Find a route on the Map tab, or try the sample route Lotte Mart D{0} → Ton Duc Thang University in heavy rain and high tide.",
+    "Xem với tuyến mẫu": "Try a sample route",
+    "Báo cáo mới nhất": "Latest reports",
+    "Chưa có báo cáo nào trong {0} giờ qua. Các báo cáo dưới đây đã cũ, chỉ để tham khảo.": "No reports in the last {0} hours. The reports below are older, for reference only.",
     "đi vòng": "detour",
     "trùng tuyến ngắn nhất": "same as the shortest route",
     # ---- lời nhắc rủi ro + mô tả cho trình đọc màn hình

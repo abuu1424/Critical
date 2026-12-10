@@ -274,14 +274,7 @@ def render_route_results_cards(
     - Đối chiếu với ngưỡng "Chấp nhận đi vòng tối đa: X%" của người dùng.
     """
     if computation is None:
-        st.markdown(
-            """
-            <div class="empty-state-box">
-                Nhập điểm đi, điểm đến rồi bấm <b>Tìm đường an toàn</b>, hoặc lên kế hoạch theo thời tiết.
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+        # Chưa có tuyến: không vẽ gì. Dòng hướng dẫn dưới nút "Tìm đường an toàn" đã nói cách bắt đầu.
         return
 
     c = computation
@@ -788,7 +781,8 @@ def render_chat_history(
             "</div>"
         )
 
-    # Mới chỉ có lời chào: gợi ý vài câu hỏi mẫu để khung chat không trống trơn.
+    # Mới chỉ có lời chào: khung chat thu gọn. Câu hỏi mẫu là các nút bấm ngay dưới khung
+    # (trước đây còn một khung ví dụ dạng chữ, không bấm được và trùng với các nút đó).
     only_greeting = (
         tall_mode
         and len(messages) == 1
@@ -796,17 +790,10 @@ def render_chat_history(
         and not getattr(messages[0], "details", None)
         and not (getattr(messages[0], "flood_records", None) or [])
     )
-    if only_greeting:
-        bubbles_html.append(
-            '<div class="chat-empty-hint">'
-            '<div class="chat-empty-hint-title">Bạn có thể hỏi, ví dụ:</div>'
-            '<div class="chat-empty-hint-item">Mình đi từ Cầu Kênh Tẻ đến RMIT, đường nào ít ngập?</div>'
-            '<div class="chat-empty-hint-item">Quận 7 hiện có mưa không?</div>'
-            '<div class="chat-empty-hint-item">Đường nào ngập?</div>'
-            '</div>'
-        )
 
     vp_cls = "chat-viewport-tall" if tall_mode else "chat-viewport"
+    if only_greeting:
+        vp_cls += " chat-viewport-compact"
     st.markdown(
         f'<div class="{vp_cls}">{"".join(bubbles_html)}</div>',
         unsafe_allow_html=True,

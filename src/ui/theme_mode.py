@@ -116,6 +116,21 @@ def inject_dark_theme_css() -> None:
         st.markdown(f"<style>\n{css_text}\n</style>", unsafe_allow_html=True)
 
 
+def _is_dark_hex(color: str) -> bool:
+    """Màu xám/đen dạng #RGB/#RRGGBB (tối, ít sắc độ). Màu có sắc (đỏ cảnh báo...) giữ nguyên;
+    màu khác dạng hex (rgba, tên màu) coi là không tối."""
+    c = color.strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    if len(c) != 6:
+        return False
+    try:
+        r, g, b = (int(c[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    except ValueError:
+        return False
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.4 and max(r, g, b) - min(r, g, b) < 0.25
+
+
 def apply_plotly_theme(fig: Any) -> Any:
     """Áp màu giao diện tối lên figure Plotly (giữ nguyên figure khi đang ở giao diện sáng)."""
     if not is_dark_mode():
@@ -161,6 +176,11 @@ def apply_plotly_theme(fig: Any) -> Any:
         bg = str(ann.bgcolor or "").replace(" ", "").lower()
         if bg in ("#fff", "#ffffff", "white") or bg.startswith("rgba(255,255,255"):
             ann.bgcolor = "rgba(38,45,53,0.85)"
+            # Chữ tối (đặt cho nền trắng) trên nền tối thì không đọc được, ô nhãn trông như bị trống.
+            if _is_dark_hex(str(ann.font.color or "#000000")):
+                ann.font.color = DARK_CHART_TEXT
+            if str(ann.bordercolor or "").upper() == "#CFCAC0":
+                ann.bordercolor = DARK_CHART_GRID
     return fig
 
 

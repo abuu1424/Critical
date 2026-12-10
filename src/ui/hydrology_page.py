@@ -15,6 +15,7 @@ from src.ui.charts import (
 )
 from src.ui.liquid_glass_theme import render_flood_risk_legend_card
 from src.ui.route_depth import path_max_water_depth_cm
+from src.ui.session_actions import QUICK_DEMO_RETURN_KEY
 from src.ui.theme_mode import themed_plotly_chart
 from src.ui.flood_data_explainer import flood_data_summary
 from src.ui.vn_time import now_vn, tide_now
@@ -67,6 +68,8 @@ def _render_hydrology_kpis(
     k1, k2, k3, k4 = st.columns(4, gap="small")
     gamma_str, rain_name, rain_desc = _RAIN_GAMMA_MAP.get(current_rain_enum, _RAIN_GAMMA_MAP[RainLevel.HEAVY])
     clearance_cm = current_vehicle_enum.safe_clearance_m * 100.0
+    # Cam chỉ dùng khi mưa thật sự làm tăng ngập; "Không mưa" mà tô cam thì đọc như một cảnh báo.
+    rain_color = "#A84F18" if current_rain_enum in (RainLevel.MEDIUM, RainLevel.HEAVY) else "var(--risk-safe)"
 
     with k1:
         tide_val = getattr(trace.intent, "tide_level", None) if trace else None
@@ -111,7 +114,7 @@ def _render_hydrology_kpis(
                     Mức mưa đang tính
                     <span class="info-tooltip-icon" title="Mô hình nhân độ trũng mặt đường với hệ số mưa γ: không mưa 0, mưa nhỏ 0,5, mưa vừa 1, mưa lớn 2. Hiện γ = {gamma_str}.">i</span>
                 </div>
-                <div class="stat-card-value" style="color:#A84F18;">{rain_name}</div>
+                <div class="stat-card-value" style="color:{rain_color};">{rain_name}</div>
                 <div class="stat-card-sub">{rain_desc}</div>
             </div>
             """,
@@ -170,6 +173,27 @@ def _render_hydrology_kpis(
         )
 
 
+def _render_no_route_hint() -> None:
+    """Chưa có tuyến: nói rõ phần nào sẽ hiện và cho chạy tuyến mẫu ngay tại đây, thay vì để trống nửa trang."""
+    with st.container(border=True, key="hydro_no_route"):
+        txt_col, btn_col = st.columns([2.4, 1.0], vertical_alignment="center")
+        with txt_col:
+            st.markdown(
+                '<h3 class="chart-card-title">Độ cao mặt đường và địa hình 3D</h3>'
+                '<p class="hydro-empty-text">Hai biểu đồ này vẽ theo một tuyến cụ thể. '
+                "Tìm đường ở tab Bản đồ, hoặc xem ngay với tuyến mẫu Lotte Mart Q7 → ĐH Tôn Đức Thắng "
+                "khi mưa lớn, triều cường.</p>",
+                unsafe_allow_html=True,
+            )
+        with btn_col:
+            if st.button("Xem với tuyến mẫu", icon=":material/bolt:", type="primary",
+                         key="btn_hydro_quick_demo", width="stretch"):
+                # Tab Bản đồ chạy kịch bản (dùng chung code với nút "Thử ngay") rồi quay lại tab này.
+                st.session_state[QUICK_DEMO_RETURN_KEY] = "PAGE_HYDROLOGY"
+                st.session_state["page_pending"] = "PAGE_MAP"
+                st.rerun()
+
+
 def render_page_hydrology_and_terrain(
     current_rain_enum: RainLevel,
     current_vehicle_enum: VehicleType,
@@ -214,6 +238,7 @@ def render_page_hydrology_and_terrain(
 
     # Hàng 2: Mặt cắt dọc ORS & Địa hình 3D Lòng chảo DEM
     if c is None:
+        _render_no_route_hint()
         return
     tide_used = getattr(trace.intent, "tide_level", None) if trace else None
     if tide_used is None:
