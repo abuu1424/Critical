@@ -7,6 +7,8 @@ import inspect
 import os
 from typing import Any, Dict, List, Optional, Tuple
 
+import requests
+
 SUPPORTED_LANGUAGES: Dict[str, str] = {
     "vi": "🇻🇳 Tiếng Việt (Gốc)",
     "en": "🇺🇸 English",
@@ -60,6 +62,27 @@ def detect_language(text: str) -> Dict[str, Any]:
         return {"ok": False, "lang": "vi", "confidence": 0.0, "error": str(exc)}
 
 
+def _translate_via_http(text: str, dest: str, src_lang: str = "auto") -> Optional[str]:
+    """Fallback nhẹ qua endpoint Google Translate HTTP khi môi trường chưa cài `googletrans`."""
+    try:
+        resp = requests.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": src_lang, "tl": dest, "dt": "t", "q": text[:3000]},
+            timeout=5.0,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if isinstance(data, list) and data and isinstance(data[0], list):
+            joined = "".join(
+                str(part[0]) for part in data[0] if isinstance(part, list) and part and part[0] is not None
+            ).strip()
+            if joined:
+                return joined
+    except Exception:
+        pass
+    return None
+
+
 def translate_text(
     text: str,
     dest_lang: str = "en",
@@ -85,6 +108,10 @@ def translate_text(
         _TRANSLATION_CACHE[cache_key] = translated
         return translated
     except Exception:
+        http_out = _translate_via_http(raw, dest=dest, src_lang=src_lang)
+        if http_out:
+            _TRANSLATION_CACHE[cache_key] = http_out
+            return http_out
         return raw
 
 
@@ -149,9 +176,24 @@ def _active_ui_lang(dest_lang: Optional[str] = None) -> str:
         return "vi"
 
 
+def _translate_ui_label(text: str, lang: str) -> str:
+    """Ưu tiên tra từ điển ngoại tuyến i18n trước khi gọi Google Translate để tránh lag/HTTP 429."""
+    if not text or lang == "vi":
+        return text
+    try:
+        from src.ui.i18n import t as _i18n_t
+
+        offline = _i18n_t(text, lang)
+        if isinstance(offline, str) and offline != text:
+            return offline
+    except Exception:
+        pass
+    return translate_text(text, dest_lang=lang)
+
+
 def tr(text: str, dest_lang: Optional[str] = None) -> str:
     """Dich nhanh 1 nhan UI theo ngon ngu dang chon trong session_state['ui_lang']."""
-    return translate_text(text, dest_lang=_active_ui_lang(dest_lang))
+    return _translate_ui_label(text, _active_ui_lang(dest_lang))
 
 
 def tr_icon_label(raw_label: str, dest_lang: Optional[str] = None) -> str:
@@ -161,5 +203,5 @@ def tr_icon_label(raw_label: str, dest_lang: Optional[str] = None) -> str:
         return raw_label
     if raw_label.startswith(":") and ": " in raw_label:
         icon_prefix, text_part = raw_label.split(": ", 1)
-        return f"{icon_prefix}: {translate_text(text_part, dest_lang=lang)}"
-    return translate_text(raw_label, dest_lang=lang)
+        return f"{icon_prefix}: {_translate_ui_label(text_part, lang)}"
+    return _translate_ui_label(raw_label, lang)

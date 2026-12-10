@@ -522,7 +522,11 @@ def test_chat_safety_ambiguous_place_does_not_inherit_old_report_location(
 def test_chat_safety_clear_report_writes_one_record(
     offline: bool, orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Keep accepting clear firsthand reports with one stated depth and place."""
+    """Save a clear report while keeping the route available on the map."""
+    state = _session()
+    assert _send(state, orchestrator, "Từ Cầu Kênh Tẻ đến RMIT").branch_code in ROUTE_ANSWERS
+    route = state.session_state["last_trace"]
+    assert route.computation is not None
     query = "Báo ngập tại RMIT, nước sâu 25 cm"
     _grounding_provider(monkeypatch, {
         query: {"kind": "report", "operation": "new", "report_location": "RMIT",
@@ -530,11 +534,12 @@ def test_chat_safety_clear_report_writes_one_record(
                 "evidence": {"report_location": "RMIT", "report_depth_cm": "25 cm"}},
     })
 
-    reply = _send(_session(), orchestrator, query, offline=offline)
+    reply = _send(state, orchestrator, query, offline=offline)
 
     assert reply.branch_code == "REPORT", reply.content
     row, = orchestrator.db_manager.get_recent_user_feedback()
     assert (row["location_name"], row["water_depth_cm"]) == ("RMIT", 25)
+    assert state.session_state["last_trace"] is route
 
 
 @pytest.mark.parametrize("offline", (True, False), ids=["offline", "ai"])

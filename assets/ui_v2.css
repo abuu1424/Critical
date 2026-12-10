@@ -651,7 +651,7 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     align-items: flex-start;
     padding: 12px;
     border-radius: 14px;
-    background: rgba(15, 23, 42, .16);   /* kính mờ nhẹ để chữ rõ trên nền loang */
+    background: rgba(15, 23, 42, .32);   /* kính mờ đủ đậm: mây trắng trôi phía sau không làm chữ trắng bị chìm */
     border: 1px solid rgba(255, 255, 255, .22);
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
@@ -858,10 +858,10 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     margin: 0 !important;
 }
 
-/* khung chat: cao theo nội dung (tối thiểu 360px), không để trống 70% màn hình khi mới có vài tin */
+/* khung chat: cao vừa đủ (280px–46vh) để hàng nút "Mở nhanh" bên dưới luôn lộ ngay trên màn hình */
 .stApp .chat-viewport-tall {
-    min-height: 360px !important;
-    max-height: 64vh !important;
+    min-height: 280px !important;
+    max-height: 46vh !important;
     background: #FAF9F6 !important;
 }
 
@@ -1293,3 +1293,15 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     color: #84470F !important;
     border: 1px solid #E8C36A !important;
 }
+
+/* Tab Thủy văn: 4 thẻ số cao bằng nhau khi nằm một hàng (thẻ có dòng phụ dài không còn lồi xuống). */
+@media (min-width: 900px) {
+    .stat-card { min-height: 128px; }
+}
+.hydro-empty-text {
+    margin: 4px 0 0;
+    font-size: var(--fs-body, 0.95rem);
+    color: var(--muted-text-on-page, #545E6B);
+}
+/* Khung chat khi mới có lời chào: không giữ 360px trống. */
+.stApp .chat-viewport-tall.chat-viewport-compact { min-height: 0 !important; }

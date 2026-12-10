@@ -15,12 +15,18 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.ai.area_status import AREA_REFERENCES, is_area_status_question
 from src.ai.fallback_rules import StaticFallbackExtractor, strip_route_vehicle_suffix
-from src.ai.guardrails import detect_prompt_injection, normalize_for_security
+from src.ai.guardrails import is_blocked_user_input, normalize_for_security
 from src.ai.intent_extractor import GeminiIntentExtractor
 from src.ai.llm_provider import execute_llm_request
 from src.ai.place_resolution import PlaceResolution, _distance, resolve_place
 from src.deterministic.rain_mapping import explicit_rain_level
-from src.schemas.pipeline_schemas import ExtractedIntent, FloodReportStatus, RainLevel, VehicleType
+from src.schemas.pipeline_schemas import (
+    ExtractedIntent,
+    FloodReportStatus,
+    MAX_USER_QUERY_CHARS,
+    RainLevel,
+    VehicleType,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -662,6 +668,48 @@ def _resolve_flood_choice(raw_query: str, context: ChatContext, source: str) -> 
     )
 
 
+_OUT_OF_SCOPE_AREA_LABELS: Tuple[Tuple[str, str], ...] = (
+    ("pho di bo nguyen hue", "Phố đi bộ Nguyễn Huệ (Quận 1)"),
+    ("cho ben thanh", "Chợ Bến Thành (Quận 1)"),
+    ("san bay tan son nhat", "Sân bay Tân Sơn Nhất"),
+    ("tan son nhat", "khu vực Tân Sơn Nhất"),
+    ("ho guom", "Hồ Gươm (Hà Nội)"),
+    ("ha noi", "Hà Nội"),
+    ("da nang", "Đà Nẵng"),
+    ("can tho", "Cần Thơ"),
+    ("hai phong", "Hải Phòng"),
+    ("vung tau", "Vũng Tàu"),
+    ("binh duong", "Bình Dương"),
+    ("dong nai", "Đồng Nai"),
+    ("thu duc", "TP. Thủ Đức"),
+    ("binh thanh", "Quận Bình Thạnh"),
+    ("go vap", "Quận Gò Vấp"),
+    ("phu nhuan", "Quận Phú Nhuận"),
+    ("tan binh", "Quận Tân Bình"),
+    ("tan phu", "Quận Tân Phú"),
+    ("binh tan", "Quận Bình Tân"),
+    ("quan 10", "Quận 10"),
+    ("quan 11", "Quận 11"),
+    ("quan 12", "Quận 12"),
+    ("quan 1", "Quận 1"),
+    ("quan 2", "Quận 2"),
+    ("quan 3", "Quận 3"),
+    ("quan 4", "Quận 4"),
+    ("quan 5", "Quận 5"),
+    ("quan 6", "Quận 6"),
+    ("quan 9", "Quận 9"),
+)
+
+
+def _out_of_scope_area_label(normalized_text: str) -> Optional[str]:
+    """Nhận diện khu vực/tỉnh thành ngoài phạm vi Quận 7, Quận 8 & Nhà Bè."""
+    padded = f" {normalized_text} "
+    for token, display in _OUT_OF_SCOPE_AREA_LABELS:
+        if f" {token} " in padded:
+            return display
+    return None
+
+
 def _result_from_model(raw_query: str, parsed: SemanticTurn, context: ChatContext) -> ChatTurnResult:
     """Validate model slots against user text before applying conversation state."""
     normalized_query = normalize_for_security(raw_query)
@@ -692,6 +740,19 @@ def _result_from_model(raw_query: str, parsed: SemanticTurn, context: ChatContex
         return ChatTurnResult(parsed.kind, next_context, reply=reply, source="llm")
     if parsed.kind == ChatKind.WEATHER:
         area = _area(raw_query, parsed, context)
+        if area is None:
+            outside = _out_of_scope_area_label(normalized_query)
+            if outside is not None:
+                return ChatTurnResult(
+                    ChatKind.WEATHER,
+                    replace(context, pending_task=PendingTask.NONE, report_location=None),
+                    area=None,
+                    source="llm",
+                    clarification=(
+                        f"Xin lỗi, {outside} hiện nằm ngoài phạm vi dữ liệu. "
+                        "Hệ thống chỉ hỗ trợ tra cứu ngập, thời tiết và tìm đường tại Quận 7, Quận 8 và Nhà Bè."
+                    ),
+                )
         return ChatTurnResult(ChatKind.WEATHER, replace(
                                   context, area=area or context.area,
                                   pending_task=(PendingTask.WEATHER if area is None else PendingTask.NONE),
@@ -1040,6 +1101,18 @@ def _fallback_turn(raw_query: str, context: ChatContext) -> ChatTurnResult:
         not intent.is_community_report or _is_status_question(raw_query)
     ):
         area = _area_in_text(text)
+        if area is None:
+            outside = _out_of_scope_area_label(text)
+            if outside is not None:
+                return ChatTurnResult(
+                    ChatKind.WEATHER,
+                    replace(context, pending_task=PendingTask.NONE, report_location=None),
+                    area=None,
+                    clarification=(
+                        f"Xin lỗi, {outside} hiện nằm ngoài phạm vi dữ liệu. "
+                        "Hệ thống chỉ hỗ trợ tra cứu ngập, thời tiết và tìm đường tại Quận 7, Quận 8 và Nhà Bè."
+                    ),
+                )
         needs_depth_location = (
             area is None and context.area is None
             and StaticFallbackExtractor.qualitative_report_status(text) is not None
@@ -1176,7 +1249,17 @@ def understand_chat_turn(
     """Interpret one user message, escalating only uncertain model results."""
     started = time.perf_counter()
     context = _current_context(context)
-    if detect_prompt_injection(raw_query):
+    if len(raw_query) > MAX_USER_QUERY_CHARS:
+        return ChatTurnResult(
+            ChatKind.UNSUPPORTED,
+            context,
+            source="input_too_long",
+            clarification=(
+                f"Câu hỏi quá dài ({len(raw_query)} ký tự). "
+                f"Bạn vui lòng rút gọn còn tối đa {MAX_USER_QUERY_CHARS} ký tự nhé."
+            ),
+        )
+    if is_blocked_user_input(raw_query, (groq_api_key,)):
         return ChatTurnResult(ChatKind.UNSUPPORTED, context)
     offline = force_fallback or model_choice == "offline"
     if context.pending_task in (PendingTask.REPORT, PendingTask.FLOOD_CHOICE, PendingTask.FLOOD_LOOKUP,

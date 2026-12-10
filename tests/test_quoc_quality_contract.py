@@ -8,7 +8,7 @@ from src.ai.intent_extractor import GeminiIntentExtractor
 from src.ai.fallback_rules import StaticFallbackExtractor
 from src.deterministic.route_verifier import verify_selected_edges
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
-from src.schemas.pipeline_schemas import ExtractedIntent, FloodReport, RouteBranch
+from src.schemas.pipeline_schemas import ExtractedIntent, FloodReport, FloodReportStatus, RouteBranch
 
 
 @pytest.mark.parametrize("raw,expected", [(True, True), (False, False), ("  TRUE  ", True), (" false ", False)])
@@ -27,6 +27,40 @@ def test_false_string_clears_report_fields():
     assert intent.is_community_report is False
     assert intent.report_location is None
     assert intent.report_depth_cm is None
+
+
+def test_report_status_only_uses_representative_provenance():
+    intent = ExtractedIntent(is_community_report=True, report_flood_status="deep")
+    assert intent.report_depth_cm == 40.0
+    assert intent.report_depth_source == "representative"
+
+
+def test_report_depth_marks_user_numeric_provenance():
+    intent = ExtractedIntent(is_community_report=True, report_depth_cm=35)
+    assert intent.report_flood_status is FloodReportStatus.DEEP
+    assert intent.report_depth_source == "user_numeric"
+
+
+def test_non_report_payload_ignores_invalid_report_fields():
+    """Field REPORT rác từ LLM không được làm hỏng câu hỏi tìm đường."""
+    intent = ExtractedIntent(
+        is_community_report=False,
+        report_location="RMIT",
+        report_depth_cm=300,
+        report_flood_status="bogus",
+        origin="Lotte Mart Q7",
+        destination="RMIT",
+    )
+    assert (intent.origin, intent.destination) == ("Lotte Mart Q7", "RMIT")
+    assert intent.report_location is None
+    assert intent.report_depth_cm is None
+    assert intent.report_flood_status is None
+    assert intent.report_depth_source == "unknown"
+
+
+def test_report_depth_out_of_range_still_rejected_for_reports():
+    with pytest.raises(ValidationError):
+        ExtractedIntent(is_community_report=True, report_depth_cm=250)
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -1, 201])

@@ -25,6 +25,7 @@ from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
 from src.ui.auth_panel import is_authenticated_reporter
 from src.ui.browser_reporter_id import browser_reporter_id, resolve_reporter_id
 from src.ui.browser_route_memory import browser_route_memory, parse_saved_route, route_to_store
+from src.ui.hf_chat_panel import render_hf_chat_copilot_panel
 from src.ui.liquid_glass_theme import render_chat_history
 from src.ui.my_location import ERROR_MESSAGES as LOCATION_ERRORS, coords_from_payload, render_my_location_button
 from src.ui.report_location import ReportPlace, place_caption, resolve_report_place
@@ -37,6 +38,21 @@ from src.ui.session_actions import (
 from src.ui.translate_service import tr, translate_bulk, translate_text
 
 
+def report_age_seconds(raw_ts: Optional[str]) -> Optional[float]:
+    """Tuổi của báo cáo (giây) từ timestamp SQLite `YYYY-MM-DD HH:MM:SS`; None nếu thiếu hoặc sai dạng."""
+    if not raw_ts or not str(raw_ts).strip():
+        return None
+    try:
+        dt_parsed = datetime.strptime(str(raw_ts).strip()[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    now_local = datetime.now()
+    # Chọn mốc chênh lệch dương nhỏ nhất giữa UTC (mặc định của SQLite CURRENT_TIMESTAMP) và giờ Local
+    diffs = [abs((now_utc - dt_parsed).total_seconds()), abs((now_local - dt_parsed).total_seconds())]
+    return max(0.0, min(diffs))
+
+
 def format_relative_time_vn(raw_ts: Optional[str]) -> str:
     """
     Chuyển đổi chuỗi timestamp từ SQLite (`YYYY-MM-DD HH:MM:SS`) sang định dạng tương đối
@@ -44,27 +60,19 @@ def format_relative_time_vn(raw_ts: Optional[str]) -> str:
     """
     if not raw_ts or not str(raw_ts).strip():
         return "Vừa xong"
-    ts_clean = str(raw_ts).strip()
-    try:
-        dt_parsed = datetime.strptime(ts_clean[:19], "%Y-%m-%d %H:%M:%S")
-        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
-        now_local = datetime.now()
-        # Chọn mốc chênh lệch dương nhỏ nhất giữa UTC (mặc định của SQLite CURRENT_TIMESTAMP) và giờ Local
-        diffs = [abs((now_utc - dt_parsed).total_seconds()), abs((now_local - dt_parsed).total_seconds())]
-        diff_sec = max(0.0, min(diffs))
-
-        if diff_sec < 90:
-            return "Vừa xong"
-        minutes = int(diff_sec // 60)
-        if minutes < 60:
-            return f"{minutes} phút trước"
-        hours = int(minutes // 60)
-        if hours < 24:
-            return f"{hours} giờ trước"
-        days = int(hours // 24)
-        return f"{days} ngày trước"
-    except Exception:
-        return ts_clean
+    diff_sec = report_age_seconds(raw_ts)
+    if diff_sec is None:
+        return str(raw_ts).strip()
+    if diff_sec < 90:
+        return "Vừa xong"
+    minutes = int(diff_sec // 60)
+    if minutes < 60:
+        return f"{minutes} phút trước"
+    hours = int(minutes // 60)
+    if hours < 24:
+        return f"{hours} giờ trước"
+    days = int(hours // 24)
+    return f"{days} ngày trước"
 
 
 def resolve_display_road_name(row: dict) -> str:
@@ -94,9 +102,9 @@ def _sync_browser_route_memory() -> None:
                 st.session_state["chat_context"] = restored
             st.session_state["chat_memory_loaded"] = True
         if st.session_state["chat_memory_command"] != "read":
+            # Giữ nguyên request_id đã ack để lần gửi chat kế tiếp không bị component JS rerun hủy giữa chừng.
             st.session_state["chat_memory_command"] = "read"
             st.session_state["chat_memory_route"] = None
-            st.session_state["chat_memory_request_id"] += 1
 
     st.markdown(
         f"""
@@ -119,6 +127,8 @@ def _sync_browser_route_memory() -> None:
             st.session_state["chat_memory_request_id"] += 1
             st.session_state["chat_memory_command"] = "clear"
             st.session_state["chat_memory_route"] = None
+            for k in ("hf_chat_last_intent", "hf_chat_last_summary", "hf_chat_last_translation"):
+                st.session_state.pop(k, None)
             st.rerun()
 
 
@@ -168,7 +178,7 @@ def _render_followups_and_question_bank(last_assistant_msg: Any, msg_count: int)
     quick_chat_prompt: Optional[str] = None
     follow_ups = (getattr(last_assistant_msg, "follow_up_prompts", None) or [])[:4] if last_assistant_msg else []
     if follow_ups:
-        st.caption("Bạn có thể hỏi tiếp:")
+        st.caption("Bạn có thể hỏi, ví dụ:" if msg_count <= 1 else "Bạn có thể hỏi tiếp:")
         fu_col1, fu_col2 = st.columns(2, gap="small")
         for fu_idx, fu_text in enumerate(follow_ups):
             target_col = fu_col1 if fu_idx % 2 == 0 else fu_col2
@@ -501,7 +511,7 @@ def _render_feedback_timeline(recent_logs: list) -> None:
     st.markdown(
         f"""
         <div class="saas-section-title" style="font-size:14.5px; margin-top:12px; margin-bottom:4px;">
-            <span>{html.escape(tr("Báo cáo gần đây"))}</span>
+            <span>{html.escape(tr("Báo cáo mới nhất"))}</span>
         </div>
         """,
         unsafe_allow_html=True,
@@ -517,6 +527,12 @@ def _render_feedback_timeline(recent_logs: list) -> None:
             unsafe_allow_html=True,
         )
         return
+
+    # Báo cáo mới nhất đã quá 24 giờ: nói rõ để không ai hiểu nhầm là tình hình ngập lúc này.
+    ages = [report_age_seconds(r.get("timestamp") or r.get("created_at")) for r in recent_logs[:6]]
+    known_ages = [a for a in ages if a is not None]
+    if known_ages and min(known_ages) >= 24 * 3600:
+        st.caption("Chưa có báo cáo nào trong 24 giờ qua. Các báo cáo dưới đây đã cũ, chỉ để tham khảo.")
 
     badge_styles = {
         "deep": ("var(--risk-high)", lambda d: f'<span class="badge-risk-high">Ngập sâu · {d:.0f} cm</span>'),
@@ -581,20 +597,8 @@ def _logs_to_report_texts(recent_logs: list) -> list[str]:
 def _render_huggingface_community_analyzer(recent_logs: list) -> None:
     """Khung phân tích sắc thái & chủ đề báo cáo cộng đồng bằng Hugging Face Inference API."""
     hf_svc = HuggingFaceCommunityService()
-    is_live = hf_svc.is_configured()
 
-    with st.expander("Phân tích phản hồi cộng đồng (Hugging Face)", icon=":material/psychology:", expanded=True):
-        if is_live:
-            st.success(
-                f"Đã kết nối Hugging Face Inference API (`{DEFAULT_SENTIMENT_MODEL}` & `{DEFAULT_ZERO_SHOT_MODEL}`).",
-                icon="🟢",
-            )
-        else:
-            st.info(
-                "Đang chạy chế độ mô phỏng ngoại tuyến (chưa cấu hình `HF_TOKEN` trong `.env`). "
-                "Vẫn dùng đầy đủ luồng phân loại sắc thái & chủ đề ngập.",
-                icon="🟡",
-            )
+    with st.expander("Phân tích phản hồi cộng đồng (Hugging Face)", icon=":material/psychology:", expanded=False):
 
         sample_reports = [
             "Đường Huỳnh Tấn Phát đoạn Phú Thuận ngập sâu nửa bánh xe, xe chết máy nhiều.",
@@ -743,6 +747,8 @@ def render_page_ai_and_crowdsourcing(
                 force_offline=bool(st.session_state.get("force_offline_mode", False)),
             )
             st.rerun()
+
+        render_hf_chat_copilot_panel(st.session_state.get("chat_messages", []))
 
     with col_crowd:
         with st.container(border=True):

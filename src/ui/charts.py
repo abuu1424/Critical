@@ -725,9 +725,15 @@ def build_tide_schedule_chart(rows: List[Dict[str, Any]], now: datetime) -> Opti
             line=dict(color=color, width=1.4, dash="dash"), hoverinfo="skip",
         ))
     fig.add_vline(x=hour, line_dash="dash", line_color="#4A5361", line_width=1.4)
+    # Chấm tròn đánh dấu mực nước lúc này trên đường; nhãn đặt ở mép trên khung để không đè lên đường triều.
+    fig.add_trace(go.Scatter(
+        x=[hour], y=[now_level], mode="markers", showlegend=False, hoverinfo="skip",
+        marker=dict(size=9, color="#1F5F99", line=dict(color="#FFFFFF", width=2)),
+    ))
     fig.add_annotation(
-        x=hour, y=min(1.9, now_level + 0.12), text=f"<b>Bây giờ: {now_level:.2f} m</b>", showarrow=False,
-        bgcolor="#1B2430", borderpad=3, font=dict(size=11, color="#FFFFFF", family=SAAS_FONT_STACK),
+        x=hour, y=1.0, yref="paper", yanchor="bottom", text=f"<b>Bây giờ: {now_level:.2f} m</b>",
+        showarrow=False, bgcolor="#1B2430", borderpad=3,
+        font=dict(size=11, color="#FFFFFF", family=SAAS_FONT_STACK),
     )
     levels = [v for _, v in points]
     fig.update_layout(
@@ -738,7 +744,7 @@ def build_tide_schedule_chart(rows: List[Dict[str, Any]], now: datetime) -> Opti
                    gridcolor="#F1EFEA", tickfont=dict(color="#3A4350", size=11)),
         paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF",
         font=dict(family=SAAS_FONT_STACK, color="#1B2430"),
-        height=350, margin=dict(t=20, r=20, b=80, l=60),
+        height=350, margin=dict(t=34, r=20, b=80, l=60),
         legend=dict(orientation="h", y=-0.28, x=0.0, font=dict(color="#1B2430", size=12)),
         hoverlabel=dict(bgcolor="#FFFFFF", bordercolor="#CFCAC0",
                         font=dict(family=SAAS_FONT_STACK, size=12, color="#1B2430")),

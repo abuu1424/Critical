@@ -301,19 +301,6 @@ def parse_open_meteo(data: Dict[str, Any], area: Area, model: str, fetched_at: d
         label=label,
         icon=icon_name(group, is_day),
     )
-    hourly: List[HourPoint] = []
-    h = data.get("hourly") or {}
-    for i, t in enumerate(h.get("time") or []):
-        lab, grp = describe_wmo(_at(h.get("weather_code"), i))
-        day_flag = _at(h.get("is_day"), i)
-        hourly.append(HourPoint(
-            time=_local(t),
-            temperature_c=_num(_at(h.get("temperature_2m"), i)),
-            precipitation_mm=_num(_at(h.get("precipitation"), i)),
-            precipitation_probability=_num(_at(h.get("precipitation_probability"), i)),
-            label=lab,
-            icon=icon_name(grp, bool(day_flag) if day_flag is not None else True),
-        ))
     daily: List[DayPoint] = []
     d = data.get("daily") or {}
     for i, t in enumerate(d.get("time") or []):
@@ -330,6 +317,28 @@ def parse_open_meteo(data: Dict[str, Any], area: Area, model: str, fetched_at: d
             sunrise=_local(sunrise) if sunrise else None,
             sunset=_local(sunset) if sunset else None,
             uv_index_max=_num(_at(d.get("uv_index_max"), i)),
+        ))
+    sun_times = {dp.day: (dp.sunrise, dp.sunset) for dp in daily}
+    hourly: List[HourPoint] = []
+    h = data.get("hourly") or {}
+    for i, t in enumerate(h.get("time") or []):
+        lab, grp = describe_wmo(_at(h.get("weather_code"), i))
+        day_flag = _at(h.get("is_day"), i)
+        hour_time = _local(t)
+        # Ngày/đêm theo giờ mọc/lặn của chính ngày đó: cờ is_day theo giờ của Open-Meteo có lúc lệch
+        # ở giờ giáp mặt trời mọc (VD: 06 giờ hiện mặt trăng dù 05:59 đã mọc).
+        rise, set_ = sun_times.get(hour_time.date(), (None, None))
+        if rise is not None and set_ is not None:
+            hour_is_day = rise <= hour_time < set_
+        else:
+            hour_is_day = bool(day_flag) if day_flag is not None else True
+        hourly.append(HourPoint(
+            time=hour_time,
+            temperature_c=_num(_at(h.get("temperature_2m"), i)),
+            precipitation_mm=_num(_at(h.get("precipitation"), i)),
+            precipitation_probability=_num(_at(h.get("precipitation_probability"), i)),
+            label=lab,
+            icon=icon_name(grp, hour_is_day),
         ))
     return Forecast(
         provider="open_meteo",
