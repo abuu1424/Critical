@@ -52,6 +52,9 @@ class RouteBranch(str, Enum):
 SHALLOW_MAX_DEPTH_CM = 20.0
 MAX_REPORT_DEPTH_CM = 200.0
 
+# Gioi han do dai cau hoi nguoi dung, dung chung cho schema va lop UI.
+MAX_USER_QUERY_CHARS = 500
+
 
 
 def parse_boolean(value: Any) -> bool:
@@ -110,7 +113,12 @@ class UserRequest(BaseModel):
     """Dau vao tu nguoi dung."""
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
-    raw_query: str = Field(..., min_length=2, max_length=500, description="Cau hoi tieng Viet tu nhien")
+    raw_query: str = Field(
+        ...,
+        min_length=2,
+        max_length=MAX_USER_QUERY_CHARS,
+        description="Cau hoi tieng Viet tu nhien",
+    )
     session_id: Optional[str] = Field(None, description="ID phien hoi thoai")
 
 
@@ -148,8 +156,9 @@ class ExtractedIntent(BaseModel):
         Dam bao 3 field REPORT luon nhat quan khi is_community_report = true:
         - Co `report_depth_cm` -> suy lai `report_flood_status` tu do sau.
         - Chi co `report_flood_status` -> dien `report_depth_cm` dai dien.
-        - Gia tri do sau ngoai [0, 200] cm -> bo qua (coi nhu khong co so lieu).
-        Khong dong vao cau hoi tim duong thong thuong (is_community_report = false).
+        - Payload khong phai bao cao -> bo qua toan bo field REPORT truoc khi validate,
+          ke ca khi field do chua gia tri rac tu LLM.
+        - Bao cao co do sau ngoai [0, 200] cm -> tu choi de extractor fallback xu ly.
         """
         if not isinstance(data, dict):
             return data
@@ -158,22 +167,29 @@ class ExtractedIntent(BaseModel):
         for name in ("is_community_report", "is_valid_traffic_query", "asks_absolute_guarantee"):
             if name in payload:
                 payload[name] = parse_boolean(payload[name])
-        depth = payload.get("report_depth_cm")
-        status = payload.get("report_flood_status")
-        if depth is not None:
-            depth = parse_depth(depth)
-        if status is not None:
-            status = FloodReportStatus(status)
+
+        # Cau hoi tim duong thong thuong: xoa field REPORT truoc khi parse de khong
+        # nem loi vi du lieu rac khong lien quan.
         if not payload.get("is_community_report", False):
             payload.update(report_location=None, report_flood_status=None,
                            report_depth_cm=None, report_depth_source="unknown")
             return payload
+
+        depth = payload.get("report_depth_cm")
+        status = payload.get("report_flood_status")
+        source = payload.get("report_depth_source")
         if depth is not None:
+            depth = parse_depth(depth)
             payload["report_depth_cm"] = depth
             payload["report_flood_status"] = FloodReportStatus.from_depth_cm(depth)
+            if source in (None, "", "unknown"):
+                payload["report_depth_source"] = "user_numeric"
         elif status is not None:
+            status = FloodReportStatus(status)
             payload["report_depth_cm"] = status.default_depth_cm
             payload["report_flood_status"] = status
+            if source in (None, "", "unknown"):
+                payload["report_depth_source"] = "representative"
         return payload
 
 

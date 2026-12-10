@@ -1,6 +1,7 @@
 """Quản lý session state, tìm đường từ form, xử lý hội thoại AI và gợi ý địa chỉ."""
 
 import inspect
+import logging
 import os
 import time
 from dataclasses import replace
@@ -15,11 +16,18 @@ from src.ai.conversation_context import (
     understand_chat_turn,
 )
 from src.orchestrator.pipeline_orchestrator import FloodPipelineOrchestrator
-from src.schemas.pipeline_schemas import ExtractedIntent, RainLevel, VehicleType
+from src.schemas.pipeline_schemas import (
+    ExtractedIntent,
+    MAX_USER_QUERY_CHARS,
+    RainLevel,
+    VehicleType,
+)
 from src.ui.address_autocomplete import AddressSuggestion, get_autocomplete_service
 from src.ui.browser_route_memory import route_to_store
 from src.ui.chat_assistant import ChatMessage, process_user_chat_turn
 from src.ui.vn_time import now_vn
+
+logger = logging.getLogger(__name__)
 
 PAGE_KEYS = ["PAGE_MAP", "PAGE_AI_REPORT", "PAGE_HYDROLOGY", "PAGE_WEATHER"]
 # Trang khác nhờ tab Bản đồ chạy tuyến mẫu: giá trị là trang cần quay lại sau khi tìm đường xong.
@@ -254,6 +262,21 @@ def handle_user_chat_submit(
         return
 
     now_str = now_vn().strftime("%H:%M")
+    if len(cleaned) > MAX_USER_QUERY_CHARS:
+        st_module.session_state["chat_messages"].append(
+            ChatMessage(
+                role="assistant",
+                content=(
+                    f"Câu hỏi quá dài ({len(cleaned)} ký tự). "
+                    f"Bạn vui lòng rút gọn còn tối đa {MAX_USER_QUERY_CHARS} ký tự nhé."
+                ),
+                timestamp=now_str,
+                badge="⚠️ Câu hỏi quá dài",
+                branch_code="CLARIFY",
+            )
+        )
+        return
+
     user_msg = ChatMessage(role="user", content=cleaned, timestamp=now_str)
 
     active_model = "auto"
@@ -288,12 +311,14 @@ def handle_user_chat_submit(
                 chat_kwargs["ui_surface"] = ui_surface
             assistant_msg, new_trace = process_chat_fn(**chat_kwargs)
     except Exception:
+        logger.exception("Chat turn failed")
         st_module.session_state["chat_messages"].append(user_msg)
         st_module.session_state["chat_messages"].append(
             ChatMessage(
                 role="assistant",
                 content="Trợ lý tạm thời chưa xử lý kịp câu hỏi này. Bạn vui lòng gửi lại giúp mình nhé.",
                 timestamp=now_str,
+                badge="⚠️ Lỗi xử lý",
                 branch_code="CLARIFY",
             )
         )
@@ -320,7 +345,8 @@ def handle_user_chat_submit(
     ):
         assistant_msg.content += "\nĐang dùng chế độ dự phòng."
     st_module.session_state["chat_messages"].append(assistant_msg)
-    if new_trace is not None:
+    # Keep the displayed route when chat returns a flood-report receipt.
+    if new_trace is not None and new_trace.decision.branch.value != "report":
         st_module.session_state["last_trace"] = new_trace
         if new_trace.decision.branch.value == "clarify":
             st_module.session_state["chat_context"] = replace(understood.context, pending_task=PendingTask.ROUTE)

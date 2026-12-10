@@ -15,12 +15,18 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.ai.area_status import AREA_REFERENCES, is_area_status_question
 from src.ai.fallback_rules import StaticFallbackExtractor, strip_route_vehicle_suffix
-from src.ai.guardrails import detect_prompt_injection, normalize_for_security
+from src.ai.guardrails import is_blocked_user_input, normalize_for_security
 from src.ai.intent_extractor import GeminiIntentExtractor
 from src.ai.llm_provider import execute_llm_request
 from src.ai.place_resolution import PlaceResolution, _distance, resolve_place
 from src.deterministic.rain_mapping import explicit_rain_level
-from src.schemas.pipeline_schemas import ExtractedIntent, FloodReportStatus, RainLevel, VehicleType
+from src.schemas.pipeline_schemas import (
+    ExtractedIntent,
+    FloodReportStatus,
+    MAX_USER_QUERY_CHARS,
+    RainLevel,
+    VehicleType,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1243,7 +1249,17 @@ def understand_chat_turn(
     """Interpret one user message, escalating only uncertain model results."""
     started = time.perf_counter()
     context = _current_context(context)
-    if detect_prompt_injection(raw_query):
+    if len(raw_query) > MAX_USER_QUERY_CHARS:
+        return ChatTurnResult(
+            ChatKind.UNSUPPORTED,
+            context,
+            source="input_too_long",
+            clarification=(
+                f"Câu hỏi quá dài ({len(raw_query)} ký tự). "
+                f"Bạn vui lòng rút gọn còn tối đa {MAX_USER_QUERY_CHARS} ký tự nhé."
+            ),
+        )
+    if is_blocked_user_input(raw_query, (groq_api_key,)):
         return ChatTurnResult(ChatKind.UNSUPPORTED, context)
     offline = force_fallback or model_choice == "offline"
     if context.pending_task in (PendingTask.REPORT, PendingTask.FLOOD_CHOICE, PendingTask.FLOOD_LOOKUP,

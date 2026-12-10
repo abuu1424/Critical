@@ -5,7 +5,7 @@ Hoạt động 100% Tất định (Deterministic) & Offline khi mất kết nố
 
 import re
 from typing import Optional, Tuple
-from src.ai.guardrails import INJECTION_SUBSTRINGS, detect_prompt_injection, normalize_for_security
+from src.ai.guardrails import detect_prompt_injection, normalize_for_security
 from src.schemas.pipeline_schemas import (
     ExtractedIntent,
     FloodReport,
@@ -170,9 +170,6 @@ class StaticFallbackExtractor:
             key=len, reverse=True,
         )
     ))
-
-    # Từ khóa được quản lý tập trung tại src/ai/guardrails.py (đã chuẩn hóa, không dấu).
-    INJECTION_OR_INVALID_KEYWORDS = list(INJECTION_SUBSTRINGS)
 
     # Từ khóa báo cáo ngập cộng đồng tường minh
     EXPLICIT_REPORT_PREFIXES = [
