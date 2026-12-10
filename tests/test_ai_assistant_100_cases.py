@@ -14,6 +14,7 @@ import requests
 
 from src.ai.area_status import AREA_REFERENCES
 from src.ai.conversation_context import ChatContext
+from src.ai.llm_provider import ProviderHTTPError
 from src.ai.question_bank import get_question_categories
 from src.database.db_manager import DatabaseManager
 from src.database.open_meteo_rain import OpenMeteoRainService
@@ -645,6 +646,36 @@ def test_chat_safety_followup_uses_the_route_that_the_chat_actually_computed(
     updated = state.session_state["last_trace"]
     assert (updated.intent.origin, updated.intent.destination) == ("RMIT", "SECC")
     assert updated.intent.vehicle_type is VehicleType.MOTORBIKE
+
+
+@pytest.mark.parametrize("error", (
+    pytest.param(ProviderHTTPError(503), id="api-unavailable"),
+    pytest.param(requests.ConnectionError(), id="network-disconnected"),
+))
+def test_chat_provider_outage_uses_static_route(
+    error: Exception, orchestrator: FloodPipelineOrchestrator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Route the screenshot's exact query without relying on network services."""
+    monkeypatch.setenv("GROQ_API_KEY", "offline-test-placeholder")
+    monkeypatch.setenv("RAIN_LIVE_ENABLED", "1")
+    provider = Mock(side_effect=error)
+    rain = Mock(side_effect=AssertionError("Fallback must skip live weather"))
+    monkeypatch.setattr("src.ai.llm_provider.call_groq_rest", provider)
+    monkeypatch.setattr(orchestrator.rain_service, "fetch", rain)
+    state = _session()
+
+    reply = _send(state, orchestrator, "tu cau phu my ve cho tan thuan bang xe tay ga", offline=False)
+
+    assert reply.branch_code in ROUTE_ANSWERS, reply.content
+    assert "Đang dùng chế độ dự phòng." in reply.content
+    trace = state.session_state["last_trace"]
+    assert trace is not None and trace.computation is not None
+    assert (trace.intent.origin, trace.intent.destination) == ("cau phu my", "cho tan thuan")
+    assert trace.intent.vehicle_type is VehicleType.SCOOTER
+    assert trace.rain_context["source"] == "default"
+    assert provider.call_count == 2
+    rain.assert_not_called()
+    assert orchestrator.db_manager.get_recent_user_feedback() == []
 
 
 @pytest.mark.parametrize("mode", ("online", "timeout", "offline"))
