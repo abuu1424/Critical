@@ -224,6 +224,8 @@ Bộ máy gợi ý địa chỉ tự động kiểu Google Maps kết hợp CSDL
                         if not m:
                             continue
                         lon, lat = float(m.group(1)), float(m.group(2))
+                        if not is_within_south_saigon(lat, lon):
+                            continue
                         dist_label = _infer_district_label(lat, lon)
                         is_alley = norm_name.startswith("hem ") or norm_name.startswith("ngo ")
 
