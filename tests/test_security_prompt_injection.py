@@ -490,8 +490,10 @@ def test_handle_user_chat_submit_returns_friendly_error_for_overlong_input() -> 
         process_chat_fn=_forbidden,
     )
 
-    assert state["chat_messages"][-1].branch_code == "CLARIFY"
-    assert str(MAX_USER_QUERY_CHARS) in state["chat_messages"][-1].content
+    message, = state["chat_messages"]
+    assert message.role == "assistant"
+    assert message.branch_code == "CLARIFY"
+    assert str(MAX_USER_QUERY_CHARS) in message.content
 
 
 def test_understand_blocks_pasted_secret_before_provider(monkeypatch: pytest.MonkeyPatch) -> None:

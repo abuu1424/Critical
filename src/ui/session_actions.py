@@ -260,10 +260,6 @@ def handle_user_chat_submit(
         return
 
     now_str = now_vn().strftime("%H:%M")
-    st_module.session_state["chat_messages"].append(
-        ChatMessage(role="user", content=cleaned, timestamp=now_str)
-    )
-
     if len(cleaned) > MAX_USER_QUERY_CHARS:
         st_module.session_state["chat_messages"].append(
             ChatMessage(
@@ -279,6 +275,9 @@ def handle_user_chat_submit(
         )
         return
 
+    st_module.session_state["chat_messages"].append(
+        ChatMessage(role="user", content=cleaned, timestamp=now_str)
+    )
     active_model = "auto"
     groq_k = os.getenv("GROQ_API_KEY", "").strip() or None
     st_module.session_state.pop("chat_quick_topic", None)
@@ -346,7 +345,8 @@ def handle_user_chat_submit(
     ):
         assistant_msg.content += "\nĐang dùng chế độ dự phòng."
     st_module.session_state["chat_messages"].append(assistant_msg)
-    if new_trace is not None:
+    # Keep the displayed route when chat returns a flood-report receipt.
+    if new_trace is not None and new_trace.decision.branch.value != "report":
         st_module.session_state["last_trace"] = new_trace
         if new_trace.decision.branch.value == "clarify":
             st_module.session_state["chat_context"] = replace(understood.context, pending_task=PendingTask.ROUTE)
