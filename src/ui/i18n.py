@@ -419,14 +419,23 @@ def _translate_en_dynamic(core: str) -> Optional[str]:
     if m:
         return f"From {m.group(1)} to {m.group(2)}{m.group(3)}"
 
-    m = re.match(r"^Tìm đường:\s*(.+?)\s*→\s*(.+?)\s*\((.+)\)$", core)
+    m = re.match(r"^Tìm đường:\s*(.+?)\s*[→➔]\s*(.+?)\s*\((.+)\)$", core)
     if m:
         orig, dest, meta = m.group(1), m.group(2), m.group(3)
         parts_en = []
         for chunk in meta.split(","):
             c_strip = chunk.strip()
+            tide_tail = ""
+            m_tide = re.search(r"\(\s*kèm triều cường Phú An\s+([^)]+)\)\s*$", c_strip, re.I)
+            if m_tide:
+                tide_val = re.sub(r"(\d)m$", r"\1 m", m_tide.group(1).strip())
+                tide_tail = f" (with Phu An high tide {tide_val})"
+                c_strip = c_strip[:m_tide.start()].strip()
             c_low = c_strip.lower()
-            parts_en.append(_EN_VEHICLE_PHRASES.get(c_low) or _EN_RAIN_PHRASES.get(c_low) or c_strip)
+            if c_low.startswith("trời "):
+                c_low = c_low[5:].strip()
+            translated_part = _EN_VEHICLE_PHRASES.get(c_low) or _EN_RAIN_PHRASES.get(c_low) or c_strip
+            parts_en.append(f"{translated_part}{tide_tail}")
         return f"Find route: {orig} → {dest} ({', '.join(parts_en)})"
 
     m = re.match(r"^Đường (.+?) có những điểm ngập lịch sử nào và nguyên nhân gì\??$", core)
@@ -466,6 +475,44 @@ def _translate_en_dynamic(core: str) -> Optional[str]:
             rest_en = t(rest_en, "en")
         tail = f" {rest_en}" if rest_en else ""
         return f"Rain {mm_val} mm/h ({rain_en}) at {time_lbl} at the route midpoint.{tail}"
+
+    m = re.match(
+        r"^(Không mưa|Mưa nhỏ|Mưa vừa|Mưa lớn)\s*\(hệ số ([^)]+)\):\s*"
+        r"mỗi đoạn lấy độ trũng của mặt đường × ([^×]+) × ([^;]+);\s*(.+)\.$",
+        core,
+    )
+    if m:
+        rain_lbl, g1, mult_val, g2, tide_clause = m.groups()
+        rain_en_map = {
+            "Không mưa": "No rain",
+            "Mưa nhỏ": "Light rain",
+            "Mưa vừa": "Moderate rain",
+            "Mưa lớn": "Heavy rain",
+        }
+        rain_en = rain_en_map.get(rain_lbl, rain_lbl)
+        m_high = re.match(
+            r"^triều Phú An ([^ ]+) m,\s*cao hơn mức ([^ ]+) m nên cộng thêm khoảng (\d+(?:[.,]\d+)?) cm nước$",
+            tide_clause,
+        )
+        m_low = re.match(
+            r"^triều Phú An ([^ ]+) m,\s*chưa tới ([^ ]+) m nên chưa cộng nước triều$",
+            tide_clause,
+        )
+        if m_high:
+            tide_en = (
+                f"Phu An tide {m_high.group(1)} m, above {m_high.group(2)} m so about "
+                f"{m_high.group(3)} cm of tidal water is added"
+            )
+        elif m_low:
+            tide_en = f"Phu An tide {m_low.group(1)} m, below {m_low.group(2)} m so no tidal water is added"
+        elif "không có số triều cho giờ đi" in tide_clause:
+            tide_en = "no tide figure for the departure time, so tidal water is not added"
+        else:
+            tide_en = tide_clause
+        return (
+            f"{rain_en} (factor {g1}): each segment uses road depression × {mult_val.strip()} × {g2.strip()}; "
+            f"{tide_en}."
+        )
 
     return None
 

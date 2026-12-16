@@ -860,6 +860,11 @@ EN.update({
     "Làm mới": "Refresh",
     "Khu vực nguy hiểm: xóa vĩnh viễn tài khoản khỏi Firebase": "Danger zone: permanently delete account from Firebase",
     "Tôi chắc chắn muốn xóa tài khoản này": "I am sure I want to delete this account",
+    "Đang giữ triều giả lập {0} m khi đổi xe.": "Keeping simulated tide {0} m when switching vehicles.",
+    "Dùng lại triều thực tế": "Use live tide again",
+    "Dữ liệu hiện có: {0} điểm ngập lịch sử (Sở XD / HSDC / Báo chí) · {1} đoạn đường, trong đó {2} phân đoạn rủi ro (thuộc {3} tên đường) có ghi nhận ngập / trũng · {4} báo ngập của người dùng · Bảng triều: {5}/{6} → {7}/{8}/{9}.": "Current data: {0} historical flood spots (DoC / HSDC / Press) · {1} road segments, of which {2} risk segments (across {3} street names) have flood / low-spot records · {4} user flood reports · Tide table: {5}/{6} → {7}/{8}/{9}.",
+    "Dữ liệu hiện có: {0} điểm ngập lịch sử (Sở XD / HSDC / Báo chí) · {1} đoạn đường, trong đó {2} phân đoạn rủi ro (thuộc {3} tên đường) có ghi nhận ngập / trũng · {4} báo ngập của người dùng.": "Current data: {0} historical flood spots (DoC / HSDC / Press) · {1} road segments, of which {2} risk segments (across {3} street names) have flood / low-spot records · {4} user flood reports.",
+    "Dữ liệu hiện có: {0} đoạn đường, trong đó {1} phân đoạn rủi ro (thuộc {2} tên đường) có ghi nhận ngập / trũng · {3} báo ngập của người dùng · Bảng triều: {4}/{5} → {6}/{7}/{8}.": "Current data: {0} road segments, of which {1} risk segments (across {2} street names) have flood / low-spot records · {3} user flood reports · Tide table: {4}/{5} → {6}/{7}/{8}.",
     "Bản đồ tình hình ngập": "Flood overview map",
     "Gợi ý hỏi tiếp:": "Follow-up suggestions:",
     "Báo ngập": "Flood report",
@@ -920,6 +925,7 @@ EN_REAL.update({
     "Mô hình EWMA (α = 0.35) kết hợp chốt chặn Đồng thuận ≥ 3 người khác nhau báo trong 60 phút": "EWMA model (α = 0.35) with consensus threshold ≥ 3 distinct reporters within 60 minutes",
     "Bạn đã báo đoạn đường này trong 60 phút qua. Đồng thuận hiện tại: 1/3 người (cần 3 người khác nhau).": "You already reported this road segment within the past 60 minutes. Current consensus: 1/3 people (requires 3 distinct people).",
     "Đã lưu báo cáo #1 tại đoạn đường đã chọn. Đồng thuận: 1/3 người.": "Saved report #1 on the selected road segment. Consensus: 1/3 people.",
+    "[CẢNH BÁO RỦI RO CAO] Mưa rất to có thể gây ngập cục bộ trên hầu hết các tuyến đường. Triều cường đang ở mức cao (1.78 m, từ báo động II trở lên), nguy cơ ngập sâu tại các đoạn đường ven kênh.": "[HIGH RISK WARNING] Very heavy rain may cause local flooding on most roads. The tide is high (1.78 m, alert level II or above); roads along canals risk deep flooding.",
 })
 
 # ---- dịch đầy đủ 2 khung Hugging Face ở Tab 2 (Trợ lý Chat Copilot & Phân tích phản hồi cộng đồng)

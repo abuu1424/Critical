@@ -252,7 +252,7 @@ def render_map_ai_fab(
                         f'<div class="fab-question">{html.escape(last_question.content)}</div>',
                         unsafe_allow_html=True,
                     )
-                text = html.escape(last_answer.content).replace("\n", "<br>").replace("**", "")
+                text = html.escape(accent_router_text(last_answer.content)).replace("\n", "<br>").replace("**", "")
                 st.markdown(
                     '<div class="fab-answer" tabindex="0" role="region" aria-label="Câu trả lời gần nhất">'
                     f'<div class="fab-answer-meta">Trả lời gần nhất · {last_answer.timestamp}</div>'

@@ -209,3 +209,30 @@ def test_clearance_legend_consensus_and_auth_panel_translate_cleanly():
     assert "3 distinct people" in consensus_en
     assert i18n.t("📩 Gửi link đặt lại mật khẩu", "en") == "📩 Send password reset link"
     assert i18n.t("⚙️ Quản lý tài khoản", "en") == "⚙️ Account settings"
+
+
+def test_phase2_quick_demo_and_explainer_translate_cleanly():
+    assert i18n.t("🌊 Đang giữ triều giả lập 1.78 m khi đổi xe.", "en") == (
+        "🌊 Keeping simulated tide 1.78 m when switching vehicles."
+    )
+    assert i18n.t("Dùng lại triều thực tế", "en") == "Use live tide again"
+    route_title = i18n.t(
+        "Tìm đường: Lotte Mart Quận 7 ➔ ĐH Tôn Đức Thắng (xe tay ga, trời mưa lớn (kèm triều cường Phú An 1.78m))",
+        "en",
+    )
+    assert route_title == (
+        "Find route: Lotte Mart Quận 7 → ĐH Tôn Đức Thắng "
+        "(scooter, heavy rain (with Phu An high tide 1.78 m))"
+    )
+    formula = i18n.t(
+        "Mưa lớn (hệ số 2): mỗi đoạn lấy độ trũng của mặt đường × 0,25 × 2; "
+        "triều Phú An 1,78 m, cao hơn mức 1,35 m nên cộng thêm khoảng 22 cm nước.",
+        "en",
+    )
+    assert formula.startswith("Heavy rain (factor 2):") and "about 22 cm of tidal water is added" in formula
+    warn = i18n.t(
+        "⚠️ [CẢNH BÁO RỦI RO CAO] Mưa rất to có thể gây ngập cục bộ trên hầu hết các tuyến đường. "
+        "Triều cường đang ở mức cao (1.78 m, từ báo động II trở lên), nguy cơ ngập sâu tại các đoạn đường ven kênh.",
+        "en",
+    )
+    assert warn.startswith("⚠️ [HIGH RISK WARNING]") and "alert level II or above" in warn
