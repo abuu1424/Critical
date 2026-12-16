@@ -194,3 +194,18 @@ def test_tr_uses_offline_i18n_before_google_translate(monkeypatch):
     assert i18n.t("Đang mưa 0,3 mm/giờ, khi tìm đường app tính là Mưa nhỏ", "en") == (
         "Raining 0,3 mm/h; for routing the app counts this as Light rain"
     )
+
+
+def test_clearance_legend_consensus_and_auth_panel_translate_cleanly():
+    assert i18n.t("📐 Ngưỡng ngập (Xe ga · gầm 15 cm):", "en") == "📐 Flood threshold (Scooter · 15 cm clearance):"
+    assert i18n.t("🟢 Khô ráo / An toàn", "en") == "🟢 Dry / Safe"
+    assert i18n.t("🟡 Ngập dưới gầm xe (≤ 15 cm)", "en") == "🟡 Below clearance (≤ 15 cm)"
+    assert i18n.t("🔴 Ngập vượt gầm xe (> 15 cm)", "en") == "🔴 Above clearance (> 15 cm)"
+    consensus_en = i18n.t(
+        "Một đoạn đường chỉ được xác nhận ngập khi có từ 3 người khác nhau báo trong 60 phút; "
+        "báo cáo mới được tính nặng hơn báo cáo cũ.",
+        "en",
+    )
+    assert "3 distinct people" in consensus_en
+    assert i18n.t("📩 Gửi link đặt lại mật khẩu", "en") == "📩 Send password reset link"
+    assert i18n.t("⚙️ Quản lý tài khoản", "en") == "⚙️ Account settings"
